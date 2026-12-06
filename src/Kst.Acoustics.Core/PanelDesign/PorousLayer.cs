@@ -27,10 +27,9 @@ public class PorousLayer : AcousticLayer
     /// </summary>
     public PorousModel Model { get; set; } = PorousModel.Miki;
 
-    public const double EmpiricalXMin = 0.01;  // ρf/σ alt sınır (Miki/DB geçerlilik)
-    public const double EmpiricalXMax = 1.0;   // ρf/σ üst sınır
-    private const double AirDensity = 1.21;
-    private const double SpeedOfSound = 343.0;
+    // f/σ with frequency in Hz and airflow resistivity in Pa·s/m².
+    public const double EmpiricalXMin = 0.01;
+    public const double EmpiricalXMax = 1.0;
 
     public bool IsFrequencyOutsideEmpiricalRange(double frequency)
     {
@@ -39,7 +38,7 @@ public class PorousLayer : AcousticLayer
             return false;
         }
 
-        double x = CalculateEmpiricalParameter(frequency);
+        double x = frequency / FlowResistivity;
         return x < EmpiricalXMin || x > EmpiricalXMax;
     }
 
@@ -50,43 +49,7 @@ public class PorousLayer : AcousticLayer
             return new TransferMatrix(1, 0, 0, 1);
         }
 
-        double omega = 2 * Math.PI * frequency;
-        double rho0 = AirDensity; // Air density
-        double c0 = SpeedOfSound; // Speed of sound
-        double z0 = rho0 * c0;
-
-        Complex zc;
-        Complex k;
-
-        // X = ρ₀·f/σ (Miki/DB ampirik parametresi). Geçerlilik [0.01, 1.0].
-        double f_sigma = Math.Clamp(CalculateEmpiricalParameter(frequency), EmpiricalXMin, EmpiricalXMax);
-
-        if (Model == PorousModel.DelanyBazley)
-        {
-            // Delany-Bazley (Original)
-            zc = z0 * new Complex(
-                1 + 0.0497 * Math.Pow(f_sigma, -0.754),
-                -0.0758 * Math.Pow(f_sigma, -0.732)
-            );
-            k = (omega / c0) * new Complex(
-                1 + 0.0822 * Math.Pow(f_sigma, -0.7),
-                -0.175 * Math.Pow(f_sigma, -0.59)
-            );
-        }
-        else
-        {
-            // Miki Model (More stable at low frequencies than Delany-Bazley)
-            // Reference: Miki, Y. (1990). "Acoustical properties of porous materials - 
-            // Modifications of Delany-Bazley models", J. Acoust. Soc. Jpn. (E), 11(1), 19-24.
-            zc = z0 * new Complex(
-                1 + 0.070 * Math.Pow(f_sigma, -0.632),
-                -0.107 * Math.Pow(f_sigma, -0.632)
-            );
-            k = (omega / c0) * new Complex(
-                1 + 0.109 * Math.Pow(f_sigma, -0.618),
-                -0.160 * Math.Pow(f_sigma, -0.618)
-            );
-        }
+        var (zc, k) = GetPropagation(frequency);
 
         // TMM for a fluid layer:
         // T11 = cos(k*d)
@@ -107,8 +70,20 @@ public class PorousLayer : AcousticLayer
         );
     }
 
-    private double CalculateEmpiricalParameter(double frequency)
+    internal (Complex Impedance, Complex WaveNumber) GetPropagation(double frequency)
     {
-        return AirDensity * frequency / FlowResistivity;
+        // Delany & Bazley (1970), figures 1–4, and Miki (1990).
+        // Both fits use ξ = 1000 f/σ when σ is expressed in SI units.
+        double xi = 1000 * Math.Clamp(frequency / FlowResistivity, EmpiricalXMin, EmpiricalXMax);
+        var k0 = 2 * Math.PI * frequency / TmmCalculator.SoundSpeed;
+        if (Model == PorousModel.DelanyBazley)
+        {
+            return (TmmCalculator.Z0 * new Complex(1 + 9.08 * Math.Pow(xi, -0.75), -11.9 * Math.Pow(xi, -0.73)),
+                    k0 * new Complex(1 + 10.8 * Math.Pow(xi, -0.70), -10.3 * Math.Pow(xi, -0.59)));
+        }
+        double impedanceFactor = Math.Pow(xi, -0.632);
+        double waveNumberFactor = Math.Pow(xi, -0.618);
+        return (TmmCalculator.Z0 * new Complex(1 + 5.50 * impedanceFactor, -8.43 * impedanceFactor),
+                k0 * new Complex(1 + 7.81 * waveNumberFactor, -11.41 * waveNumberFactor));
     }
 }

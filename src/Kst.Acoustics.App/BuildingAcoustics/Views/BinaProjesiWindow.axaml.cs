@@ -2,6 +2,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.VisualTree;
+using Avalonia.Interactivity;
 using Kst.Acoustics.App.BuildingAcoustics.ViewModels;
 using Kst.Acoustics.App.Controls;
 using Kst.Acoustics.App.Views;
@@ -19,6 +21,7 @@ public partial class BinaProjesiWindow : Window
         vm.RequestClose = () => _ = AnaMenuyeDon(vm);
         DataContext = vm;
         Closing += OnWindowClosing;
+        vm.KontrolHedefiSecildi += KontrolHedefiniAc;
 
         var preview = this.FindControl<GeometryPreviewControl>("GeometryPreview");
         if (preview is not null)
@@ -70,6 +73,7 @@ public partial class BinaProjesiWindow : Window
             bolmePanel.OnDosemeKataUygula = vm.SeciliKatDosemeUygula;
             bolmePanel.OnAciklikDegisti = a =>
             {
+                if (a != null) vm.AciklikAtamasiniEsle(a);
                 vm.SeciliAciklikPaneli = a;
                 vm.ZorlaCizimYenile();
                 vm.Kirlet(); // Menfez/Açıklık listeleri INotifyPropertyChanged uygulamıyor
@@ -77,6 +81,7 @@ public partial class BinaProjesiWindow : Window
                 // INotifyPropertyChanged uygulamadığından mekan listesindeki yeşil işaretleme
                 // elle tazelenmeli, aksi halde eksik atama sonrası bile yeşil kalabilir.
                 vm.SeciliMekan?.BildirAtamaDurumu();
+                vm.GuncelleDogrulamaUyarisi();
             };
             // Bölme malzemesi atandığında doğrulama panelini tazele (HESAP ÖNCESİ KONTROL)
             bolmePanel.OnBolmeMalzemesiAtandi = () =>
@@ -124,6 +129,52 @@ public partial class BinaProjesiWindow : Window
             // 5.1 temizliği: Delete ile mekan/açıklık silme ve oda çizim
             // kısayolları kaldırıldı — geometri yalnız M50'de düzenlenir.
         };
+    }
+
+    private void KontroleGit_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is BinaProjesiViewModel vm && sender is Button { DataContext: DogrulamaSatiri satir })
+            vm.KontrolSatirinaGit(satir);
+    }
+
+    private void KontrolHedefiniAc(AtamaBekleyenSatiri satir)
+    {
+        var malzeme = satir.Hedef is KontrolHedefi.Duvar or KontrolHedefi.Aciklik or KontrolHedefi.Doseme or KontrolHedefi.Tavan;
+        if (malzeme || satir.Hedef == KontrolHedefi.Sinif)
+        {
+            if (!_altMenuAcik) AltMenuToggle_Click(this, new RoutedEventArgs());
+            CalismaSekmeleri.SelectedIndex = malzeme ? 0 : 4;
+        }
+        if (satir.Hedef == KontrolHedefi.Geometri && DataContext is BinaProjesiViewModel vm)
+            vm.SeciliKategori = KategoriTipi.Proje;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (malzeme)
+            {
+                BolmeMalzemePaneli.KontrolHedefiniAc(satir);
+                return;
+            }
+            Control? hedef = satir.Hedef switch
+            {
+                KontrolHedefi.Islev => BinaIsleviGirdisi,
+                KontrolHedefi.DisGurultu => DisGurultuGirdisi,
+                KontrolHedefi.Geometri => GeometriGirdisi,
+                KontrolHedefi.BagimsizBolum => BagimsizBolumGirdisi,
+                KontrolHedefi.Kullanim => MekanPaneli.FindControl<ComboBox>("KullanimCombo"),
+                KontrolHedefi.Emilim => MekanPaneli.FindControl<NumericUpDown>("EmilimGirdisi"),
+                KontrolHedefi.Sinif => SinifPaneli.GetVisualDescendants().OfType<ComboBox>()
+                    .FirstOrDefault(c => c.DataContext is MekanSinifSatiri r && r.Mekan == satir.Mekan && Equals(c.Tag, satir.Tur)),
+                _ => null
+            };
+            hedef?.BringIntoView();
+            hedef?.Focus();
+        }, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    private async void SpektrumDuzenle_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is BinaProjesiViewModel vm && !vm.ProjeKilitli)
+            await new DisSpektrumWindow(vm).ShowDialog(this);
     }
 
     /// Bağlı bina geometrisini M50'de açar. M08 penceresi açık kalır; kullanıcı M50'de
@@ -344,13 +395,13 @@ public partial class BinaProjesiWindow : Window
                 _altMenuSonYukseklik = altRow.Height.Value;
             splitterRow.Height = new Avalonia.Controls.GridLength(0);
             altRow.Height      = new Avalonia.Controls.GridLength(0);
-            AltMenuToggleBtn.Content = "⮝";
+            AltMenuToggleBtn.Content = "Paneli göster";
         }
         else
         {
             splitterRow.Height = new Avalonia.Controls.GridLength(6);
             altRow.Height      = new Avalonia.Controls.GridLength(_altMenuSonYukseklik);
-            AltMenuToggleBtn.Content = "⮟";
+            AltMenuToggleBtn.Content = "Paneli gizle";
         }
         _altMenuAcik = !_altMenuAcik;
     }

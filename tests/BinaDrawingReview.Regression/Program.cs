@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Themes.Fluent;
@@ -24,6 +25,9 @@ internal static class Program
                     .StartWithClassicDesktopLifetime(args);
             AppBuilder.Configure<TestApp>().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
                 .UseSkia().WithInterFont().SetupWithoutStarting();
+            DikKoseTests.Dogrula(Check, args.ElementAtOrDefault(1));
+            OdaBolmeTests.Dogrula(Check, args.ElementAtOrDefault(1));
+            OrtusenMahalleriDogrula();
             var empty = new MimariIceriAktarimRaporuWindow("Not yok", null);
             empty.Show(); Pump();
             Check(!Button(empty, "Çizimi incele").IsEnabled, "No drawing disables inspect with an explanation");
@@ -45,6 +49,7 @@ internal static class Program
             {
                 var drawing = new DxfKatPlaniParser().KatmanliOku(args[0]);
                 var real = drawing.HamKatOlustur(drawing.Katmanlar.Where(k => k.VarsayilanAcik).Select(k => k.Ad));
+                OlcegiDogrula(drawing);
                 real.DxfFilePath = "berecik.dwg";
                 Review(real, "berecik");
                 Console.WriteLine($"REAL: {real.HamSegmentler.Count} segments, {real.HamMetinler.Count} texts");
@@ -53,6 +58,97 @@ internal static class Program
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void OrtusenMahalleriDogrula()
+    {
+        var bina = BinaGeometriServisi.YeniOlustur();
+        var kat = new BinaKat { BloklariGoster = true };
+        bina.Katlar.Add(kat);
+        kat.Odalar.Add(new BinaOda { Poligon = [new(0,0), new(8,0), new(8,4), new(4,4), new(4,10), new(0,10)] });
+        kat.Odalar.Add(new BinaOda { Poligon = [new(2,2), new(2,8), new(10,8), new(10,2)] });
+        kat.Odalar.Add(new BinaOda { Poligon = [new(2.5,3), new(3.5,3), new(3.5,4), new(2.5,4)] });
+        kat.Odalar.Add(new BinaOda { Poligon = [new(10,2), new(12,2), new(12,8), new(10,8)] });
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".e4bina");
+        try
+        {
+            BinaGeometriServisi.Kaydet(bina, path);
+            kat = BinaGeometriServisi.Ac(path).Katlar.Single();
+        }
+        finally { File.Delete(path); }
+
+        var canvas = new BinaGeometriCanvas { Width = 300, Height = 260, Kat = kat, CetvelGoster = false };
+        canvas.Measure(new Size(300, 260));
+        canvas.Arrange(new Rect(0, 0, 300, 260));
+        SkiaSharp.SKBitmap Ciz()
+        {
+            using var render = new RenderTargetBitmap(new PixelSize(300, 260));
+            render.Render(canvas);
+            using var stream = new MemoryStream();
+            render.Save(stream);
+            stream.Position = 0;
+            return SkiaSharp.SKBitmap.Decode(stream);
+        }
+        static bool Turuncu(SkiaSharp.SKBitmap bitmap, double x, double y)
+        {
+            var renk = bitmap.GetPixel((int)(30 + x * 20), (int)(230 - y * 20));
+            return renk.Red > 150 && renk.Green > 75 && renk.Blue < 100;
+        }
+        using var ilk = Ciz();
+        Check(Turuncu(ilk, 3, 7) && Turuncu(ilk, 3, 3.5), "Kayıttan açılan kısmi ve üçlü çakışmalar renklendi");
+        Check(!Turuncu(ilk, 6, 6) && !Turuncu(ilk, 1, 1) && !Turuncu(ilk, 10, 5),
+            "İçbükey boşluk, tek mahal ve ortak duvar çakışma olarak boyanmadı");
+        for (int i = 0; i < kat.Odalar[1].Poligon.Count; i++)
+        {
+            var p = kat.Odalar[1].Poligon[i];
+            kat.Odalar[1].Poligon[i] = new Point2D(p.X + 8, p.Y);
+        }
+        using var sonra = Ciz();
+        Check(!Turuncu(sonra, 3, 7) && Turuncu(sonra, 3, 3.5), "Köşeler taşındığında örtüşme güncellendi");
+    }
+
+    private static void OlcegiDogrula(MimariKatmanliCizim drawing)
+    {
+        var owner = new Window();
+        owner.Show();
+        var dialog = new MimariKatmanSecimWindow(drawing);
+        var result = dialog.ShowDialog<BinaKat?>(owner);
+        void HazirBekle()
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (!Button(dialog, "Üret").IsEnabled && watch.ElapsedMilliseconds < 10000)
+            {
+                using var tick = new CancellationTokenSource(25);
+                Dispatcher.UIThread.MainLoop(tick.Token);
+            }
+            Check(Button(dialog, "Üret").IsEnabled, "Katman önizlemesi üretime hazır");
+        }
+        void Tikla(string ad) => Button(dialog, ad).RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        HazirBekle();
+        var canvas = dialog.GetVisualDescendants().OfType<MimariKatmanOnizlemeCanvas>().Single();
+        using var bitmap = new RenderTargetBitmap(new PixelSize((int)canvas.Bounds.Width, (int)canvas.Bounds.Height));
+        bitmap.Render(canvas);
+        double? measured = null;
+        canvas.CetvelDegisti += m => measured = m;
+        var centre = canvas.TranslatePoint(new Point(canvas.Bounds.Width / 2, canvas.Bounds.Height / 2), dialog)!.Value;
+        Tikla("Cetvel");
+        foreach (double dx in new[] { 0d, 80d })
+        {
+            var point = new Point(centre.X + dx, centre.Y);
+            dialog.MouseDown(point, MouseButton.Left); dialog.MouseUp(point, MouseButton.Left); Pump();
+        }
+        Check(measured is > 0, "Cetvel iki ekran noktasından metre cinsinden uzunluk ölçtü");
+        var field = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => t.PlaceholderText == "Gerçek uzunluk (m)");
+        field.Text = (measured!.Value * 2).ToString("R", System.Globalization.CultureInfo.InvariantCulture).Replace('.', ',');
+        Pump(); Tikla("Ölçeği uygula"); HazirBekle();
+        Tikla("Üret"); Pump();
+        var kat = result.GetAwaiter().GetResult()!;
+        var baslangic = drawing.HamKatOlustur(kat.KaynakKatmanlari!);
+        var i = baslangic.HamSegmentler.FindIndex(s => s.A != s.B);
+        static double Uzunluk((Point2D A, Point2D B) s) => double.Hypot(s.A.X - s.B.X, s.A.Y - s.B.Y);
+        Check(i >= 0 && Math.Abs(Uzunluk(kat.HamSegmentler[i]) / Uzunluk(baslangic.HamSegmentler[i]) - 2) < .000001,
+            "Üret cetvelle düzeltilmiş ölçeği aktardı");
+        owner.Close(); Pump();
     }
 
     private static void Review(BinaKat drawing, string name)

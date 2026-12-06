@@ -81,6 +81,44 @@
         <Style Selector="Button.iconBtn:disabled">
             <Setter Property="Opacity" Value="0.35"/>
         </Style>
+        <Style Selector="Button.planTool, ToggleButton.planTool, Button.planAction">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Foreground" Value="#BDDAE8"/>
+            <Setter Property="Background" Value="#102734"/>
+            <Setter Property="BorderBrush" Value="#264859"/>
+        </Style>
+        <Style Selector="Button.planTool, ToggleButton.planTool">
+            <Setter Property="Width" Value="30"/>
+        </Style>
+        <Style Selector="Button.planAction">
+            <Setter Property="Padding" Value="9,0"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="ToggleButton.planTool:checked">
+            <Setter Property="Background" Value="#145170"/>
+            <Setter Property="Foreground" Value="#ABEAFF"/>
+        </Style>
+        <Style Selector="Path.planIcon">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+            <Setter Property="StrokeThickness" Value="1.6"/>
+            <Setter Property="StrokeLineCap" Value="Round"/>
+            <Setter Property="StrokeJoin" Value="Round"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Border.toolDivider">
+            <Setter Property="Height" Value="17"/>
+            <Setter Property="Width" Value="1"/>
+            <Setter Property="Margin" Value="3,0"/>
+            <Setter Property="Background" Value="#315060"/>
+        </Style>
         <Style Selector="CheckBox">
             <Setter Property="Foreground" Value="#D2E8F6"/>
             <Setter Property="FontSize" Value="12.5"/>
@@ -92,64 +130,106 @@
 
     <Grid RowDefinitions="Auto,*,Auto">
 
-        <!-- ── HEADER ─────────────────────────────────────────────────────── -->
-        <Border Grid.Row="0" BorderBrush="#132A3C" BorderThickness="0,0,0,1">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
-                    <GradientStop Color="#070F18" Offset="0"/>
-                    <GradientStop Color="#0C1E2C" Offset="0.5"/>
-                    <GradientStop Color="#070F18" Offset="1"/>
-                </LinearGradientBrush>
-            </Border.Background>
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16" Margin="20,14">
-
-                <!-- Logo + Geri -->
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <Button Classes="headerAction"
-                            Click="Geri_OnClick"
-                            ToolTip.Tip="Modül merkezine dön"
-                            Content="←  Geri"/>
-                    <Border Width="180" Height="60" CornerRadius="7"
-                            Background="#F2F8FC"
-                            BorderBrush="#C8DFEd"
-                            BorderThickness="1"
-                            Padding="10,7">
-                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <Grid Width="40" Height="40">
-                                <Ellipse Width="36" Height="22" Stroke="#0A5070" StrokeThickness="3"
-                                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <Ellipse Width="20" Height="20" Fill="#16B8D0"
-                                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <Path Data="M10,28 L16,13 L22,28 M26,13 L30,28 L34,28"
-                                      Stroke="#065060" StrokeThickness="2.5"/>
-                            </Grid>
-                            <StackPanel VerticalAlignment="Center" Spacing="0">
-                                <TextBlock Text="EYE4PRO" Foreground="#0A4560" FontSize="15" FontWeight="Bold"/>
-                                <TextBlock Text="BINA GEOMETRİSİ" Foreground="#128BA8" FontSize="8.5" FontWeight="SemiBold"/>
+        <!-- Dosya ve plan araçları tek satırda. -->
+        <Border Grid.Row="0" Background="#0B1C29" BorderBrush="#204051" BorderThickness="0,0,0,1" Padding="10,5">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
+                <Button Classes="planTool" Click="Geri_OnClick"
+                        AutomationProperties.Name="Modül merkezine dön" ToolTip.Tip="Modül merkezine dön">
+                    <Path Classes="planIcon" Data="M14 4 L7 11 L14 18 M7 11 H21"/>
+                </Button>
+                <Button Grid.Column="1" x:Name="DosyaBtn" Classes="planAction" Content="Dosya ▾" AutomationProperties.Name="Dosya">
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                            <MenuItem Header="Yeni" Click="Yeni_OnClick"/>
+                            <MenuItem Header="Aç…" Click="Ac_OnClick"/>
+                            <Separator/>
+                            <MenuItem Header="Kaydet" Click="Kaydet_OnClick"/>
+                            <MenuItem Header="Farklı Kaydet…" Click="FarkliKaydet_OnClick"/>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+                <TextBlock Grid.Column="2" Text="{Binding PencereBasligi}" FontSize="16" FontWeight="SemiBold"
+                           Foreground="#DAEEF7" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="3">
+                    <Button Classes="planTool" Click="GeriAlUndo_OnClick" IsEnabled="{Binding GeriAlinabilir}"
+                            AutomationProperties.Name="Geri al" ToolTip.Tip="Geri al (Ctrl+Z)">
+                        <Path Classes="planIcon" Data="M8 4 L3 9 L8 14 M4 9 H13 C18 9 20 12 20 17"/>
+                    </Button>
+                    <Button Classes="planTool" Click="IleriAlRedo_OnClick" IsEnabled="{Binding IleriAlinabilir}"
+                            AutomationProperties.Name="Yinele" ToolTip.Tip="Yinele (Ctrl+Shift+Z)">
+                        <Path Classes="planIcon" Data="M15 4 L20 9 L15 14 M19 9 H10 C5 9 3 12 3 17"/>
+                    </Button>
+                    <Border Classes="toolDivider"/>
+                    <Button x:Name="OdaCizBtn" Classes="planTool" Click="OdaCiz_OnClick" IsEnabled="{Binding KatVarMi}"
+                            AutomationProperties.Name="Oda çiz" ToolTip.Tip="Oda çiz">
+                        <Path Classes="planIcon" Data="M4 16 L3 21 L8 20 L20 8 L16 4 Z M13 7 L17 11"/>
+                    </Button>
+                    <Button x:Name="OdaCizBitirBtn" Classes="planTool" Click="OdaCizBitir_OnClick" IsVisible="False" Foreground="#79DDB1"
+                            AutomationProperties.Name="Oda çizimini bitir" ToolTip.Tip="Oda çizimini bitir">
+                        <Path Classes="planIcon" Data="M3 12 L9 18 L21 5"/>
+                    </Button>
+                    <Button x:Name="OdaCizIptalBtn" Classes="planTool" Click="OdaCizIptal_OnClick" IsVisible="False"
+                            AutomationProperties.Name="Oda çiziminden vazgeç" ToolTip.Tip="Oda çiziminden vazgeç">
+                        <Path Classes="planIcon" Data="M5 5 L19 19 M19 5 L5 19"/>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding OdaSecili}">
+                        <Button x:Name="OdaBolBtn" Classes="planAction" Click="OdaBol_OnClick"
+                                AutomationProperties.Name="Odayı böl" ToolTip.Tip="Seçili odayı ikiye böl">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <Path Classes="planIcon" Data="M2 5 H21 V19 H2 Z M10 2 V8 M10 10 V14 M10 16 V22"/>
+                                <TextBlock Text="Odayı böl" VerticalAlignment="Center"/>
                             </StackPanel>
-                        </StackPanel>
-                    </Border>
+                        </Button>
+                        <Button x:Name="BolmeIptalBtn" Classes="planAction" Click="BolmeIptal_OnClick" IsVisible="False"
+                                Content="Vazgeç" ToolTip.Tip="Odayı bölmekten vazgeç (Esc)"/>
+                        <Button Classes="planTool" Click="OdaSil_OnClick" Foreground="#EF9B9F"
+                                AutomationProperties.Name="Odayı sil" ToolTip.Tip="Odayı sil">
+                            <Path Classes="planIcon" Data="M4 6 H20 M9 6 V3 H15 V6 M6 7 L7 21 H17 L18 7 M10 10 V17 M14 10 V17"/>
+                        </Button>
+                        <Border Classes="toolDivider"/>
+                        <Button Classes="planTool" Click="TavanPatlat_OnClick"
+                                AutomationProperties.Name="Tavanı üst kata aç" ToolTip.Tip="Tavan patlat · Üst kattaki odaya aç">
+                            <Path Classes="planIcon" Data="M3 5 H20 M4 20 H19 M12 16 V8 M8 12 L12 8 L16 12"/>
+                        </Button>
+                        <Button Classes="planTool" Click="DosemePatlat_OnClick"
+                                AutomationProperties.Name="Döşemeyi alt kata aç" ToolTip.Tip="Döşeme patlat · Alt kattaki odaya aç">
+                            <Path Classes="planIcon" Data="M3 5 H20 M4 20 H19 M12 8 V16 M8 12 L12 16 L16 12"/>
+                        </Button>
+                        <Button Classes="planTool" Click="PatlatmaGeriAl_OnClick" IsVisible="{Binding SeciliOdaBirlesik}"
+                                AutomationProperties.Name="Düşey birleşimi kaldır" ToolTip.Tip="Düşey birleşimi kaldır">
+                            <Path Classes="planIcon" Data="M4 9 L7 6 Q10 3 13 6 M20 15 L17 18 Q14 21 11 18 M3 3 L21 21 M9 14 L14 9"/>
+                        </Button>
+                    </StackPanel>
+                    <Border Classes="toolDivider"/>
+                    <Button Classes="planTool" Click="AciklikTara_OnClick" IsEnabled="{Binding KatVarMi}"
+                            AutomationProperties.Name="Açıklıkları yeniden tara" ToolTip.Tip="Açıklıkları yeniden tara">
+                        <Path Classes="planIcon" Data="M3 8 V3 H8 M15 3 H20 V8 M20 15 V20 H15 M8 20 H3 V15 M5 12 H18"/>
+                    </Button>
+                    <Button x:Name="KapiEkleBtn" Classes="planTool" Click="KapiEkle_OnClick" IsEnabled="{Binding KatVarMi}" Foreground="#F3ACC1"
+                            AutomationProperties.Name="Kapı ekle" ToolTip.Tip="Kapı ekle">
+                        <Path Classes="planIcon" Data="M3 21 H21 M5 20 V3 H18 V20 M6 4 L14 7 V20 M11 13 H11.6"/>
+                    </Button>
+                    <Button x:Name="PencereEkleBtn" Classes="planTool" Click="PencereEkle_OnClick" IsEnabled="{Binding KatVarMi}" Foreground="#8BCDF4"
+                            AutomationProperties.Name="Pencere ekle" ToolTip.Tip="Pencere ekle">
+                        <Path Classes="planIcon" Data="M3 4 H21 V20 H3 Z M12 4 V20 M3 12 H21"/>
+                    </Button>
+                    <Button x:Name="AciklikEkleIptalBtn" Classes="planTool" Click="AciklikEkleIptal_OnClick" IsVisible="False"
+                            AutomationProperties.Name="Açıklık eklemekten vazgeç" ToolTip.Tip="Açıklık eklemekten vazgeç">
+                        <Path Classes="planIcon" Data="M5 5 L19 19 M19 5 L5 19"/>
+                    </Button>
+                    <Border Classes="toolDivider"/>
+                    <ToggleButton Classes="planTool" IsChecked="{Binding CetvelGoster, Mode=TwoWay}" AutomationProperties.Name="Cetvel"
+                                  ToolTip.Tip="Cetveli ve duvar ölçülerini göster">
+                        <Path Classes="planIcon" Data="M2 6 H22 V17 H2 Z M6 6 V12 M10 6 V10 M14 6 V12 M18 6 V10"/>
+                    </ToggleButton>
                 </StackPanel>
-
-                <!-- Başlık -->
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3" Margin="8,0">
-                    <TextBlock Text="{Binding PencereBasligi}"
-                               Foreground="#D8EEFA"
-                               FontSize="20"
-                               FontWeight="SemiBold"/>
-                    <TextBlock Text="DWG/DXF mimari projeden kat, oda ve açıklık oluşturma"
-                               Foreground="#5A8CA8"
-                               FontSize="12"/>
-                </StackPanel>
-
-                <!-- Eylemler -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Button Classes="headerAction" Click="Onizleme3D_OnClick" Content="🧊 3D Önizleme"/>
-                    <Button Classes="headerAction" Click="Yeni_OnClick" Content="Yeni"/>
-                    <Button Classes="headerAction" Click="Ac_OnClick" Content="Aç…"/>
-                    <Button Classes="accent" Click="Kaydet_OnClick" Content="Kaydet"/>
-                    <Button Classes="headerAction" Click="FarkliKaydet_OnClick" Content="Farklı Kaydet…"/>
-                </StackPanel>
+                <Button Grid.Column="4" Classes="planAction" Click="Onizleme3D_OnClick"
+                        AutomationProperties.Name="3D önizleme" ToolTip.Tip="3D önizleme">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Path Classes="planIcon" Data="M12 2 L21 7 V17 L12 22 L3 17 V7 Z M3 7 L12 12 L21 7 M12 12 V22"/>
+                        <TextBlock Text="3D" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </Grid>
         </Border>
 
@@ -461,194 +541,10 @@
                           Background="#132A3C"
                           ResizeDirection="Columns"/>
 
-            <!-- Merkez: oda araç çubuğu + açıklık çubuğu + 2D plan viewport -->
-            <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*">
-
-                <!-- ── Oda araç çubuğu ── -->
-                <Border Grid.Row="0"
-                        Background="#081420"
-                        BorderBrush="#132A3C"
-                        BorderThickness="0,0,0,1"
-                        Padding="10,6">
-                    <Grid ColumnDefinitions="Auto,Auto,*,Auto">
-
-                        <!-- Çizim modu butonları -->
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                            <Button Classes="iconBtn"
-                                    Click="GeriAlUndo_OnClick"
-                                    IsEnabled="{Binding GeriAlinabilir}"
-                                    ToolTip.Tip="Geri al (Cmd/Ctrl+Z)"
-                                    Content="↶"/>
-                            <Button Classes="iconBtn"
-                                    Click="IleriAlRedo_OnClick"
-                                    IsEnabled="{Binding IleriAlinabilir}"
-                                    ToolTip.Tip="Yinele (Shift+Cmd/Ctrl+Z)"
-                                    Content="↷"/>
-                            <Border Width="1" Background="#132A3C" Margin="2,2"/>
-                            <Button x:Name="OdaCizBtn"
-                                    Click="OdaCiz_OnClick"
-                                    IsEnabled="{Binding KatVarMi}"
-                                    FontSize="12"
-                                    Padding="10,5"
-                                    Content="✏ Oda Çiz"/>
-                            <Button x:Name="OdaCizBitirBtn"
-                                    Click="OdaCizBitir_OnClick"
-                                    IsVisible="False"
-                                    Background="#0E5B30"
-                                    BorderBrush="#1A9A50"
-                                    Foreground="#A0F0C0"
-                                    FontSize="12"
-                                    Padding="10,5"
-                                    Content="✔ Bitir"/>
-                            <Button x:Name="OdaCizIptalBtn"
-                                    Click="OdaCizIptal_OnClick"
-                                    IsVisible="False"
-                                    Background="#3A1010"
-                                    BorderBrush="#7A2020"
-                                    Foreground="#F09090"
-                                    FontSize="12"
-                                    Padding="10,5"
-                                    Content="✖ İptal"/>
-                        </StackPanel>
-
-                        <!-- Seçili oda düzenleme -->
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
-                                    Margin="16,0,0,0"
-                                    IsVisible="{Binding OdaSecili}">
-                            <TextBlock Classes="fieldLabel" Text="Oda adı" VerticalAlignment="Center"/>
-                            <TextBox Classes="fieldInput"
-                                     Width="160"
-                                     Text="{Binding SeciliOda.Ad}"/>
-                            <TextBlock Text="{Binding SeciliOdaBilgi}"
-                                       Foreground="#3A7898"
-                                       FontSize="11"
-                                       VerticalAlignment="Center"/>
-                            <Button Click="OdaSil_OnClick"
-                                    Background="#3A1010"
-                                    BorderBrush="#7A2020"
-                                    Foreground="#F08080"
-                                    FontSize="11"
-                                    Padding="8,4"
-                                    Content="🗑 Oda Sil"/>
-                            <Border Width="1" Background="#132A3C" Margin="2,2"/>
-                            <Button Click="TavanPatlat_OnClick"
-                                    Background="#2A2008" BorderBrush="#6A5018" Foreground="#E0C060"
-                                    FontSize="11" Padding="8,4"
-                                    ToolTip.Tip="Odanın tavanını üst kattaki odaya aç (düşey hacim birleşimi)"
-                                    Content="⬆ Tavan Patlat"/>
-                            <Button Click="DosemePatlat_OnClick"
-                                    Background="#2A2008" BorderBrush="#6A5018" Foreground="#E0C060"
-                                    FontSize="11" Padding="8,4"
-                                    ToolTip.Tip="Odanın döşemesini alt kattaki odaya aç (düşey hacim birleşimi)"
-                                    Content="⬇ Döşeme Patlat"/>
-                            <Button Click="PatlatmaGeriAl_OnClick"
-                                    IsVisible="{Binding SeciliOdaBirlesik}"
-                                    Background="#0D1E2A" BorderBrush="#1A3A4A" Foreground="#4A8898"
-                                    FontSize="11" Padding="8,4"
-                                    ToolTip.Tip="Bu odanın bağlı olduğu düşey birleşimi kaldır"
-                                    Content="↺ Birleşimi Kaldır"/>
-                        </StackPanel>
-
-                        <!-- İpucu + görünürlük -->
-                        <StackPanel Grid.Column="3"
-                                    Orientation="Horizontal"
-                                    Spacing="12"
-                                    HorizontalAlignment="Right"
-                                    VerticalAlignment="Center">
-                            <CheckBox Content="Cetvel"
-                                      IsChecked="{Binding CetvelGoster}"/>
-                            <TextBlock x:Name="CanvasIpucu"
-                                       Foreground="#6C9CB8"
-                                       FontSize="10.5"
-                                       VerticalAlignment="Center"
-                                       Text="Köşe sürükle · kenar sürükle = duvarı taşı · kenara çift tık = köşe ekle · köşeye sağ tık = köşe sil"/>
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <!-- ── Açıklık araç çubuğu ── -->
-                <Border Grid.Row="1"
-                        Background="#071018"
-                        BorderBrush="#132A3C"
-                        BorderThickness="0,0,0,1"
-                        Padding="10,5">
-                    <Grid ColumnDefinitions="Auto,Auto,*">
-
-                        <!-- Açıklık komutları -->
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                            <TextBlock Classes="panelTitle" Text="AÇIKLIK" FontSize="10"
-                                       VerticalAlignment="Center" Margin="0,0,4,0"/>
-                            <Button Click="AciklikTara_OnClick"
-                                    IsEnabled="{Binding KatVarMi}"
-                                    FontSize="11" Padding="8,4"
-                                    ToolTip.Tip="DXF segmentlerinden kapı/pencereyi yeniden tara (manuel ve iptaller korunur)"
-                                    Content="⟳ Tara"/>
-                            <Button x:Name="KapiEkleBtn"
-                                    Click="KapiEkle_OnClick"
-                                    IsEnabled="{Binding KatVarMi}"
-                                    Background="#3A1525" BorderBrush="#90304A" Foreground="#F090A8"
-                                    FontSize="11" Padding="8,4"
-                                    ToolTip.Tip="İki tıkla kapı yerleştir"
-                                    Content="+ Kapı"/>
-                            <Button x:Name="PencereEkleBtn"
-                                    Click="PencereEkle_OnClick"
-                                    IsEnabled="{Binding KatVarMi}"
-                                    Background="#0E2A45" BorderBrush="#2A6A9A" Foreground="#70C0F0"
-                                    FontSize="11" Padding="8,4"
-                                    ToolTip.Tip="İki tıkla pencere yerleştir"
-                                    Content="+ Pencere"/>
-                            <Button x:Name="AciklikEkleIptalBtn"
-                                    Click="AciklikEkleIptal_OnClick"
-                                    IsVisible="False"
-                                    Background="#3A1010" BorderBrush="#7A2020" Foreground="#F09090"
-                                    FontSize="11" Padding="8,4"
-                                    Content="✖ Vazgeç"/>
-                        </StackPanel>
-
-                        <!-- Seçili açıklık düzenleme -->
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
-                                    Margin="16,0,0,0"
-                                    IsVisible="{Binding AciklikSecili}">
-                            <ComboBox x:Name="AciklikTipCombo"
-                                      SelectionChanged="AciklikTip_SelectionChanged"
-                                      FontSize="11" MinWidth="92"
-                                      Background="#0A1C2A" Foreground="#B0D8F0">
-                                <ComboBoxItem Content="Kapı"/>
-                                <ComboBoxItem Content="Pencere"/>
-                            </ComboBox>
-                            <TextBlock x:Name="AciklikGenislikText"
-                                       Classes="fieldLabel" VerticalAlignment="Center"/>
-                            <TextBlock Classes="fieldLabel" Text="Yük."/>
-                            <TextBox Classes="fieldInput" Width="56"
-                                     x:Name="AciklikYukseklikText"
-                                     LostFocus="AciklikYukseklik_LostFocus"
-                                     KeyDown="AciklikYukseklik_KeyDown"/>
-                            <TextBlock Classes="fieldLabel" Text="Eşik"/>
-                            <TextBox Classes="fieldInput" Width="56"
-                                     x:Name="AciklikEsikText"
-                                     LostFocus="AciklikEsik_LostFocus"
-                                     KeyDown="AciklikEsik_KeyDown"/>
-                            <CheckBox x:Name="AciklikIptalCheck"
-                                      Click="AciklikIptal_OnClick"
-                                      FontSize="11"
-                                      Content="Açıklık değil"/>
-                            <Button Click="AciklikSil_OnClick"
-                                    Background="#3A1010" BorderBrush="#7A2020" Foreground="#F08080"
-                                    FontSize="11" Padding="8,4"
-                                    Content="🗑"/>
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <!-- ── 2D plan viewport ── -->
-                <local:BinaGeometriCanvas x:Name="PlanCanvas"
-                                          Grid.Row="2"
-                                          Kat="{Binding SeciliKat}"
-                                          ReferansKat="{Binding EtkinReferansKat}"
-                                          SeciliOdaId="{Binding SeciliOdaId}"
-                                          CetvelGoster="{Binding CetvelGoster}"
-                                          SeciliAciklikId="{Binding SeciliAciklikId}"/>
-            </Grid>
+            <local:BinaGeometriCanvas x:Name="PlanCanvas" Grid.Column="2" Focusable="True"
+                                      Kat="{Binding SeciliKat}" ReferansKat="{Binding EtkinReferansKat}"
+                                      SeciliOdaId="{Binding SeciliOdaId}" CetvelGoster="{Binding CetvelGoster}"
+                                      SeciliAciklikId="{Binding SeciliAciklikId}"/>
 
             <!-- Sağ splitter -->
             <GridSplitter Grid.Column="3"
@@ -721,10 +617,37 @@
                             Padding="12,8">
                         <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto">
                             <StackPanel Spacing="8">
-                                <TextBlock Foreground="#6C9CB8" FontSize="11" TextWrapping="Wrap"
-                                           Text="Listeden bir odaya tıklayın. Oda adını üstteki araç çubuğundan değiştirebilirsiniz."/>
+                                <StackPanel IsVisible="{Binding AciklikSecili}" Spacing="6">
+                                    <TextBlock Classes="panelTitle" Text="SEÇİLİ AÇIKLIK"/>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <ComboBox x:Name="AciklikTipCombo" SelectionChanged="AciklikTip_SelectionChanged"
+                                                  FontSize="12" HorizontalAlignment="Stretch">
+                                            <ComboBoxItem Content="Kapı"/>
+                                            <ComboBoxItem Content="Pencere"/>
+                                        </ComboBox>
+                                        <TextBlock Grid.Column="1" x:Name="AciklikGenislikText" Classes="fieldLabel"/>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,82" RowDefinitions="Auto,Auto" RowSpacing="4">
+                                        <TextBlock Classes="fieldLabel" Text="Yükseklik (m)"/>
+                                        <TextBox Grid.Column="1" Classes="fieldInput" x:Name="AciklikYukseklikText"
+                                                 LostFocus="AciklikYukseklik_LostFocus" KeyDown="AciklikYukseklik_KeyDown"/>
+                                        <TextBlock Grid.Row="1" Classes="fieldLabel" Text="Eşik (m)"/>
+                                        <TextBox Grid.Row="1" Grid.Column="1" Classes="fieldInput" x:Name="AciklikEsikText"
+                                                 LostFocus="AciklikEsik_LostFocus" KeyDown="AciklikEsik_KeyDown"/>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <CheckBox x:Name="AciklikIptalCheck" Click="AciklikIptal_OnClick" Content="Açıklık değil"/>
+                                        <Button Grid.Column="1" Classes="planTool" Click="AciklikSil_OnClick" Foreground="#EF9B9F"
+                                                AutomationProperties.Name="Açıklığı sil" ToolTip.Tip="Açıklığı sil">
+                                            <Path Classes="planIcon" Data="M4 6 H20 M9 6 V3 H15 V6 M6 7 L7 21 H17 L18 7 M10 10 V17 M14 10 V17"/>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
                                 <StackPanel IsVisible="{Binding OdaSecili}" Spacing="7">
                                     <TextBlock Classes="panelTitle" Text="SEÇİLİ ODA"/>
+                                    <TextBlock Classes="fieldLabel" Text="Oda adı"/>
+                                    <TextBox Classes="fieldInput" Text="{Binding SeciliOda.Ad, Mode=TwoWay}" AutomationProperties.Name="Oda adı"/>
+                                    <TextBlock Text="{Binding SeciliOdaBilgi}" Foreground="#86B5C9" FontSize="11"/>
                                     <Grid ColumnDefinitions="*,82" ColumnSpacing="6">
                                         <TextBlock Classes="fieldLabel" Text="Taban kotu (m)"/>
                                         <TextBox Grid.Column="1" Classes="fieldInput" x:Name="OdaTabanKotuText"
@@ -761,17 +684,19 @@
                 Background="#050B10"
                 BorderBrush="#0E2030"
                 BorderThickness="0,1,0,0"
-                Padding="16,7">
+                Height="32" Padding="10,3">
             <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="{Binding DurumMesaji}"
+                <TextBlock Text="{Binding DurumMesaji}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DurumMesaji}"
                            Foreground="#8FB8D0"
                            FontSize="12"
                            VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1"
-                           Text="Eye4Pro Bina Geometrisi (M50)"
-                           Foreground="#1A3A50"
-                           FontSize="11"
-                           VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" x:Name="BolmeOlcuPanel" IsVisible="False" Orientation="Horizontal" Spacing="6">
+                    <TextBlock Text="Köşeden (cm)" Classes="fieldLabel"/>
+                    <TextBox x:Name="BolmeMesafeText" Classes="fieldInput" Width="82" MinHeight="24" Padding="4,1"
+                             AutomationProperties.Name="İşaretli köşeden uzaklık (cm)"
+                             ToolTip.Tip="İşaretli köşeden duvar boyunca uzaklık"
+                             TextChanging="BolmeMesafe_TextChanging" KeyDown="BolmeMesafe_KeyDown"/>
+                </StackPanel>
             </Grid>
         </Border>
 

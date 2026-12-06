@@ -98,7 +98,7 @@ public static class AraziTasarimServisi
             {
                 int jSonraki = (j + 1) % sinir.Count;
                 if (j == sonraki || jSonraki == i) continue;
-                if (Kesisiyor(sinir[i], sinir[sonraki], sinir[j], sinir[jSonraki]))
+                if (PoligonYardimci.SegmentlerKesisiyor(sinir[i], sinir[sonraki], sinir[j], sinir[jSonraki]))
                     throw new ArgumentException("Platform sınırı kendi kendini kesiyor veya kenarları çakışıyor.");
             }
             // Ardışık, geri katlanan aynı doğrultulu kenarlar da geçersizdir.
@@ -116,16 +116,4 @@ public static class AraziTasarimServisi
 
     private static double Capraz(Point2D a, Point2D b, Point2D c)
         => (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
-
-    private static bool Kesisiyor(Point2D a, Point2D b, Point2D c, Point2D d)
-    {
-        const double eps = 1e-10;
-        double ac = Capraz(a, b, c), ad = Capraz(a, b, d), ca = Capraz(c, d, a), cb = Capraz(c, d, b);
-        static bool Arada(Point2D p, Point2D x, Point2D y)
-            => p.X >= Math.Min(x.X, y.X) - eps && p.X <= Math.Max(x.X, y.X) + eps &&
-               p.Y >= Math.Min(x.Y, y.Y) - eps && p.Y <= Math.Max(x.Y, y.Y) + eps;
-        if (Math.Abs(ac) <= eps && Arada(c, a, b) || Math.Abs(ad) <= eps && Arada(d, a, b) ||
-            Math.Abs(ca) <= eps && Arada(a, c, d) || Math.Abs(cb) <= eps && Arada(b, c, d)) return true;
-        return (ac > 0) != (ad > 0) && (ca > 0) != (cb > 0);
-    }
 }

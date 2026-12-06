@@ -651,8 +651,8 @@ public partial class BasitProjeCizWindow : Window
         {
             Title = "Bina Geometrisi Yükle (.e4bina)",
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina.json)")
-                { Patterns = ["*.e4bina.json"] }]
+            FileTypeFilter = [new FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina)")
+                { Patterns = ["*.e4bina", "*.e4bina.json"] }]
         });
         var path = files.FirstOrDefault()?.Path.LocalPath;
         if (string.IsNullOrWhiteSpace(path)) return;

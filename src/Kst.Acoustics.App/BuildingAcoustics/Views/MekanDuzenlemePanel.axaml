@@ -74,7 +74,7 @@
 
         <!-- EK-6 emilim alanı (Sabine RT ön tahmini için) -->
         <TextBlock Text="EMİLİM ALANI A (m² Sabin)" Foreground="#667788" FontSize="10" FontWeight="Bold" Margin="0,6,0,0"/>
-        <NumericUpDown Value="{Binding EmilimAlani, Mode=TwoWay}"
+        <NumericUpDown x:Name="EmilimGirdisi" Value="{Binding EmilimAlani, Mode=TwoWay}"
                        Minimum="0" Maximum="10000" Increment="1" FormatString="F0"
                        FontSize="11" ValueChanged="TesisatGurultu_ValueChanged"/>
         <TextBlock Text="0 = yalnız 0,32·V ile ön tahmin (T ≈ 0,5 s); resmî uyum için emilim alanı girin"

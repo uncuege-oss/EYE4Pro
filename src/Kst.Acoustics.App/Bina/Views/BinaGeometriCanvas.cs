@@ -12,8 +12,8 @@ namespace Kst.Acoustics.App.Bina.Views;
 
 /// M50 bina geometrisi 2D plan viewport'u.
 /// BinaKat doğrudan alır; DXF arka plan + oda blokları + açıklıklar + etiketler çizer.
-/// Oda düzenleme: çizim modu, köşe sürükleme, kenara çift tık = köşe ekle, köşeye sağ tık = köşe sil.
-public sealed class BinaGeometriCanvas : Control
+/// Oda düzenleme: köşe/duvar sürükleme, kenara çift tıkla köşe ekleme ve sağ tık menüsü.
+public sealed partial class BinaGeometriCanvas : Control
 {
     // ── Stiller ──────────────────────────────────────────────────────────────
 
@@ -21,6 +21,7 @@ public sealed class BinaGeometriCanvas : Control
     private static readonly SolidColorBrush GridBrush   = new(Color.Parse("#0A1A24"), 0.8);
     private static readonly SolidColorBrush DxfBrush    = new(Color.Parse("#1A3A50"), 0.75);
     private static readonly SolidColorBrush OdaFill     = new(Color.Parse("#0E3A52"), 0.28);
+    private static readonly SolidColorBrush CakismaDolgu = new(Color.Parse("#EF913D"), 0.78);
     private static readonly SolidColorBrush OdaStroke   = new(Color.Parse("#1E6A90"), 0.90);
     private static readonly SolidColorBrush OdaSeçFill  = new(Color.Parse("#0E6090"), 0.50);
     private static readonly SolidColorBrush OdaSeçBorder= new(Color.Parse("#40C8F0"), 1.0);
@@ -38,6 +39,8 @@ public sealed class BinaGeometriCanvas : Control
     private static readonly SolidColorBrush CizimBrush  = new(Color.Parse("#2AE08A"));
     private static readonly SolidColorBrush CizimFill   = new(Color.Parse("#2AE08A"), 0.15);
 
+    private static readonly Pen DikKoseOnizlemeKalemi = new(CizimBrush, 2)
+        { DashStyle = new DashStyle([5, 3], 0) };
     private static readonly Pen DxfPen      = new(DxfBrush, 0.8);
     private static readonly Pen OdaPen      = new(OdaStroke, 1.4);
     private static readonly Pen OdaSeçPen   = new(OdaSeçBorder, 2.0);
@@ -125,6 +128,8 @@ public sealed class BinaGeometriCanvas : Control
     // ── Viewport durumu ───────────────────────────────────────────────────────
 
     private double _zoom = 1.0;
+    // Render ve fare olayları kontrolün yerel koordinatlarında çalışır.
+    private Rect PlanAlani => new(Bounds.Size);
     private Vector _pan;
     private bool _isPanning;
     private Point _panStart;
@@ -162,6 +167,7 @@ public sealed class BinaGeometriCanvas : Control
 
     public void AciklikEkleBaslat(BinaAciklikTipi tip)
     {
+        BolmeyiKapat();
         OdaCizimIptal();
         _aciklikEkleTipi = tip;
         _aciklikBas = null;
@@ -199,7 +205,7 @@ public sealed class BinaGeometriCanvas : Control
     public Action? OnVertexTasimaBitti { get; set; }
     /// Seçili odanın index'inci kenarına çift tık → araya köşe ekle.
     public Action<int, double, double>? OnKenarCiftTiklandi { get; set; }
-    /// Seçili odanın index'inci köşesine sağ tık → köşeyi sil.
+    /// Kullanıcı sağ tık menüsünden seçili odanın bir noktasını silmeyi seçti.
     public Action<int>? OnVertexSilIstegi { get; set; }
 
     /// Açıklık çizgisine tıklama → seçim (null = seçim kalktı).
@@ -216,6 +222,7 @@ public sealed class BinaGeometriCanvas : Control
 
     public void OdaCizimBaslat()
     {
+        BolmeyiKapat();
         if (_aciklikEkleModu) AciklikEkleIptal();
         _cizimNoktalar.Clear();
         _cizimFare = null;
@@ -262,7 +269,7 @@ public sealed class BinaGeometriCanvas : Control
     public override void Render(DrawingContext ctx)
     {
         base.Render(ctx);
-        var bounds = Bounds;
+        var bounds = PlanAlani;
         using var _ = ctx.PushClip(bounds);
         ctx.FillRectangle(BgBrush, bounds);
 
@@ -312,9 +319,19 @@ public sealed class BinaGeometriCanvas : Control
         {
             DrawOdalar(ctx, kat, W2S);
             DrawAcikliklar(ctx, kat, W2S);
-            if (CetvelGoster)
+            if (CetvelGoster && !OdaBolmeModu)
                 DrawSelectedRoomDimensions(ctx, W2S);
             DrawVertexHandles(ctx, kat, W2S);
+            DuzenlemeOnizlemesiniCiz(ctx, W2S);
+            if (OdaBolmeModu) BolmeOnizlemesiniCiz(ctx, W2S);
+            if (_cakisanAlanlar.Count > 0)
+            {
+                var etiket = new FormattedText("Çakışan mahal alanı", System.Globalization.CultureInfo.CurrentCulture,
+                    FlowDirection.LeftToRight, Typeface.Default, 12, LabelBrush);
+                ctx.FillRectangle(BgBrush, new Rect(8, 8, 30 + etiket.Width, 24));
+                ctx.FillRectangle(CakismaDolgu, new Rect(14, 15, 10, 10));
+                ctx.DrawText(etiket, new Point(30, 12));
+            }
         }
         DrawCizim(ctx, W2S);
         if (CetvelGoster)
@@ -455,7 +472,7 @@ public sealed class BinaGeometriCanvas : Control
         wx = wy = 0;
         var kat = Kat;
         if (kat is null) return false;
-        var bounds = Bounds;
+        var bounds = PlanAlani;
         if (bounds.Width < 4 || bounds.Height < 4) return false;
         var (sc, ox, oy, minX, maxY) = GetLayout(bounds, kat);
         if (!double.IsFinite(sc) || sc <= 0) return false;
@@ -479,43 +496,62 @@ public sealed class BinaGeometriCanvas : Control
 
     // ── Hit test (ekran koordinatında) ────────────────────────────────────────
 
-    /// Seçili odanın ekrandaki köşe karelerinden birine isabet → köşe index'i, yoksa -1.
-    private int HitTestVertex(Point screen)
+    /// Sabit ekran yarıçapı içindeki en yakın köşe, yoksa -1.
+    private int HitTestVertex(Point screen, BinaOda? oda)
     {
-        var oda = SeciliOda();
         var kat = Kat;
-        if (oda is null || kat is null) return -1;
-        var bounds = Bounds;
+        if (oda is null || oda.Poligon.Count < 3 || kat is null) return -1;
+        var bounds = PlanAlani;
         var (sc, ox, oy, minX, maxY) = GetLayout(bounds, kat);
         if (!double.IsFinite(sc) || sc <= 0) return -1;
 
+        int hedef = -1;
+        double enYakin = VertexHitPx * VertexHitPx;
         for (int i = 0; i < oda.Poligon.Count; i++)
         {
             var p = W2Screen(oda.Poligon[i].X, oda.Poligon[i].Y, sc, ox, oy, minX, maxY, bounds);
             double dx = p.X - screen.X, dy = p.Y - screen.Y;
-            if (dx * dx + dy * dy <= VertexHitPx * VertexHitPx) return i;
+            double uzaklik = dx * dx + dy * dy;
+            if (uzaklik < enYakin || (uzaklik == enYakin && hedef < 0))
+            {
+                hedef = i;
+                enYakin = uzaklik;
+            }
         }
-        return -1;
+        return hedef;
     }
 
     /// Seçili odanın kenarlarından birine isabet → kenar başlangıç köşe index'i, yoksa -1.
-    private int HitTestEdge(Point screen)
-    {
-        var oda = SeciliOda();
-        var kat = Kat;
-        if (oda is null || kat is null || oda.Poligon.Count < 3) return -1;
-        var bounds = Bounds;
-        var (sc, ox, oy, minX, maxY) = GetLayout(bounds, kat);
-        if (!double.IsFinite(sc) || sc <= 0) return -1;
+    private int HitTestEdge(Point screen) => EnYakinKenar(screen, sadeceSecili: true).Kenar;
 
-        for (int i = 0; i < oda.Poligon.Count; i++)
+    private (BinaOda? Oda, int Kenar, double Mesafe) EnYakinKenar(Point screen, bool sadeceSecili, double tolerans = EdgeHitPx)
+    {
+        var kat = Kat;
+        if (kat is null) return (null, -1, double.PositiveInfinity);
+        var bounds = PlanAlani;
+        var (sc, ox, oy, minX, maxY) = GetLayout(bounds, kat);
+        if (!double.IsFinite(sc) || sc <= 0) return (null, -1, double.PositiveInfinity);
+        Point Ekran(Point2D p) => W2Screen(p.X, p.Y, sc, ox, oy, minX, maxY, bounds);
+
+        (BinaOda? Oda, int Kenar) hedef = (null, -1);
+        double enYakin = tolerans;
+        foreach (var oda in kat.Odalar)
         {
-            var a = W2Screen(oda.Poligon[i].X, oda.Poligon[i].Y, sc, ox, oy, minX, maxY, bounds);
-            int j = (i + 1) % oda.Poligon.Count;
-            var b = W2Screen(oda.Poligon[j].X, oda.Poligon[j].Y, sc, ox, oy, minX, maxY, bounds);
-            if (NoktaKenarMesafe(screen, a, b) <= EdgeHitPx) return i;
+            if (oda.Poligon.Count < 3 || (sadeceSecili && oda.Id != SeciliOdaId)) continue;
+            var a = Ekran(oda.Poligon[^1]);
+            for (int i = 0; i < oda.Poligon.Count; i++)
+            {
+                var b = Ekran(oda.Poligon[i]);
+                double mesafe = NoktaKenarMesafe(screen, a, b);
+                if (mesafe < enYakin || (mesafe == enYakin && (hedef.Oda is null || oda.Id == SeciliOdaId)))
+                {
+                    enYakin = mesafe;
+                    hedef = (oda, (i + oda.Poligon.Count - 1) % oda.Poligon.Count);
+                }
+                a = b;
+            }
         }
-        return -1;
+        return (hedef.Oda, hedef.Kenar, enYakin);
     }
 
     /// Açıklık çizgilerinden birine isabet → açıklık, yoksa null.
@@ -523,7 +559,7 @@ public sealed class BinaGeometriCanvas : Control
     {
         var kat = Kat;
         if (kat is null || kat.Acikliklar.Count == 0) return null;
-        var bounds = Bounds;
+        var bounds = PlanAlani;
         var (sc, ox, oy, minX, maxY) = GetLayout(bounds, kat);
         if (!double.IsFinite(sc) || sc <= 0) return null;
 
@@ -702,9 +738,38 @@ public sealed class BinaGeometriCanvas : Control
         ctx.DrawGeometry(null, DxfPen, geom);
     }
 
+    // Köşe koordinatları yerinde düzenlenebildiği için yalnız liste referansı
+    // veya köşe sayısı, kesişim önbelleğini doğrulamak için yeterli değildir.
+    private Point2D[][] _odaSinirlari = [];
+    private List<List<Point2D>> _cakisanAlanlar = [];
+
+    private void CakismalariGuncelle(BinaKat kat)
+    {
+        if (_odaSinirlari.Length == kat.Odalar.Count &&
+            !_odaSinirlari.Where((p, i) => !kat.Odalar[i].Poligon.SequenceEqual(p)).Any()) return;
+
+        _odaSinirlari = kat.Odalar.Select(o => o.Poligon.ToArray()).ToArray();
+        var kutular = _odaSinirlari.Where(p => p.Length >= 3)
+            .Select(p => (Poligon: p, Sol: p.Min(v => v.X), Sag: p.Max(v => v.X),
+                Alt: p.Min(v => v.Y), Ust: p.Max(v => v.Y))).OrderBy(k => k.Sol).ToArray();
+        var kesisimler = new List<List<Point2D>>();
+        for (int i = 0; i < kutular.Length; i++)
+        {
+            var a = kutular[i];
+            for (int j = i + 1; j < kutular.Length && kutular[j].Sol < a.Sag; j++)
+            {
+                var b = kutular[j];
+                if (a.Ust <= b.Alt || b.Ust <= a.Alt) continue;
+                kesisimler.AddRange(ClipperAdaptor.Kesisim([a.Poligon], [b.Poligon]));
+            }
+        }
+        _cakisanAlanlar = ClipperAdaptor.Birlestir(kesisimler);
+    }
+
     private void DrawOdalar(DrawingContext ctx, BinaKat kat, Func<Point2D, Point> w2s)
     {
         var seciliId = SeciliOdaId;
+        var sekiller = new List<(BinaOda Oda, StreamGeometry Geometri)>();
         foreach (var oda in kat.Odalar)
         {
             if (oda.Poligon.Count < 3) continue;
@@ -718,10 +783,31 @@ public sealed class BinaGeometriCanvas : Control
                     gc.LineTo(w2s(oda.Poligon[i]));
                 gc.EndFigure(true);
             }
-            ctx.DrawGeometry(secili ? OdaSeçFill : OdaFill, secili ? OdaSeçPen : OdaPen, geom);
+            ctx.DrawGeometry(secili ? OdaSeçFill : OdaFill, null, geom);
+            sekiller.Add((oda, geom));
+        }
+
+        CakismalariGuncelle(kat);
+        if (_cakisanAlanlar.Count > 0)
+        {
+            var alan = new StreamGeometry();
+            using (var gc = alan.Open())
+            {
+                foreach (var halka in _cakisanAlanlar)
+                {
+                    gc.BeginFigure(w2s(halka[0]), true);
+                    for (int i = 1; i < halka.Count; i++) gc.LineTo(w2s(halka[i]));
+                    gc.EndFigure(true);
+                }
+            }
+            ctx.DrawGeometry(CakismaDolgu, null, alan);
+        }
+        foreach (var (oda, geom) in sekiller)
+        {
+            ctx.DrawGeometry(null, oda.Id == seciliId ? OdaSeçPen : OdaPen, geom);
 
             // Oda ismi etiketi
-            if (string.IsNullOrWhiteSpace(oda.Ad)) continue;
+            if (string.IsNullOrWhiteSpace(oda.Ad) || (_bolmeOnizleme is not null && ReferenceEquals(oda, _bolunenOda))) continue;
             var merkez = w2s(oda.Merkez.X > 0 || oda.Merkez.Y > 0
                 ? oda.Merkez
                 : new Point2D(
@@ -926,21 +1012,15 @@ public sealed class BinaGeometriCanvas : Control
         var pt = e.GetCurrentPoint(this);
         var pos = e.GetPosition(this);
 
-        // Sağ tık → köşe sil (seçili odada, çizim modu dışında)
-        if (pt.Properties.IsRightButtonPressed && !_odaCizimModu)
+        if (pt.Properties.IsLeftButtonPressed)
         {
-            int vi = HitTestVertex(pos);
-            if (vi >= 0)
+            if (OdaBolmeModu)
             {
-                OnVertexSilIstegi?.Invoke(vi);
-                InvalidateVisual();
+                Focus();
+                BolmeIsaretle(pos, tiklandi: true);
                 e.Handled = true;
                 return;
             }
-        }
-
-        if (pt.Properties.IsLeftButtonPressed)
-        {
             // Çift tık: çizimde → poligonu bitir; seçili oda kenarında → köşe ekle
             if (e.ClickCount == 2)
             {
@@ -963,7 +1043,7 @@ public sealed class BinaGeometriCanvas : Control
             // Köşe / kenar sürükleme başlat (çizim modu dışında)
             if (!_odaCizimModu)
             {
-                int vi = HitTestVertex(pos);
+                int vi = HitTestVertex(pos, SeciliOda());
                 if (vi >= 0)
                 {
                     _dragVertexIdx = vi;
@@ -1005,6 +1085,11 @@ public sealed class BinaGeometriCanvas : Control
         base.OnPointerMoved(e);
         var pos = e.GetPosition(this);
 
+        if (OdaBolmeModu && !_isPanning)
+        {
+            BolmeIsaretle(pos, tiklandi: false);
+            return;
+        }
         // Köşe sürükleme
         if (_dragVertexIdx >= 0)
         {
@@ -1123,6 +1208,7 @@ public sealed class BinaGeometriCanvas : Control
         _isPanning = false;
         e.Pointer.Capture(null);
 
+        if (OdaBolmeModu) { e.Handled = true; return; }
         if (!wasDrag && TryGetWorldPoint(now, out double wx, out double wy))
         {
             // Çizim modunda tıklama → nokta ekle / ilk noktaya yakınsa kapat
@@ -1172,20 +1258,20 @@ public sealed class BinaGeometriCanvas : Control
                 var acHit = HitTestAciklik(now);
                 if (acHit is not null)
                 {
-                    SeciliAciklikId = acHit.Id;
+                    SetCurrentValue(SeciliAciklikIdProperty, acHit.Id);
                     OnAciklikSecildi?.Invoke(acHit);
                 }
                 else
                 {
                     if (SeciliAciklikId is not null)
                     {
-                        SeciliAciklikId = null;
+                        SetCurrentValue(SeciliAciklikIdProperty, null);
                         OnAciklikSecildi?.Invoke(null);
                     }
                     var hit = kat.Odalar.FirstOrDefault(o =>
                         o.Poligon.Count >= 3 &&
                         PoligonYardimci.IsPointInside(new Point2D(wx, wy), o.Poligon));
-                    SeciliOdaId = hit?.Id;
+                    SetCurrentValue(SeciliOdaIdProperty, hit?.Id);
                     OnOdaSecildi?.Invoke(hit);
                 }
             }
@@ -1198,7 +1284,7 @@ public sealed class BinaGeometriCanvas : Control
     {
         base.OnPointerWheelChanged(e);
         var mouse = e.GetPosition(this);
-        var c = Bounds.Center;
+        var c = PlanAlani.Center;
         double factor = e.Delta.Y > 0 ? 1.15 : 1.0 / 1.15;
         double newZoom = Math.Clamp(_zoom * factor, MinZoom, MaxZoom);
         double ratio = newZoom / _zoom;

@@ -11,7 +11,13 @@ using Kst.Acoustics.Core.Common.Geometry;
 namespace Kst.Acoustics.Core.BuildingAcoustics.Geometry;
 
 public sealed record M08ImportSonucu(
-    int YeniKat, int GuncellenenKat, int KorunanEskiKat, List<string> Uyarilar);
+    int YeniKat, int GuncellenenKat, int KorunanEskiKat, List<string> Uyarilar)
+{
+    public int KorunanAtamaliMekan { get; init; }
+    public int SilinenAtamaliMekan { get; init; }
+    public int AtananAciklik { get; init; }
+    public int EslesmeyenAciklik { get; init; }
+}
 
 /// <summary>
 /// M50 → M08 köprüsü (4.1): BinaGeometri'yi BinaProje'nin Kat/Mekan modeline uygular
@@ -26,8 +32,7 @@ public sealed record M08ImportSonucu(
 ///
 /// Id kararlılığı: Mekan.Id, BinaOda.Id'den deterministik üretilir (Guid ise doğrudan,
 /// değilse MD5 tabanlı kararlı Guid) — geometri yeniden yüklendiğinde eşleşme bozulmaz.
-/// Kat eşleşmesi KatNo iledir (M08 Kat modelinde Id yok); kat sırası M50 koleksiyon
-/// sırasından korunur.
+/// M50 kat ve oda kimlikleri sıralama ve yeniden numaralandırma sırasında değişmez.
 /// </summary>
 public static class BinaGeometriMekanAdapteri
 {
@@ -35,43 +40,33 @@ public static class BinaGeometriMekanAdapteri
     {
         var uyarilar = new List<string>();
         int yeni = 0, guncellenen = 0, korunan = 0;
+        int atananAciklik = 0, eslesmeyenAciklik = 0;
+        EskiBaglantilariTamamla(proje);
+        var eskiKatlar = proje.Katlar.ToList();
+        var eskiOdalar = eskiKatlar.SelectMany(k => k.Mekanlar).ToDictionary(m => m.Id);
+        var atamaliIdler = eskiOdalar.Values.Where(AkustikVerisiVar).Select(m => m.Id).ToHashSet();
+        var aciklikMalzemeleri = eskiOdalar.Values.SelectMany(m => m.Bolmeler)
+            .SelectMany(b => b.Acikliklar).Where(a => a.AciklikId != null && a.YapiElemani != null)
+            .GroupBy(a => a.AciklikId!).ToDictionary(g => g.Key, g => g.First().YapiElemani!);
 
         // 4.3 — Bağlantı bilgisi: yol + revizyon damgası + gömülü kopya
         if (dosyaYolu is not null) proje.BinaGeometriYolu = dosyaYolu;
         proje.BinaGeometriRevizyon = geo.GeometriRevizyon;
         proje.BinaGeometriKopya = geo;
 
-        var geoKatNolari = new HashSet<int>(geo.Katlar.Select(k => k.KatNo));
-        var geoKatSirasi = geo.Katlar
-            .Select((k, index) => (k.KatNo, Index: index))
-            .ToDictionary(x => x.KatNo, x => x.Index);
-
-        // Geometride olmayan eski katlar: atama taşıyan mekanı yoksa kaldır, varsa koru + uyar.
-        foreach (var eski in proje.Katlar.Where(k => !geoKatNolari.Contains(k.KatNo)).ToList())
-        {
-            bool atamaVar = eski.Mekanlar.Any(m =>
-                m.ZeminYapiElemani != null || m.TavanYapiElemani != null ||
-                m.Bolmeler.Any(b => b.YapiElemani != null));
-            if (!atamaVar)
-            {
-                proje.Katlar.Remove(eski);
-            }
-            else
-            {
-                korunan++;
-                uyarilar.Add($"'{eski.Ad}' katı yeni geometride yok; malzeme ataması taşıdığı için korundu.");
-            }
-        }
-
+        var katKotlari = M50KatKotlari(geo);
+        var kullanilanNolar = geo.Katlar.Select(k => k.KatNo).ToHashSet();
+        var gelenOdaIdleri = geo.Katlar.SelectMany(k => k.Odalar).Select(o => OdaIdToGuid(o.Id)).ToHashSet();
+        var aktarilanKatlar = new List<Kat>();
         var odaServisi = new OdaTespitServisi();
 
         foreach (var geoKat in geo.Katlar)
         {
-            var hedef = proje.Katlar.FirstOrDefault(k => k.KatNo == geoKat.KatNo);
+            var hedef = eskiKatlar.FirstOrDefault(k => k.GeometriKatId == geoKat.Id)
+                     ?? eskiKatlar.FirstOrDefault(k => k.GeometriKatId == null && k.KatNo == geoKat.KatNo);
             if (hedef is null)
             {
                 hedef = new Kat { KatNo = geoKat.KatNo };
-                proje.Katlar.Add(hedef);
                 yeni++;
             }
             else
@@ -79,7 +74,9 @@ public static class BinaGeometriMekanAdapteri
                 guncellenen++;
             }
 
-            KatiGuncelle(hedef, geoKat);
+            eskiKatlar.Remove(hedef);
+            aktarilanKatlar.Add(hedef);
+            KatiGuncelle(hedef, geoKat, eskiOdalar, katKotlari[geoKat.Id]);
 
             // Bölme üretimi — komşuluklar geometriden yeniden tespit edilir;
             // önceki YapiElemani/Acikliklar geometrik yakınlıkla korunur.
@@ -87,22 +84,40 @@ public static class BinaGeometriMekanAdapteri
 
             // 4.2 — Açıklıklar M50'den yeniden yerleştirilir; M08'in sahiplendiği
             // tek veri olan AciklikId → YapiElemani eşlemesi korunur.
-            AcikliklariEsitle(hedef, geoKat);
+            var adet = AcikliklariEsitle(hedef, geoKat, aciklikMalzemeleri);
+            atananAciklik += adet;
+            eslesmeyenAciklik += geoKat.Acikliklar.Count(a => !a.IptalEdildi) - adet;
         }
 
-        proje.Katlar.Sort((a, b) =>
+        foreach (var eski in eskiKatlar)
         {
-            bool aGeo = geoKatSirasi.TryGetValue(a.KatNo, out var aIndex);
-            bool bGeo = geoKatSirasi.TryGetValue(b.KatNo, out var bIndex);
-            if (aGeo && bGeo) return aIndex.CompareTo(bIndex);
-            if (aGeo) return -1;
-            if (bGeo) return 1;
-            return a.KatNo.CompareTo(b.KatNo);
-        });
+            foreach (var tasinan in eski.Mekanlar.Where(m => gelenOdaIdleri.Contains(m.Id)).ToList())
+                eski.Mekanlar.Remove(tasinan);
+            if (!eski.Mekanlar.Any(AkustikVerisiVar)) continue;
+            if (!kullanilanNolar.Add(eski.KatNo))
+            {
+                eski.KatNo = kullanilanNolar.Max() + 1;
+                kullanilanNolar.Add(eski.KatNo);
+            }
+            aktarilanKatlar.Add(eski);
+            korunan++;
+            uyarilar.Add($"'{eski.Ad}' katı yeni geometride yok; akustik ataması taşıdığı için korundu.");
+        }
+        proje.Katlar = aktarilanKatlar;
+        var mevcutIdler = aktarilanKatlar.SelectMany(k => k.Mekanlar).Select(m => m.Id).ToHashSet();
+        if (eslesmeyenAciklik > 0)
+            uyarilar.Add($"{eslesmeyenAciklik} açıklık bir duvarla eşleştirilemedi.");
 
         // 4.4 — Patlatma M50 modeline bağlanır: geometrideki düşey birleşimler
         // M08 modeline indirgenir. Merge kuralı: M50'dekiler eklenir/güncellenir
         // (Id eşleşmesi); M08'de yerel oluşturulmuş kayıtlara dokunulmaz.
+        var gelenBirlesimIdleri = geo.DuseyBirlesimleri.Select(b => OdaIdToGuid(b.Id)).ToHashSet();
+        proje.DuseyMekanBirlesimleri.RemoveAll(b => b.M50denGeldi && !gelenBirlesimIdleri.Contains(b.Id));
+        var odaKatlari = aktarilanKatlar.SelectMany(k => k.Mekanlar.Select(m => (m.Id, k.KatNo)))
+            .ToDictionary(x => x.Id, x => x.KatNo);
+        foreach (var yerel in proje.DuseyMekanBirlesimleri.Where(b => !b.M50denGeldi))
+            foreach (var uye in yerel.Uyeler)
+                if (odaKatlari.TryGetValue(uye.MekanId, out var katNo)) uye.KatNo = katNo;
         foreach (var b in geo.DuseyBirlesimleri)
         {
             var id = OdaIdToGuid(b.Id);
@@ -113,6 +128,7 @@ public static class BinaGeometriMekanAdapteri
                 proje.DuseyMekanBirlesimleri.Add(hedefBirlesim);
             }
             hedefBirlesim.AktifMi = b.AktifMi;
+            hedefBirlesim.M50denGeldi = true;
             hedefBirlesim.UstKatNo = b.UstKatNo;
             hedefBirlesim.AltKatNo = b.AltKatNo;
             hedefBirlesim.Uyeler = b.Uyeler.Select(u => new DuseyMekanBirlesimUyesi
@@ -124,11 +140,59 @@ public static class BinaGeometriMekanAdapteri
             }).ToList();
         }
 
-        return new M08ImportSonucu(yeni, guncellenen, korunan, uyarilar);
+        return new M08ImportSonucu(yeni, guncellenen, korunan, uyarilar)
+        {
+            KorunanAtamaliMekan = atamaliIdler.Count(mevcutIdler.Contains),
+            SilinenAtamaliMekan = atamaliIdler.Count(id => !mevcutIdler.Contains(id)),
+            AtananAciklik = atananAciklik, EslesmeyenAciklik = eslesmeyenAciklik
+        };
     }
 
-    private static void KatiGuncelle(Kat hedef, BinaKat kaynak)
+    public static bool AkustikVerisiVar(Mekan m) =>
+        m.BagimsizBolumId != null || !string.IsNullOrWhiteSpace(m.KaynakDerecesi) || !string.IsNullOrWhiteSpace(m.AliciSinifi) ||
+        (!string.IsNullOrWhiteSpace(m.KullanimTipi) && m.KullanimTipi != m.Ad) ||
+        m.Sinif != Mekan.TureteMekanSinifi(m.KullanimTipi) || m.EmilimAlani > 0 || m.RT60 > 0 ||
+        m.TesisatSurekliDb > 0 || m.TesisatKesikliDb > 0 || m.ZeminYapiElemani != null ||
+        m.TavanYapiElemani != null || m.Bolmeler.Any(b => b.YapiElemani != null || b.Menfezler.Count > 0 ||
+            b.Junctions.Count > 0 || b.Acikliklar.Any(a => a.YapiElemani != null));
+
+    private static Dictionary<string, double> M50KatKotlari(BinaGeometri geo)
     {
+        var kotlar = new Dictionary<string, double>();
+        double z = 0;
+        foreach (var kat in geo.Katlar.Reverse())
+        {
+            if (kat.TabanKotuM is { } kot && double.IsFinite(kot)) z = kot;
+            kotlar.Add(kat.Id, z);
+            z += kat.KatYuksekligiM;
+        }
+        return kotlar;
+    }
+
+    internal static void EskiBaglantilariTamamla(BinaProje proje)
+    {
+        if (proje.BinaGeometriKopya is not { } eski) return;
+        var kotlar = M50KatKotlari(eski);
+        foreach (var kat in proje.Katlar.Where(k => k.GeometriKatId == null))
+        {
+            var kaynak = eski.Katlar.FirstOrDefault(k => k.KatNo == kat.KatNo);
+            if (kaynak == null) continue;
+            kat.GeometriKatId = kaynak.Id;
+            kat.TabanKotuM = kotlar[kaynak.Id];
+            var odalar = kaynak.Odalar.ToDictionary(o => OdaIdToGuid(o.Id));
+            foreach (var mekan in kat.Mekanlar)
+                if (odalar.TryGetValue(mekan.Id, out var oda)) mekan.TabanKotuOverrideM = oda.TabanKotuOverrideM;
+        }
+        var m50Idleri = eski.DuseyBirlesimleri.Select(b => OdaIdToGuid(b.Id)).ToHashSet();
+        foreach (var b in proje.DuseyMekanBirlesimleri)
+            if (m50Idleri.Contains(b.Id)) b.M50denGeldi = true;
+    }
+
+    private static void KatiGuncelle(Kat hedef, BinaKat kaynak, Dictionary<Guid, Mekan> eskiler, double kot)
+    {
+        hedef.GeometriKatId = kaynak.Id;
+        hedef.KatNo = kaynak.KatNo;
+        hedef.TabanKotuM = kot;
         hedef.Ad = kaynak.Ad;
         hedef.KatYuksekligi = kaynak.KatYuksekligiM;
         hedef.DxfFilePath = kaynak.DxfFilePath;
@@ -145,7 +209,6 @@ public static class BinaGeometriMekanAdapteri
             .ToList();
 
         // Mekanlar: kararlı Id eşleşmesiyle birleştir — akustik alanlar korunur.
-        var eskiler = hedef.Mekanlar.ToDictionary(m => m.Id);
         var yeniListe = new List<Mekan>();
         foreach (var oda in kaynak.Odalar)
         {
@@ -160,10 +223,12 @@ public static class BinaGeometriMekanAdapteri
             }
 
             // Yalnız geometri alanları güncellenir
+            BolmeKoordinatlariniHizala(mekan, oda.Poligon);
             mekan.Ad = oda.Ad;
             mekan.Poligon = oda.Poligon.Select(p => new Point2D(p.X, p.Y)).ToList();
             mekan.Alan = oda.AlanM2;
             mekan.Yukseklik = oda.YukseklikOverrideM ?? kaynak.KatYuksekligiM;
+            mekan.TabanKotuOverrideM = oda.TabanKotuOverrideM;
 
             yeniListe.Add(mekan);
         }
@@ -172,42 +237,55 @@ public static class BinaGeometriMekanAdapteri
         foreach (var m in yeniListe) hedef.Mekanlar.Add(m);
     }
 
+    // Kaydedilmiş M08 katı açılırken yerel orijin sıfırlanabilir. Eşleşen oda yalnız
+    // ötelendiyse duvar atamalarını da yeni koordinat sisteminde topolojiye ver.
+    private static void BolmeKoordinatlariniHizala(Mekan mekan, IReadOnlyList<Point2D> yeni)
+    {
+        if (yeni.Count == 0 || mekan.Poligon.Count != yeni.Count) return;
+        var eski = mekan.Poligon;
+        double dx = yeni[0].X - eski[0].X, dy = yeni[0].Y - eski[0].Y;
+        if (Math.Abs(dx) < 1e-9 && Math.Abs(dy) < 1e-9) return;
+        Point2D Otele(Point2D p) => new(p.X + dx, p.Y + dy);
+        for (int i = 1; i < yeni.Count; i++)
+            if (KareMesafe(Otele(eski[i]), yeni[i]) > 1e-10) return;
+        foreach (var b in mekan.Bolmeler)
+        {
+            b.Baslangic = Otele(b.Baslangic);
+            b.Bitis = Otele(b.Bitis);
+            foreach (var a in b.Acikliklar)
+            {
+                a.Baslangic = Otele(a.Baslangic);
+                a.Bitis = Otele(a.Bitis);
+            }
+        }
+    }
+
     /// 4.2 — M50 açıklıklarını katın bölmelerine yerleştirir.
     /// Boyutlar (Genislik/Yukseklik/Esik) M50 geometrisinden okunur; M08'in
     /// sahiplendiği tek veri AciklikId → YapiElemani eşlemesidir ve yeniden
     /// uygulamada korunur. Elle eklenmiş (AciklikId'siz) açıklıklara dokunulmaz.
-    private static void AcikliklariEsitle(Kat hedef, BinaKat kaynak)
+    private static int AcikliklariEsitle(Kat hedef, BinaKat kaynak, Dictionary<string, YapiElemani> atamalar)
     {
-        // 1. Mevcut malzeme eşlemesini topla
-        var atamalar = new Dictionary<string, YapiElemani>();
-        foreach (var m in hedef.Mekanlar)
-            foreach (var b in m.Bolmeler)
-                foreach (var a in b.Acikliklar)
-                    if (a.AciklikId is { } id && a.YapiElemani is { } ye)
-                        atamalar[id] = ye;
-
-        // 2. Geometriden gelen açıklıkları temizle (elle eklenenler kalır)
-        foreach (var m in hedef.Mekanlar)
-            foreach (var b in m.Bolmeler)
-                b.Acikliklar.RemoveAll(a => a.GeometridenGelir);
-
-        // 3. M50 açıklıklarını yeniden yerleştir (DxfKatPlaniParser ile aynı kural:
-        //    orta nokta poligon içinde + en yakın bölme segmentine <= 0.20 m)
-        foreach (var m in hedef.Mekanlar)
+        var duvarlar = hedef.Mekanlar.SelectMany(m => m.Bolmeler).Where(b => b.HasGeometry).ToList();
+        foreach (var b in duvarlar) b.Acikliklar.RemoveAll(a => a.GeometridenGelir);
+        int eslesen = 0;
+        foreach (var a in kaynak.Acikliklar.Where(a => !a.IptalEdildi))
         {
-            foreach (var a in kaynak.Acikliklar)
+            var yuz = EnYakinDuvar(a, duvarlar, 0.20);
+            if (yuz == null) continue;
+            eslesen++;
+            var yuzler = new List<Bolme> { yuz };
+            if (yuz.AliciMekan is { } komsu)
             {
-                if (a.IptalEdildi) continue;
-                var orta = new Point2D((a.Bas.X + a.Bit.X) * 0.5, (a.Bas.Y + a.Bit.Y) * 0.5);
-                if (!PoligonYardimci.IsPointInside(orta, m.Poligon)) continue;
-
-                var hedefBolme = m.Bolmeler
-                    .Where(b => b.HasGeometry)
-                    .Select(b => new { Bolme = b, D = PoligonYardimci.SegmentMesafesi(orta, b.Baslangic, b.Bitis) })
-                    .OrderBy(x => x.D)
-                    .FirstOrDefault();
-                if (hedefBolme == null || hedefBolme.D > 0.20) continue;
-
+                // Aynı fiziksel açıklık, kalın duvarın karşı oda yüzünde de havayı geçirir.
+                var karsi = EnYakinDuvar(a, komsu.Bolmeler.Where(b => b.AliciMekan == yuz.KaynakMekan), 1.0);
+                if (karsi != null) yuzler.Add(karsi);
+            }
+            foreach (var hedefBolme in yuzler)
+            {
+                var bas = PoligonYardimci.SegmentProje(a.Bas, hedefBolme.Baslangic, hedefBolme.Bitis);
+                var bit = PoligonYardimci.SegmentProje(a.Bit, hedefBolme.Baslangic, hedefBolme.Bitis);
+                var orta = OrtaNokta(bas, bit);
                 double yukseklik = a.YukseklikM > 0 ? a.YukseklikM
                     : BinaAciklik.VarsayilanYukseklik(a.Tip);
 
@@ -215,31 +293,56 @@ public static class BinaGeometriMekanAdapteri
                 // çift kayıt oluşturma — elle kaydı düşür, malzemesini devral.
                 // (Eski M08 projesinin ilk round-trip'inde elle açıklıklar M50
                 // kimliği kazanır; hesaplardaki açıklık alanı değişmemiş olur.)
-                var elleEski = hedefBolme.Bolme.Acikliklar.FirstOrDefault(x =>
+                var elleEski = hedefBolme.Acikliklar.FirstOrDefault(x =>
                     !x.GeometridenGelir &&
                     KareMesafe(OrtaNokta(x.Baslangic, x.Bitis), orta) <= 0.10 * 0.10);
                 YapiElemani? devralinan = null;
                 if (elleEski is not null)
                 {
                     devralinan = elleEski.YapiElemani;
-                    hedefBolme.Bolme.Acikliklar.Remove(elleEski);
+                    hedefBolme.Acikliklar.Remove(elleEski);
                 }
 
-                hedefBolme.Bolme.Acikliklar.Add(new BolmeAcikligi
+                hedefBolme.Acikliklar.Add(new BolmeAcikligi
                 {
                     AciklikId = a.Id,
                     Tip = a.Tip == BinaAciklikTipi.Kapi
                         ? BolmeAcikligiTipi.Kapi
                         : BolmeAcikligiTipi.Pencere,
-                    Baslangic = a.Bas,
-                    Bitis = a.Bit,
+                    Baslangic = bas,
+                    Bitis = bit,
                     Genislik = a.GenislikM,
                     Yukseklik = yukseklik,
                     EsikYuksekligiM = a.EsikYuksekligiM,
+                    EsikYuksekligiBelirtildi = a.EsikYuksekligiBelirtildi,
                     YapiElemani = atamalar.GetValueOrDefault(a.Id) ?? devralinan
                 });
             }
         }
+        return eslesen;
+    }
+
+    private static Bolme? EnYakinDuvar(BinaAciklik a, IEnumerable<Bolme> adaylar, double tolerans)
+    {
+        var orta = OrtaNokta(a.Bas, a.Bit);
+        double ax = a.Bit.X - a.Bas.X, ay = a.Bit.Y - a.Bas.Y;
+        double boy = Math.Sqrt(ax * ax + ay * ay);
+        if (boy <= 1e-6) return null;
+        Bolme? secilen = null;
+        double enYakin = double.PositiveInfinity;
+        foreach (var b in adaylar)
+        {
+            double dx = b.Bitis.X - b.Baslangic.X, dy = b.Bitis.Y - b.Baslangic.Y;
+            double uzunluk = Math.Sqrt(dx * dx + dy * dy);
+            if (uzunluk <= 1e-6 || Math.Abs(ax * dy - ay * dx) > 0.15 * boy * uzunluk) continue;
+            double merkez = ((orta.X - b.Baslangic.X) * dx + (orta.Y - b.Baslangic.Y) * dy) / uzunluk;
+            if (merkez < 0 || merkez > uzunluk) continue;
+            double mesafe = PoligonYardimci.SegmentMesafesi(orta, b.Baslangic, b.Bitis);
+            if (mesafe > tolerans || mesafe >= enYakin) continue;
+            secilen = b;
+            enYakin = mesafe;
+        }
+        return secilen;
     }
 
     private static Point2D OrtaNokta(Point2D a, Point2D b) =>

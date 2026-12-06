@@ -55,6 +55,8 @@ public partial class BolmeMalzemePanel : UserControl
         _editingAciklik = null;
         _tumMalzemeler = LoadMaterials();
         MalzemeListesi.ItemsSource = _tumMalzemeler;
+        _contextUpdating = true;
+        TavanCombo.ItemsSource = _tumMalzemeler.Where(e => e.Tip == YapiElemaniTipi.Tavan).ToList();
         DosemeCombo.ItemsSource = _tumMalzemeler
             .Where(m => m.Tip == YapiElemaniTipi.Doseme)
             .ToList();
@@ -68,7 +70,6 @@ public partial class BolmeMalzemePanel : UserControl
         AciklikForm.IsVisible = false;
         AciklikStackPanel.Children.Clear();
 
-        _contextUpdating = true;
         if (DataContext is Mekan mekan)
         {
             // Düşey birleşimde: bu odanın + partner oda(lar)ın duvarları birlikte gösterilir,
@@ -81,6 +82,7 @@ public partial class BolmeMalzemePanel : UserControl
                 ? $"({mekan.Bolmeler.Count} + {_gosterilenBolmeler.Count - mekan.Bolmeler.Count} birleşik)"
                 : $"({mekan.Bolmeler.Count})";
             BolmeListesi.ItemsSource = _gosterilenBolmeler;
+            TavanCombo.SelectedItem = FindMatchingMaterial(mekan.TavanYapiElemani, YapiElemaniTipi.Tavan);
             DosemeCombo.SelectedItem = FindMatchingMaterial(mekan.ZeminYapiElemani, YapiElemaniTipi.Doseme);
         }
         else
@@ -89,6 +91,7 @@ public partial class BolmeMalzemePanel : UserControl
             BolmeSayisiLabel.Text = "";
             BolmeListesi.ItemsSource = null;
             DosemeCombo.SelectedItem = null;
+            TavanCombo.SelectedItem = null;
         }
         _contextUpdating = false;
 
@@ -440,6 +443,23 @@ public partial class BolmeMalzemePanel : UserControl
     }
 
     // ── Açıklıklar Listesi ───────────────────────────────────────────────────
+
+    public void KontrolHedefiniAc(Kst.Acoustics.App.BuildingAcoustics.ViewModels.AtamaBekleyenSatiri satir)
+    {
+        SecBolme(satir.Bolme);
+        if (satir.Aciklik != null)
+            SelectBolmeAndAciklik(satir.Bolme, satir.Aciklik);
+        var secim = satir.Hedef switch
+        {
+            Kst.Acoustics.App.BuildingAcoustics.ViewModels.KontrolHedefi.Aciklik => (Control)AciklikMalzemeCombo,
+            Kst.Acoustics.App.BuildingAcoustics.ViewModels.KontrolHedefi.Tavan => TavanCombo,
+            Kst.Acoustics.App.BuildingAcoustics.ViewModels.KontrolHedefi.Doseme => DosemeCombo,
+            _ => MalzemeListesi
+        };
+        secim.BringIntoView();
+        secim.Focus();
+        if (secim is ComboBox combo && combo.IsEffectivelyEnabled) combo.IsDropDownOpen = true;
+    }
 
     private void GuncelleAciklikListesi()
     {
@@ -874,7 +894,15 @@ public partial class BolmeMalzemePanel : UserControl
         if (eleman.Tip != YapiElemaniTipi.Doseme) return;
 
         mekan.ZeminYapiElemani = eleman;
+        OnBolmeMalzemesiAtandi?.Invoke();
+    }
+
+    private void TavanCombo_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_contextUpdating || DataContext is not Mekan mekan ||
+            TavanCombo.SelectedItem is not YapiElemani { Tip: YapiElemaniTipi.Tavan } eleman) return;
         mekan.TavanYapiElemani = eleman;
+        OnBolmeMalzemesiAtandi?.Invoke();
     }
 
     private void DosemeKataUygulaBtn_OnClick(object? sender, RoutedEventArgs e)

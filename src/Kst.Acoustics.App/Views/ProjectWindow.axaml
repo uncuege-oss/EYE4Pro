@@ -115,10 +115,10 @@
 
         <!-- ═══════ TOOLBAR ═══════ -->
         <Border Background="#091320" Padding="14,10">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="4">
 
                 <!-- Sol: Başlık + Dosya İşlemleri -->
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <StackPanel Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Button Click="BackToMain_OnClick"
                             Background="#1A3050" Foreground="#90C0E8"
                             FontWeight="SemiBold" FontSize="12"
@@ -146,7 +146,7 @@
                     </Grid>
                     </Border>
                     <Border Background="#1A3050" CornerRadius="6" Padding="8,3">
-                        <TextBlock Text="{Binding ProjectName}"
+                        <TextBlock Text="{Binding ProjectName}" MaxWidth="195" TextTrimming="CharacterEllipsis"
                                    FontSize="13" Foreground="#90C0E8" FontWeight="SemiBold"/>
                     </Border>
                     <Border Background="#1A3050" CornerRadius="6" Padding="6,3">
@@ -159,6 +159,7 @@
                             FontWeight="SemiBold" FontSize="12"
                             CornerRadius="6" Padding="12,6"
                             Content="Aç"/>
+                    <Button Click="RecentProjects_OnClick" Content="Son projeler" Classes="toolBtn"/>
                     <Button Click="SaveProjectButton_OnClick"
                             Background="#1A4A2A" Foreground="#80EFA0"
                             FontWeight="SemiBold" FontSize="12"
@@ -176,17 +177,28 @@
                 </StackPanel>
 
                 <!-- Sağ: Sekme Başlıkları -->
-                <TabStrip x:Name="ModuleTabStrip" Grid.Column="2" SelectedIndex="{Binding #ModuleTabControl.SelectedIndex, Mode=TwoWay}" Background="Transparent" VerticalAlignment="Center">
+                <WrapPanel Grid.Row="1" VerticalAlignment="Center">
+                    <Button Content="Model kontrolü" Click="ReviewModel_OnClick" Classes="toolBtn"/>
+                    <Button Content="Malzeme ve noktalar" Classes="toolBtn">
+                        <Button.Flyout><MenuFlyout>
+                            <MenuItem Header="Yüzey malzemeleri" Tag="3" Click="NavigateStage_OnClick"/>
+                            <MenuItem Header="Kaynaklar ve alıcılar" Tag="1" Click="NavigateStage_OnClick"/>
+                        </MenuFlyout></Button.Flyout>
+                    </Button>
+                    <Button Content="Hesapla" Tag="4" Click="NavigateStage_OnClick" Classes="toolBtn"/>
+                    <Button Content="Rapor" Tag="6" Click="NavigateStage_OnClick" Classes="toolBtn"/>
+                </WrapPanel>
+                <TabStrip x:Name="ModuleTabStrip" Grid.Row="1" Grid.Column="1" SelectedIndex="{Binding #ModuleTabControl.SelectedIndex, Mode=TwoWay}" Background="Transparent" VerticalAlignment="Center">
                     <TabStrip.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="12"/>
+                            <StackPanel Orientation="Horizontal" Spacing="4"/>
                         </ItemsPanelTemplate>
                     </TabStrip.ItemsPanel>
                     <TabStripItem Content="Panel"/>
                     <TabStripItem Content="Nokta"/>
                     <TabStripItem Content="Işık"/>
                     <TabStripItem Content="Materyal"/>
-                    <TabStripItem Content="Simülasyon"/>
+                    <TabStripItem Content="Hesap"/>
                     <TabStripItem Content="Sonuç"/>
                     <TabStripItem Content="Rapor"/>
                 </TabStrip>
@@ -768,11 +780,13 @@
 
                                             <Border Background="#101D2A" CornerRadius="6" Padding="8,6"
                                                     BorderBrush="#20384E" BorderThickness="1">
+                                                <ContentControl Content="{Binding SelectedSource}">
+                                                <ContentControl.ContentTemplate><DataTemplate x:DataType="vm:AcousticPointViewModel">
                                                 <StackPanel Spacing="5">
                                                     <TextBlock Text="Seçili kaynak yönlülüğü"
                                                                FontSize="10" FontWeight="SemiBold" Foreground="#85B5DF"/>
-                                                    <ComboBox ItemsSource="{Binding DirectivityOptions}"
-                                                              SelectedItem="{Binding SelectedSource.Directivity}"
+                                                    <ComboBox ItemsSource="{Binding $parent[Window].((vm:ProjectWindowViewModel)DataContext).DirectivityOptions}"
+                                                              SelectedItem="{Binding Directivity}"
                                                               LostFocus="PointDirection_OnCommit"
                                                               FontSize="10" Padding="5,2">
                                                         <ComboBox.ItemTemplate>
@@ -782,21 +796,23 @@
                                                         </ComboBox.ItemTemplate>
                                                     </ComboBox>
                                                     <Grid ColumnDefinitions="*,*,*" ColumnSpacing="4">
-                                                        <TextBox Text="{Binding SelectedSource.AzimuthText}"
+                                                        <TextBox Text="{Binding AzimuthText}"
                                                                  PlaceholderText="Yatay açı (°)" LostFocus="PointDirection_OnCommit"
                                                                  FontSize="10" Padding="4,2"/>
-                                                        <TextBox Grid.Column="1" Text="{Binding SelectedSource.ElevationText}"
+                                                        <TextBox Grid.Column="1" Text="{Binding ElevationText}"
                                                                  PlaceholderText="Düşey açı (°)" LostFocus="PointDirection_OnCommit"
                                                                  FontSize="10" Padding="4,2"/>
-                                                        <TextBox Grid.Column="2" Text="{Binding SelectedSource.RollText}"
+                                                        <TextBox Grid.Column="2" Text="{Binding RollText}"
                                                                  PlaceholderText="Eksen açısı (°)" LostFocus="PointDirection_OnCommit"
                                                                  FontSize="10" Padding="4,2"/>
                                                     </Grid>
-                                                    <TextBox Text="{Binding SelectedSource.LoudspeakerId}"
+                                                    <TextBox Text="{Binding LoudspeakerId}"
                                                              PlaceholderText="Hoparlör kimliği (boşsa analitik desen)"
                                                              LostFocus="PointDirection_OnCommit"
                                                              FontSize="10" Padding="4,2"/>
                                                 </StackPanel>
+                                                </DataTemplate></ContentControl.ContentTemplate>
+                                                </ContentControl>
                                             </Border>
 
                                             <Grid ColumnDefinitions="*,*,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="4" RowSpacing="4">
@@ -1011,6 +1027,8 @@
                                 </Grid>
                                 <TextBlock Text="{Binding LightStatusText}"
                                            FontSize="11" Foreground="#4A7090" TextWrapping="Wrap"/>
+                                <Button Command="{Binding CancelLightTracingCommand}" IsVisible="{Binding IsLightRunning}"
+                                        Content="Ayna hesabını iptal et" Classes="toolBtn"/>
 
 
                             </StackPanel>
@@ -1359,9 +1377,9 @@
 
                             <!-- Çalıştır / İptal + ilerleme -->
                             <StackPanel Grid.Row="3" Spacing="6">
-                                <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                                <Grid ColumnDefinitions="*,*,*,Auto" ColumnSpacing="6">
                                     <Button x:Name="RunSimulationButton"
-                                            Content="Simülasyonu Başlat"
+                                            Content="Rapor hesabı"
                                             IsEnabled="{Binding CanRunSimulation}"
                                             Click="RunSimulationButton_OnClick"
                                             Background="#1A4A28" Foreground="#80E8A0"
@@ -1376,7 +1394,10 @@
                                             CornerRadius="6" Padding="10,6"
                                             FontSize="12" FontWeight="SemiBold"
                                             HorizontalAlignment="Stretch"/>
-                                    <Button Grid.Column="2"
+                                    <Button Grid.Column="2" Content="Hızlı önizleme" Click="RunPreview_OnClick"
+                                            Classes="toolBtn" IsEnabled="{Binding CanRunPreview}"
+                                            ToolTip.Tip="Daha az ışın ve seyrek haritayla tasarımı incele"/>
+                                    <Button Grid.Column="3"
                                             Content="■"
                                             IsVisible="{Binding IsSimulating}"
                                             Click="CancelSimulationButton_OnClick"
@@ -1436,6 +1457,9 @@
                                               SelectedIndex="{Binding SelectedPairIndex}"
                                               IsVisible="{Binding EchogramPairLabels.Count}"
                                               FontSize="11" HorizontalAlignment="Stretch" Padding="6,3"/>
+                                    <TextBlock Text="{Binding SelectedPairQualityText}" TextWrapping="Wrap" Foreground="#A6BDD3" FontSize="11"/>
+                                    <Button Command="{Binding SwitchResultModeCommand}" Content="{Binding AlternateResultLabel}"
+                                            IsVisible="{Binding HasAlternateResult}" Classes="toolBtn"/>
                                     <Grid ColumnDefinitions="*,Auto">
                                         <TextBlock Text="{Binding ResultsSummaryText}"
                                                    FontSize="11" Foreground="#4A7090"
@@ -1659,10 +1683,14 @@
                                                   SelectedIndex="{Binding SelectedGridParameterIndex}"
                                                   FontSize="10" Padding="4,2" HorizontalAlignment="Stretch"/>
                                     </Grid>
-                                    <controls:GridMapControl Grid.Row="1"
+                                    <StackPanel Grid.Row="1">
+                                    <controls:GridMapControl x:Name="ResultGridMap" CoordinateUnit="{Binding UnitShortName}"
                                         MapData="{Binding GridMapData}"
                                         SelectedParameter="{Binding SelectedGridParameter}"
                                         MinHeight="220"/>
+                                    <TextBlock Text="{Binding #ResultGridMap.CellDetail}" FontSize="11" Foreground="#BCD1E4"
+                                               TextWrapping="Wrap" Margin="8,3"/>
+                                    </StackPanel>
                                 </Grid>
                             </Border>
                             </Grid>
@@ -1706,6 +1734,27 @@
                     </ToggleButton>
                     <StackPanel Spacing="8" IsVisible="{Binding #SeciliYuzeyDonusumToggle.IsChecked}">
                         
+                        <WrapPanel>
+                            <Button Content="Önizle" Classes="toolBtn">
+                                <Button.Flyout>
+                                    <MenuFlyout>
+                                        <MenuItem Header="Panel açısı ve sarkma" Click="PreviewPanelEdit_OnClick"/>
+                                        <MenuItem Header="Döndürme" Click="PreviewRotation_OnClick"/>
+                                        <MenuItem Header="Taşıma" Click="PreviewTranslation_OnClick"/>
+                                        <MenuItem Header="Seçileni sil" Click="PreviewDeletion_OnClick"/>
+                                        <MenuItem Header="Üretilen panelleri temizle" Click="PreviewClear_OnClick"/>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button Content="Önizlemeyi kapat" Classes="toolBtn" Click="CancelPreview_OnClick"/>
+                            <Button Content="Geri al" Classes="toolBtn" IsEnabled="{Binding CanUndo}" Click="UndoRotationButton_OnClick"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding SelectedMaterialDetail}" Foreground="#9DBCD5" FontSize="11" TextWrapping="Wrap"/>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding HasSelectedSurface}">
+                            <ComboBox ItemsSource="{Binding SurfaceMaterialChoices}" SelectedItem="{Binding SelectedSurfaceMaterialChoice}"
+                                      DisplayMemberBinding="{Binding DisplayName}" FontSize="11"/>
+                            <Button Grid.Column="1" Content="Seçime ata" Click="ApplyViewportMaterial_OnClick" Classes="toolBtn"/>
+                        </Grid>
                         <!-- Seçili Yüzey Bilgisi ve Sil Butonu -->
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                             <Border Background="#121F2F" CornerRadius="6" Padding="8,5" BorderThickness="1" BorderBrush="#1A2D42">

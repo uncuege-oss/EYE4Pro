@@ -90,6 +90,7 @@ public partial class DxfKatPlaniParser
                 if (layers.TryGetValue(ad, out var layer))
                     layers[ad] = layer with { KotYukseklikEtiketiSayisi = layer.KotYukseklikEtiketiSayisi + olcuSayisi };
         }
-        return new(filePath, UnitWarning, layers.Values.OrderBy(l => l.Ad, StringComparer.OrdinalIgnoreCase).ToArray(), ogeler);
+        return new(filePath, UnitWarning, layers.Values.OrderBy(l => l.Ad, StringComparer.OrdinalIgnoreCase).ToArray(), ogeler,
+            dxf.DrawingVariables.InsUnits == netDxf.Units.DrawingUnits.Millimeters, scale);
     }
 }

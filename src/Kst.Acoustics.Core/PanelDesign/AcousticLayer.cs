@@ -10,6 +10,9 @@ public abstract class AcousticLayer
     /// </summary>
     public double Thickness { get; set; }
 
+    /// <summary>Captures the current inputs for a background calculation.</summary>
+    public virtual AcousticLayer Snapshot() => (AcousticLayer)MemberwiseClone();
+
     /// <summary>
     /// Calculates and returns the transfer matrix of this layer for a given frequency.
     /// </summary>

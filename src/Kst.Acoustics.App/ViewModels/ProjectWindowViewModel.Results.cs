@@ -335,35 +335,48 @@ public sealed partial class ProjectWindowViewModel
 
     // ── Simülasyon bitince çağrılır ───────────────────────────────────────────
 
+    private SimulationResult? _alternateResult;
+    public bool HasAlternateResult => _alternateResult is not null;
+    public string AlternateResultLabel => _alternateResult is null ? "" :
+        $"{(_alternateResult.Parameters.IsPreview ? "Önizlemeyi" : "Rapor hesabını")} göster{(_alternateResult.IsStale ? " (eski)" : "")}";
+
+    [RelayCommand]
+    private void SwitchResultMode()
+    {
+        if (_alternateResult is not { } alternate) return;
+        OnSimulationCompleted(alternate);
+        MarkDirty();
+    }
+
+    private SimulationResult VerifyStoredResult(SimulationResult stored)
+    {
+        var verified = CloneSimulationResult(stored);
+        var settings = _project.SimulationSettings ?? verified.Parameters;
+        if (verified.Parameters.IsPreview) settings = settings.AsPreview();
+        if (string.IsNullOrWhiteSpace(verified.InputFingerprint) ||
+            !string.Equals(verified.InputFingerprint, SimulationInputFingerprint.Compute(_project, settings), StringComparison.Ordinal))
+        {
+            verified.IsStale = true;
+            verified.StaleReason ??= "Kayıtlı sonuç ile proje girdilerinin izi eşleşmiyor. Yeniden hesaplayın.";
+        }
+        return verified;
+    }
+
     internal void OnSimulationCompleted(SimulationResult result)
     {
-        var isStoredProjectResult = ReferenceEquals(result, _project.LastResult);
-
-        // Constructor tarafından geri yüklenen sonucu, dosyanın bugünkü girdileriyle
-        // yeniden parmak izleyerek doğrula. Elle düzenlenmiş/eksik bir proje veya
-        // sonradan değiştirilmiş materyal/hoparlör kütüphanesi eski sonucu
-        // yanlışlıkla güncel gösteremez. Kopya almak ayrıca alt pencerenin stale
-        // işaretini parent MainWindow'un baseline nesnesine sızdırmasını engeller.
-        if (isStoredProjectResult)
+        if (ReferenceEquals(result, _project.LastResult))
         {
-            result = CloneSimulationResult(result);
-            if (string.IsNullOrWhiteSpace(result.InputFingerprint))
-            {
-                result.IsStale = true;
-                result.StaleReason ??= "Kayıtlı sonuçta girdi izi yok; güncelliği doğrulanamadı.";
-            }
-            else
-            {
-                var currentParameters = _project.SimulationSettings ?? result.Parameters;
-                var currentFingerprint = SimulationInputFingerprint.Compute(_project, currentParameters);
-                if (!string.Equals(currentFingerprint, result.InputFingerprint, StringComparison.Ordinal))
-                {
-                    result.IsStale = true;
-                    result.StaleReason ??= "Kayıtlı sonuç ile proje girdilerinin izi eşleşmiyor.";
-                }
-            }
+            result = VerifyStoredResult(result);
+            if (_project.AlternateSimulationResult is { } alternative && alternative.Parameters.IsPreview != result.Parameters.IsPreview)
+                _alternateResult = VerifyStoredResult(alternative);
         }
 
+        if (LastResult is { } previous && previous.Parameters.IsPreview != result.Parameters.IsPreview)
+            _alternateResult = previous;
+        OnPropertyChanged(nameof(HasAlternateResult));
+        OnPropertyChanged(nameof(AlternateResultLabel));
+
+        var oldPair = LastResult?.Echograms.ElementAtOrDefault(SelectedPairIndex);
         LastResult = result;
         IsSimulationResultStale = result.IsStale;
         var labels = result.Echograms
@@ -371,7 +384,8 @@ public sealed partial class ProjectWindowViewModel
             .ToArray();
 
         EchogramPairLabels  = labels;
-        SelectedPairIndex   = 0;
+        if (oldPair is null || !SelectResultPair(oldPair.SourceId, oldPair.ReceiverId))
+            SelectedPairIndex = 0;
         ResultsSummaryText  = $"{result.TotalArrivals:N0} geliş — {result.Elapsed.TotalSeconds:F1} sn";
         GridMapData         = result.GridMap;
         OnPropertyChanged(nameof(ImpulseResponseAvailabilityText));
@@ -401,9 +415,28 @@ public sealed partial class ProjectWindowViewModel
         StaleReason = source.StaleReason
     };
 
+    public bool SelectResultPair(int sourceId, int receiverId)
+    {
+        if (LastResult is null) return false;
+        for (var i = 0; i < LastResult.Echograms.Count; i++)
+        {
+            var pair = LastResult.Echograms[i];
+            if (pair.SourceId != sourceId || pair.ReceiverId != receiverId) continue;
+            SelectedPairIndex = i;
+            return true;
+        }
+        return false;
+    }
+
     private void ClearSimulationResults(string summary)
     {
         LastResult = null;
+        _alternateResult = null;
+        OnPropertyChanged(nameof(HasAlternateResult));
+        OnPropertyChanged(nameof(AlternateResultLabel));
+        GenerateReport();
+        _selectedPairQuality = "";
+        OnPropertyChanged(nameof(SelectedPairQualityText));
         IsSimulationResultStale = false;
         EchogramPairLabels = [];
         SelectedPairIndex = 0;
@@ -465,6 +498,10 @@ public sealed partial class ProjectWindowViewModel
     }
     private string _targetRtText = "Hedef RT60: —";
 
+    public string SelectedPairQualityText => LastResult is null ? "" :
+        $"{LastResult.ComputedAt.ToLocalTime():dd.MM.yyyy HH:mm} · {SimulationResultStateText}\n{_selectedPairQuality}";
+    private string _selectedPairQuality = "";
+
     private void RefreshResults()
     {
         var result = LastResult;
@@ -481,13 +518,15 @@ public sealed partial class ProjectWindowViewModel
 
         var criteria = RoomTypeRegistry.All.FirstOrDefault(c => c.Type == _project.SelectedRoomType) ?? RoomTypeRegistry.All[0];
         var (min, max) = criteria.GetTargetRtMid(RoomVolume);
-        TargetRtText = $"Hedef RT60 (Mid): {min:F2} - {max:F2} s ({criteria.DisplayName})";
+        var canCompareTarget = !IsSimulationResultStale && !result.Parameters.IsPreview && double.IsFinite(ap.RT60_Mid);
+        TargetRtText = canCompareTarget ? $"Hedef RT60 (Mid): {min:F2} - {max:F2} s ({criteria.DisplayName})" :
+            "Hedef karşılaştırması için güncel rapor hesabı ve iki geçerli orta bant gerekli.";
 
         var fs = ap.SchroederFrequency(RoomVolume);
-        ParameterRows = BuildParameterRows(ap, min, max, result.Reliability, fs);
+        ParameterRows = BuildParameterRows(ap, min, max, result.Reliability, fs, canCompareTarget);
         var fsText = double.IsNaN(fs) ? "—" : $"{fs:F0} Hz";
         var iaccText = double.IsNaN(ap.IACC) ? "—" : ap.IACC.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-        GlobalIndicesText = $"BR: {ap.BR:F2}  |  TR: {ap.TR:F2}  |  IACC: {iaccText}  |  fₛ: {fsText}";
+        GlobalIndicesText = $"BR: {FormatFinite(ap.BR, "F2")}  |  TR: {FormatFinite(ap.TR, "F2")}  |  IACC: {iaccText}  |  fₛ: {fsText}";
         RefreshPlotBand(ap);
         RefreshSti(ap);
 
@@ -518,7 +557,7 @@ public sealed partial class ProjectWindowViewModel
         if (double.IsNaN(sti))
         {
             StiValueText    = "—";
-            StiCategoryText = "Hesaplanamadı";
+            StiCategoryText = $"Ekogram tahmini için geçerli bant: {ap.Bands.Count(b => b.FrequencyHz >= 125 && double.IsFinite(b.DynamicRangeDb))}/7";
             StiReliabilityText = "Güven: Düşük";
             StiReliabilityColor = "#FF6060";
             HasStiResult    = false;
@@ -560,8 +599,16 @@ public sealed partial class ProjectWindowViewModel
                 : AcousticParameterCalculator.Compute(result.Echograms[idx], result.Parameters);
         }
 
-        var bi = Math.Clamp(SelectedBandIndex, 0, ap.Bands.Count - 1);
-        SelectedBandData = ap.Bands[bi];
+        var frequencies = AcousticParameterCalculator.Frequencies;
+        var hz = frequencies[Math.Clamp(SelectedBandIndex, 0, frequencies.Count - 1)];
+        var band = ap.Bands.FirstOrDefault(b => b.FrequencyHz == hz);
+        SelectedBandData = band;
+        var missing = frequencies.Where(f => !ap.Bands.Any(b => b.FrequencyHz == f && double.IsFinite(b.RT60))).ToArray();
+        var method = band is null ? "bant yok" : double.IsFinite(band.T30) ? "T30" : double.IsFinite(band.T20) ? "T20" :
+            double.IsFinite(band.EDT) ? "EDT" : "yetersiz düşüş veya örnek";
+        _selectedPairQuality = $"{hz} Hz · RT dayanağı: {method} · gözlenen düşüş: {FormatFinite(Math.Abs(band?.DynamicRangeDb ?? double.NaN), "F1")} dB. " +
+            (missing.Length == 0 ? "Tüm RT bantları geçerli." : $"RT verisi eksik: {string.Join(", ", missing)} Hz.");
+        OnPropertyChanged(nameof(SelectedPairQualityText));
     }
 
     private static IReadOnlyList<ParameterRowViewModel> BuildParameterRows(
@@ -569,11 +616,11 @@ public sealed partial class ProjectWindowViewModel
         double minRt,
         double maxRt,
         SimulationReliabilityReport? reliability,
-        double schroederFrequency)
+        double schroederFrequency, bool canCompareTarget)
     {
         return
         [
-            BuildRow("RT60",  "s",  ap.Bands, b => b.RT60, "{0:F2}", "RT", reliability, schroederFrequency, v => v >= minRt && v <= maxRt),
+            BuildRow("RT60",  "s",  ap.Bands, b => b.RT60, "{0:F2}", "RT", reliability, schroederFrequency, canCompareTarget ? v => v >= minRt && v <= maxRt : null),
             BuildRow("T20",   "s",  ap.Bands, b => b.T20,  "{0:F2}", "RT", reliability, schroederFrequency),
             BuildRow("T30",   "s",  ap.Bands, b => b.T30,  "{0:F2}", "RT", reliability, schroederFrequency),
             BuildRow("EDT",   "s",  ap.Bands, b => b.EDT,  "{0:F2}", "EDT", reliability, schroederFrequency),
@@ -696,26 +743,30 @@ public sealed class ParameterRowViewModel(
     public string ReliabilityColor { get; } = reliabilityColor;
     public string ReliabilityReason { get; } = reliabilityReason;
 
+    private readonly BandParameters?[] _byOctave = AcousticParameterCalculator.Frequencies
+        .Select(hz => bands.FirstOrDefault(b => b.FrequencyHz == hz)).ToArray();
     private string Fmt(double v) =>
-        double.IsNaN(v) ? "—" : string.Format(System.Globalization.CultureInfo.InvariantCulture, format, v);
+        double.IsFinite(v) ? string.Format(System.Globalization.CultureInfo.InvariantCulture, format, v) : "—";
+    private string CellText(int index) => _byOctave[index] is { } b ? Fmt(selector(b)) : "—";
 
-    public string V63Hz  => Fmt(selector(bands[0]));
-    public string V125Hz => Fmt(selector(bands[1]));
-    public string V250Hz => Fmt(selector(bands[2]));
-    public string V500Hz => Fmt(selector(bands[3]));
-    public string V1kHz  => Fmt(selector(bands[4]));
-    public string V2kHz  => Fmt(selector(bands[5]));
-    public string V4kHz  => Fmt(selector(bands[6]));
-    public string V8kHz  => Fmt(selector(bands[7]));
+    public string V63Hz  => CellText(0);
+    public string V125Hz => CellText(1);
+    public string V250Hz => CellText(2);
+    public string V500Hz => CellText(3);
+    public string V1kHz  => CellText(4);
+    public string V2kHz  => CellText(5);
+    public string V4kHz  => CellText(6);
+    public string V8kHz  => CellText(7);
 
     private static string OkBrush  => "#A0C8A0";
     private static string ErrBrush => "#FF5050";
 
     private string CellBrush(int index, string okBrush = "#A0C8A0")
     {
-        var value = selector(bands[index]);
+        if (_byOctave[index] is not { } band || !double.IsFinite(selector(band))) return "#60809A";
+        var value = selector(band);
         if (validator?.Invoke(value) == false) return ErrBrush;
-        if (double.IsFinite(schroederFrequency) && bands[index].FrequencyHz < schroederFrequency)
+        if (double.IsFinite(schroederFrequency) && band.FrequencyHz < schroederFrequency)
             return "#E0C85A";
         return okBrush;
     }
@@ -734,7 +785,7 @@ public sealed class ParameterRowViewModel(
     {
         get
         {
-            var valid = bands.Skip(1).Take(6).Select(selector).Where(v => !double.IsNaN(v)).ToList();
+            var valid = bands.Where(b => b.FrequencyHz is >= 125 and <= 4000).Select(selector).Where(double.IsFinite).ToList();
             return valid.Count > 0 ? Fmt(valid.Average()) : "—";
         }
     }
@@ -743,7 +794,7 @@ public sealed class ParameterRowViewModel(
     {
         get
         {
-            var valid = bands.Skip(1).Take(6).Select(selector).Where(v => !double.IsNaN(v)).ToList();
+            var valid = bands.Where(b => b.FrequencyHz is >= 125 and <= 4000).Select(selector).Where(double.IsFinite).ToList();
             return (valid.Count == 0 || validator?.Invoke(valid.Average()) != false) ? "#85B5DF" : ErrBrush;
         }
     }

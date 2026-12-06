@@ -46,7 +46,7 @@ public sealed class LeakTestService
     {
         ArgumentNullException.ThrowIfNull(project);
 
-        if (project.Surfaces.Count == 0)
+        if (!project.Surfaces.Any(s => !s.GeneratedPanelId.HasValue && s.Vertices.Count >= 3))
         {
             return new LeakTestResult(
                 false,
@@ -60,7 +60,7 @@ public sealed class LeakTestService
 
         return await Task.Run(() =>
         {
-            var surfaces = project.Surfaces.Where(s => s.Vertices.Count >= 3).ToArray();
+            var surfaces = project.Surfaces.Where(s => !s.GeneratedPanelId.HasValue && s.Vertices.Count >= 3).ToArray();
             var indices = Enumerable.Range(0, surfaces.Length).ToArray();
             var nodes = new List<BvhNode>();
             var centers = new Point3D[surfaces.Length];
@@ -83,12 +83,19 @@ public sealed class LeakTestService
             var bvh = nodes.ToArray();
 
             var startPoint = GetBoundingBoxCenter(surfaces);
-            if (!IsInsideRoom(startPoint, sortedSurfaces, bvh))
+            var closed = RoomVolumeCalculator.Estimate(surfaces, project.Unit).Origin == RoomVolumeOrigin.ClosedMesh;
+            if (!RoomPointLocator.IsInside(startPoint, surfaces))
             {
-                var firstSource = project.Sources.FirstOrDefault();
-                if (firstSource is not null)
+                var insideSource = project.Sources.FirstOrDefault(s => RoomPointLocator.IsInside(s.Position, surfaces));
+                if (insideSource is not null) startPoint = insideSource.Position;
+                else if (closed)
                 {
-                    startPoint = firstSource.Position;
+                    var interior = surfaces.Select(s => RoomPointLocator.NearSurface(s, surfaces, project.Unit, true))
+                        .FirstOrDefault(p => p.HasValue);
+                    if (interior is null)
+                        return new LeakTestResult(false, "Kapalı kabuk içinde test başlangıcı bulunamadı.", 0,
+                            startPoint, TestDirections[0], null, []);
+                    startPoint = interior.Value;
                 }
             }
 
@@ -118,8 +125,8 @@ public sealed class LeakTestService
             }
 
             return new LeakTestResult(
-                true,
-                $"{TestDirections.Length} omnidirectional ışın, her biri {maxBounces:N0} yansıma boyunca geometri dışına çıkmadı. Proje sızdırmaz görünüyor.",
+                closed,
+                $"{TestDirections.Length} omnidirectional ışın, her biri {maxBounces:N0} yansıma boyunca geometri dışına çıkmadı. {(closed ? "Kenar denetiminde kabuk kapalı." : "Kenar denetiminde kabuk açık veya düzensiz.")}",
                 maxBounces,
                 startPoint,
                 TestDirections[0],
@@ -175,7 +182,7 @@ public sealed class LeakTestService
 
         return new LeakTestResult(
             true,
-            $"Işın {maxBounces} yansıma boyunca geometri dışına çıkmadı. Proje sızdırmaz görünüyor.",
+            $"Işın {maxBounces} yansıma boyunca geometri dışına çıkmadı.",
             maxBounces,
             startPoint,
             direction,
@@ -401,27 +408,7 @@ public sealed class LeakTestService
 
     private readonly record struct Point2D(double X, double Y);
 
-    private static bool IsInsideRoom(Point3D point, IReadOnlyList<ProjectSurface> surfaces, BvhNode[] bvh)
-    {
-        var direction = new Vector3D(1, 0, 0); // +X yönüne ray cast
-        int hitCount = 0;
-        
-        var currentOrigin = point;
-        var currentDirection = direction;
-        int? lastSurfaceId = null;
 
-        while (true)
-        {
-            var hit = FindClosestIntersection(surfaces, bvh, currentOrigin, currentDirection, lastSurfaceId);
-            if (hit is null) break;
-            
-            hitCount++;
-            currentOrigin = GeometryMath.Add(hit.Value.Point, currentDirection * EscapeOffset);
-            lastSurfaceId = hit.Value.Surface.Id;
-        }
-
-        return hitCount % 2 != 0;
-    }
 
     private static int BuildBvhRecursive(
         int[] indices, 

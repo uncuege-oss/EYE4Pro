@@ -3,10 +3,17 @@ namespace Kst.Acoustics.Core.Simulation;
 public static class AcousticParameterCalculator
 {
     private static readonly int[] BandFreqs = [63, 125, 250, 500, 1000, 2000, 4000, 8000];
+    public static IReadOnlyList<int> Frequencies { get; } = Array.AsReadOnly(BandFreqs);
 
     public static AcousticParameters Compute(EchogramData echogram, SimulationParameters? parameters = null)
     {
         var arrivals = echogram.Arrivals;
+        for (int i = 1; i < arrivals.Count; i++)
+        {
+            if (arrivals[i].TimeSeconds >= arrivals[i - 1].TimeSeconds) continue;
+            arrivals = arrivals.OrderBy(a => a.TimeSeconds).ToArray();
+            break;
+        }
         var nRays  = parameters?.RayCount       ?? 5_000;
         // Yarıçap yalnız G (Strength) referansında kullanılır; G referansı 10m metre
         // cinsindendir → yarıçabı metreye çevir (birim-değişmez G için — C2).
@@ -46,7 +53,7 @@ public static class AcousticParameterCalculator
         // Toplam enerji (ham) — Ts/D50/G enerji oranları için.
         double totalEnergy = 0;
         for (var i = 0; i < energies.Length; i++) totalEnergy += energies[i];
-        if (totalEnergy < 1e-30)
+        if (!double.IsFinite(totalEnergy) || totalEnergy < 1e-30)
             return new BandParameters(freq, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, double.NaN, []);
 
         // ── Zaman-binlenmiş Schroeder bozunma eğrisi ──
@@ -86,13 +93,14 @@ public static class AcousticParameterCalculator
         double[] times, double[] energies, double totalEnergy)
     {
         var t0 = times.Length > 0 ? times[0] : 0.0;
-        var tEnd = times.Length > 0 ? times[^1] : 0.0;
+        var lastEnergy = Array.FindLastIndex(energies, energy => energy > 0);
+        var tEnd = times[lastEnergy];
         var span = tEnd - t0;
 
-        int binCount = Math.Max(1, (int)Math.Ceiling(span / DecayBinSeconds) + 1);
+        int binCount = (int)(span / DecayBinSeconds) + 1;
         var binEnergy = new double[binCount];
 
-        for (var i = 0; i < times.Length; i++)
+        for (var i = 0; i <= lastEnergy; i++)
         {
             int idx = (int)((times[i] - t0) / DecayBinSeconds);
             if (idx < 0) idx = 0;
@@ -111,8 +119,8 @@ public static class AcousticParameterCalculator
         for (var i = 0; i < binCount; i++)
         {
             binTimes[i] = t0 + (i + 0.5) * DecayBinSeconds;
-            binDb[i]    = 10 * Math.Log10(Math.Max(cum[i] / totalEnergy, 1e-30));
-            if (binDb[i] > -300 && binDb[i] < minDb) minDb = binDb[i];
+            binDb[i]    = 10 * Math.Log10(cum[i] / totalEnergy);
+            minDb = Math.Min(minDb, binDb[i]);
         }
 
         return (binTimes, binDb, minDb);
@@ -146,16 +154,17 @@ public static class AcousticParameterCalculator
         foreach (var a in arrivals)
         {
             var dt = a.TimeSeconds - t0;
-            if (dt < 0.005 || dt > 0.080) continue;
+            if (dt < 0 || dt > 0.080) continue;
 
             var energy = BandEnergy(a, bi);
             total += energy;
+            if (dt < 0.005) continue;
 
             double cosTheta = Math.Abs((a.DirX * lateralAxis.X) + (a.DirY * lateralAxis.Y));
             lateral += energy * (cosine ? cosTheta : cosTheta * cosTheta);
         }
 
-        if (total < 1e-30) return 0;
+        if (total < 1e-30) return double.NaN;
         return lateral / total;
     }
 
@@ -182,10 +191,10 @@ public static class AcousticParameterCalculator
         {
             var dt = times[i] - t0;
             if (dt <= 0.010) direct += energies[i];
-            if (dt >= start && dt <= end) reflected += energies[i];
+            if (dt >= start && (dt < end || (end == 1.0 && dt <= end))) reflected += energies[i];
         }
 
-        if (direct < 1e-30 || reflected < 1e-30) return -99;
+        if (direct < 1e-30 || reflected < 1e-30) return double.NaN;
         return 10 * Math.Log10(reflected / direct);
     }
 
@@ -194,14 +203,20 @@ public static class AcousticParameterCalculator
     private static double ComputeRTxx(double[] times, double[] schroeder, double dbStart, double dbEnd, out double r2)
     {
         r2 = double.NaN;
+        if (schroeder.Length < 5 || schroeder[0] < dbStart - 1e-9 || schroeder[^1] > dbEnd)
+            return double.NaN;
         double sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
         int count = 0;
+        int distinctLevels = 0;
+        double previousLevel = double.NaN;
 
         for (int i = 0; i < schroeder.Length; i++)
         {
             var db = schroeder[i];
             if (db <= dbStart && db >= dbEnd)
             {
+                if (db != previousLevel) distinctLevels++;
+                previousLevel = db;
                 var t = times[i];
                 sumX += t;
                 sumY += db;
@@ -212,7 +227,7 @@ public static class AcousticParameterCalculator
             }
         }
 
-        if (count >= 5)
+        if (distinctLevels >= 5)
         {
             var meanX = sumX / count;
             var meanY = sumY / count;
@@ -233,27 +248,6 @@ public static class AcousticParameterCalculator
             }
         }
 
-        var t1 = InterpolateTime(times, schroeder, dbStart);
-        var t2 = InterpolateTime(times, schroeder, dbEnd);
-
-        if (double.IsNaN(t1) || double.IsNaN(t2) || t2 <= t1) return double.NaN;
-
-        var m = (dbEnd - dbStart) / (t2 - t1);
-        return -60.0 / m;
-    }
-
-    private static double InterpolateTime(double[] times, double[] schroeder, double targetDb)
-    {
-        for (var i = 0; i < schroeder.Length - 1; i++)
-        {
-            if (schroeder[i] >= targetDb && schroeder[i + 1] <= targetDb)
-            {
-                var span = schroeder[i + 1] - schroeder[i];
-                if (Math.Abs(span) < 1e-15) return times[i];
-                var frac = (targetDb - schroeder[i]) / span;
-                return times[i] + frac * (times[i + 1] - times[i]);
-            }
-        }
         return double.NaN;
     }
 
@@ -328,7 +322,7 @@ public static class AcousticParameterCalculator
         {
             var bandEnergies = arrivals.Select(a => BandEnergy(a, bi)).ToArray();
             var totalEnergy  = bandEnergies.Sum();
-            if (totalEnergy < 1e-30) continue;
+            if (!double.IsFinite(totalEnergy) || totalEnergy < 1e-30) return double.NaN;
 
             double mtiSum = 0;
             foreach (var F in ModFreqs)

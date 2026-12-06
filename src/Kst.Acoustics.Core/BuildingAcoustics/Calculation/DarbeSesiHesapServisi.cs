@@ -48,7 +48,7 @@ public class DarbeSesiHesapServisi
     /// <summary>
     /// TS EN 12354-2 Df yolları (döşeme → alıcı odanın duvarları) için flanking darbe sesi
     /// seviyelerinin logaritmik enerji toplamını döndürür.
-    /// L_n,Df = L_n + (R_i − R_j)/2 − ΔR_j − D̄_v,ij + 10·log10(S_i/√(S_i·S_j))
+    /// L_n,Df = L_n + (R_i − R_j)/2 − ΔR_j − D̄_v,ij − 10·log10(√(S_i/S_j))
     /// D̄_v,ij titreşim azaltımıdır ve flanking seviyesini DÜŞÜRÜR (EN 12354-2).
     /// Alıcı odanın tavanı ayırıcı döşemenin kendisi olduğundan flank olarak kullanılmaz;
     /// flanklar alıcı odanın düşey duvarlarıdır. Flank yoksa NegativeInfinity döner.
@@ -96,7 +96,7 @@ public class DarbeSesiHesapServisi
                         + (eleman.Rw - flank.Rw) / 2.0
                         - flank.DeltaRDb
                         - dvij
-                        + areaTerm;
+                        - areaTerm;
 
             sumTauFlank += Math.Pow(10, lnDf / 10.0);
         }

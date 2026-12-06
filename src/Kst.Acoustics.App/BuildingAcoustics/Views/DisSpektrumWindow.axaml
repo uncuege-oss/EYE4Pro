@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Kst.Acoustics.App.BuildingAcoustics.Views.DisSpektrumWindow"
+        Title="Dış gürültü spektrumu" Width="650" Height="540" MinWidth="500" MinHeight="380"
+        WindowStartupLocation="CenterOwner" Background="#18222D" Foreground="#E3EFF8">
+    <Grid Margin="16" RowDefinitions="*,Auto" RowSpacing="12">
+        <ScrollViewer>
+            <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="4">
+                    <TextBlock Text="Veri kaynağı"/>
+                    <TextBlock Grid.Column="1" Text="Bant ağırlığı"/>
+                    <TextBlock Grid.Column="2" Text="Ölçüm dönemi"/>
+                    <ComboBox x:Name="Kaynak" Grid.Row="1" HorizontalAlignment="Stretch"/>
+                    <ComboBox x:Name="Agirlik" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch"/>
+                    <ComboBox x:Name="Donem" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Stretch"/>
+                </Grid>
+                <TextBlock Text="1/3 oktav bant düzeyleri (dB)" FontWeight="SemiBold"/>
+                <UniformGrid x:Name="Bantlar" Columns="5"/>
+                <Button Content="Excel’den 19 bandı yapıştır" Click="Yapistir_OnClick"/>
+                <TextBlock Text="Bir satır veya sütun kopyalayın. Frekans başlıkları da kopyalanabilir." TextWrapping="Wrap"/>
+                <TextBlock x:Name="Ozet" Foreground="#A5D9EC" TextWrapping="Wrap"/>
+                <TextBlock x:Name="Hata" Foreground="#FFD29A" TextWrapping="Wrap"/>
+            </StackPanel>
+        </ScrollViewer>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <Button Content="Varsayılan trafiği kullan" Click="Varsayilan_OnClick" HorizontalAlignment="Left"/>
+            <Button Grid.Column="1" Content="Vazgeç" Click="Iptal_OnClick"/>
+            <Button Grid.Column="2" x:Name="Uygula" Content="Uygula" Click="Uygula_OnClick"/>
+        </Grid>
+    </Grid>
+</Window>

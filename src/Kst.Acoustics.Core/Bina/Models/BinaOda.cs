@@ -27,7 +27,12 @@ public class BinaOda : IBinaOda, INotifyPropertyChanged
         set => Set(ref _ad, value);
     }
 
-    public double AlanM2 { get; set; }
+    private double _alanM2;
+    public double AlanM2
+    {
+        get => _alanM2;
+        set => Set(ref _alanM2, value);
+    }
 
     /// Oda bazlı yükseklik override (m). null = kat yüksekliği kullanılır.
     /// M08 asma kat / düşey birleşim senaryoları için gerekli.
@@ -43,6 +48,25 @@ public class BinaOda : IBinaOda, INotifyPropertyChanged
     IReadOnlyList<string> IBinaOda.KaynakMahalAdlari => KaynakMahalAdlari;
 
     public List<Point2D> Poligon { get; set; } = new();
+
+    /// Seçilen tutamacı ve aynı konumdaki ardışık CAD noktalarını çıkarır.
+    /// Düzenleme uygulanana kadar özgün mahal sınırı korunur.
+    public List<Point2D>? NoktaSilinmisSinir(int index)
+    {
+        int n = Poligon.Count;
+        if (n <= 3 || index < 0 || index >= n) return null;
+
+        var silinecek = new HashSet<int> { index };
+        foreach (int yon in new[] { -1, 1 })
+        {
+            int i = (index + yon + n) % n;
+            while (Poligon[i] == Poligon[index] && silinecek.Add(i))
+                i = (i + yon + n) % n;
+        }
+
+        var kalan = Poligon.Where((_, i) => !silinecek.Contains(i)).ToList();
+        return kalan.Count >= 3 && PoligonYardimci.Alan(kalan) > 0 ? kalan : null;
+    }
 
     public Point2D Merkez
     {

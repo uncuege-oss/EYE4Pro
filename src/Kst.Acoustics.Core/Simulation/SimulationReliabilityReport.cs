@@ -87,31 +87,38 @@ public static class SimulationReliabilityAnalyzer
             recommendations.Add("Geliş sayısı orta düzeyde; kritik kararlar için ışın sayısını artırıp sonucu karşılaştırın.");
         }
 
-        var categories = project.Surfaces
-            .Select(s => s.Category)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        var assigned = categories.Count(c =>
-            categoryMaterials.TryGetValue(c, out var id) &&
-            !string.Equals(id, MaterialLibrary.Default.Id, StringComparison.OrdinalIgnoreCase));
-        var materialRatio = categories.Length == 0 ? 0 : assigned / (double)categories.Length;
+        var assignedCount = 0;
+        var resolvedArea = 0.0;
+        var totalArea = 0.0;
+        var missingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var surface in project.Surfaces)
+        {
+            var effective = MaterialResolver.Resolve(surface, project.SurfaceMaterials, categoryMaterials);
+            var area = Geometry.SurfaceTransformService.ComputeArea(surface.Vertices);
+            totalArea += area;
+            if (effective.MissingMaterialId is { } missing) missingIds.Add(missing);
+            if (effective.IsAssigned && effective.MissingMaterialId is null)
+            {
+                assignedCount++;
+                resolvedArea += area;
+            }
+        }
+        var countRatio = project.Surfaces.Count > 0 ? assignedCount / (double)project.Surfaces.Count : 0;
+        var materialRatio = totalArea > 0 ? resolvedArea / totalArea : countRatio;
         metrics["Materyal atama oranı"] = materialRatio;
-
-        if (categories.Length == 0)
+        metrics["Malzemesi doğrulanan yüzey oranı"] = countRatio;
+        if (missingIds.Count > 0)
+            warnings.Add($"Kütüphanede bulunamayan malzemeler: {string.Join(", ", missingIds.Order())}.");
+        if (project.Surfaces.Count == 0)
         {
             score -= 20;
-            warnings.Add("Yüzey kategorisi bulunamadı; materyal güvenilirliği değerlendirilemedi.");
-        }
-        else if (materialRatio < 0.5)
-        {
-            score -= 18;
-            warnings.Add($"Kategori materyallerinin yalnızca {materialRatio:P0} kadarı özelleştirilmiş; varsayılan alfa sonuçları baskılıyor.");
-            recommendations.Add("Tüm ana yüzey kategorilerine gerçek oktav bant alfa ve saçılım verisi atayın.");
+            warnings.Add("Malzeme denetimi için yüzey bulunamadı.");
         }
         else if (materialRatio < 0.9)
         {
-            score -= 8;
-            recommendations.Add("Kalan varsayılan materyalleri proje gerçeklerine göre güncelleyin.");
+            score -= materialRatio < 0.5 ? 18 : 8;
+            warnings.Add($"Yüzey alanının {materialRatio:P0} kadarı doğrulanmış materyal ataması içeriyor.");
+            recommendations.Add("Malzemesi eksik yüzeyleri veya ait oldukları kategorileri denetleyin.");
         }
 
         if (project.RoomVolume <= 0)
@@ -233,11 +240,11 @@ public static class SimulationReliabilityAnalyzer
         if (dynRange.Length > 0)
         {
             var worstRange = dynRange.Max(); // en sığ (0'a en yakın) bozunma
-            metrics["Bozunma dinamik aralığı (dB)"] = dynRange.Min();
+            metrics["Bozunma dinamik aralığı (dB)"] = worstRange;
             if (worstRange > -35.0)
             {
                 score -= 8;
-                warnings.Add($"Bazı bantlarda bozunma yalnızca {worstRange:F0} dB'e ulaşıyor (<35 dB); T30 ekstrapolasyona dayanıyor, RT60 güvenilirliği düşer.");
+                warnings.Add($"Bazı bantlarda gözlenen düşüş {Math.Abs(worstRange):F0} dB. Bu bantlarda T30 hesaplanamaz.");
                 recommendations.Add("Maksimum yansıma mertebesini ve enerji eşiğini artırarak bozunmanın −35 dB altına inmesini sağlayın.");
             }
         }

@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        M01ProjectHistory.EnableDrop(this, OpenProjectPathAsync);
 
         // Viewport tıklama callback'ini bağla
         LeftGeometryPreview.OnPlacementPicked = (projX, projY, projection) =>
@@ -73,7 +74,10 @@ public partial class MainWindow : Window
         try
         {
             if (await ConfirmDiscardAsync(viewModel) == UnsavedProceedResult.Cancelled) return;
+            var previous = viewModel.ProjectSurfaces;
             await viewModel.PickAndImportAsync(this);
+            if (!ReferenceEquals(previous, viewModel.ProjectSurfaces) && viewModel.ProjectSurfaces.Count > 0)
+                await ReviewModelAsync(viewModel);
         }
         finally { _destructiveOperationActive = false; }
     }
@@ -91,7 +95,9 @@ public partial class MainWindow : Window
         try
         {
             if (await ConfirmDiscardAsync(viewModel) == UnsavedProceedResult.Cancelled) return;
+            var previous = viewModel.ProjectSurfaces;
             await viewModel.OpenProjectAsync(this);
+            if (!ReferenceEquals(previous, viewModel.ProjectSurfaces)) StartProject();
         }
         finally { _destructiveOperationActive = false; }
     }
@@ -109,6 +115,23 @@ public partial class MainWindow : Window
     }
 
     // --- Kategori ---
+    private void RecentProjects_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is Button button) M01ProjectHistory.ShowRecent(button, OpenProjectPathAsync);
+    }
+
+    internal async Task OpenProjectPathAsync(string path)
+    {
+        if (_destructiveOperationActive || DataContext is not MainWindowViewModel vm) return;
+        _destructiveOperationActive = true;
+        try
+        {
+            if (await ConfirmDiscardAsync(vm) == UnsavedProceedResult.Cancelled) return;
+            if (await vm.OpenProjectPathAsync(path)) StartProject();
+        }
+        finally { _destructiveOperationActive = false; }
+    }
+
     private void ApplySurfaceCategoryButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is MainWindowViewModel viewModel)
@@ -158,6 +181,9 @@ public partial class MainWindow : Window
 
     // --- Araçlar ---
     private void StartProjectButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => StartProject();
+
+    private void StartProject()
     {
         if (DataContext is not MainWindowViewModel vm) return;
         var project = vm.BuildCurrentProject();
@@ -201,8 +227,30 @@ public partial class MainWindow : Window
     }
 
     private void ClearLeakTestButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => (DataContext as MainWindowViewModel)?.ClearLeakTest();
+
+    private async void ReviewModel_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (DataContext is MainWindowViewModel viewModel) viewModel.ClearLeakTest();
+        if (DataContext is MainWindowViewModel vm) await ReviewModelAsync(vm);
+    }
+
+    private async Task ReviewModelAsync(MainWindowViewModel vm)
+    {
+        if (vm.BuildCurrentProject() is not { } project) return;
+        var location = await M01ModelReview.ShowAsync(this, project, vm.ConfirmReviewVolume);
+        if (location?.Point is { } point)
+        {
+            if (point.Type == Core.Projects.AcousticPointType.Source) vm.SelectedSource = vm.Sources.FirstOrDefault(p => p.Id == point.Id);
+            else vm.SelectedReceiver = vm.Receivers.FirstOrDefault(p => p.Id == point.Id);
+            LeftGeometryPreview.FocusPoint(point.Position);
+        }
+        else if (location?.Surface is int id)
+        {
+            vm.ShowAllSurfaces();
+            vm.SelectedSurface = vm.SurfacePreviews.FirstOrDefault(s => s.Id == id);
+            LeftGeometryPreview.HighlightedPointPosition = null;
+            LeftGeometryPreview.FocusSurface(id);
+        }
     }
 
     private void ConvertUnitsButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

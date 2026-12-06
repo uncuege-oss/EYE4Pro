@@ -31,9 +31,7 @@ public sealed class DuseyMekanBirlesimServisi
 
     private DuseyBirlesimSonucu PatlatIcsel(BinaProje proje, Kat seciliKat, Mekan seciliMekan, bool asagiBak)
     {
-        var hedefKat = proje.Katlar
-            .OrderBy(k => k.KatNo)
-            .FirstOrDefault(k => asagiBak ? k.KatNo == seciliKat.KatNo - 1 : k.KatNo == seciliKat.KatNo + 1);
+        var hedefKat = KatlarArasiDarbeYoluServisi.KomsuKat(proje.Katlar, seciliKat, asagiBak);
         if (hedefKat == null)
         {
             var yon = asagiBak ? "alt" : "üst";
@@ -174,8 +172,8 @@ public sealed class DuseyMekanBirlesimServisi
     {
         return proje.DuseyMekanBirlesimleri.Any(b =>
             b.AktifMi &&
-            b.Uyeler.Any(u => u.KatNo == altKatNo && u.MekanId == altMekanId) &&
-            b.Uyeler.Any(u => u.KatNo == ustKatNo && u.MekanId == ustMekanId));
+            b.Uyeler.Any(u => u.KatNo == altKatNo && u.MekanId == altMekanId && u.TavanAcik) &&
+            b.Uyeler.Any(u => u.KatNo == ustKatNo && u.MekanId == ustMekanId && u.DosemeAcik));
     }
 
     public static DuseyMekanBirlesimi? BirlesimBul(BinaProje proje, Guid mekanId) =>

@@ -28,6 +28,10 @@ public static class SimulationComparisonService
         var result = project.LastResult
             ?? throw new InvalidOperationException("Proje dosyasında simülasyon sonucu bulunmuyor. Önce M01'de simülasyonu çalıştırıp kaydedin.");
 
+        if (result.Parameters.IsPreview)
+            result = project.AlternateSimulationResult is { Parameters.IsPreview: false } full ? full
+                : throw new InvalidOperationException("Proje yalnız hızlı önizleme içeriyor. Ölçüm karşılaştırması için M01'de rapor hesabını çalıştırın.");
+
         if (result.IsStale)
             throw new InvalidOperationException(
                 "Projedeki simülasyon sonucu eski olarak işaretli. Ölçümle karşılaştırmadan önce M01'de simülasyonu yeniden çalıştırıp projeyi kaydedin.");

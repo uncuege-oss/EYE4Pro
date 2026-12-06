@@ -209,7 +209,7 @@ public static class AuralizationService
 
             int sampleRate = 44100;
             short numChannels = 1;
-            short bitsPerSample = 16;
+            short bitsPerSample = 0;
             float[]? data = null;
 
             while (fs.Position < fs.Length - 8)
@@ -217,8 +217,11 @@ public static class AuralizationService
                 string subChunkId = new string(br.ReadChars(4));
                 int subChunkSize = br.ReadInt32();
 
+                if (subChunkSize < 0 || subChunkSize > fs.Length - fs.Position) return (null, 0);
+                var chunkEnd = fs.Position + subChunkSize;
                 if (subChunkId == "fmt ")
                 {
+                    if (subChunkSize < 16) return (null, 0);
                     short audioFormat = br.ReadInt16();
                     numChannels = br.ReadInt16();
                     sampleRate = br.ReadInt32();
@@ -228,10 +231,11 @@ public static class AuralizationService
                     if (subChunkSize > 16) br.ReadBytes(subChunkSize - 16);
 
                     // Sadece PCM (1) destekliyoruz
-                    if (audioFormat != 1) return (null, 0);
+                    if (audioFormat != 1 || bitsPerSample is not (8 or 16 or 24 or 32) || numChannels <= 0 || sampleRate <= 0) return (null, 0);
                 }
                 else if (subChunkId == "data")
                 {
+                    if (bitsPerSample == 0) return (null, 0);
                     int bytesPerSample = bitsPerSample / 8;
                     int totalSamplesInData = subChunkSize / (bytesPerSample * numChannels);
                     data = new float[totalSamplesInData];
@@ -256,18 +260,14 @@ public static class AuralizationService
                             }
                             else
                             {
-                                // Desteklenmeyen bit derinliği, atla
-                                br.ReadBytes(bytesPerSample);
+                                sum += br.ReadInt32() / 2147483648.0f;
                             }
                         }
                         data[i] = sum / numChannels; // Mono'ya indirge
                     }
                     break;
                 }
-                else
-                {
-                    br.ReadBytes(subChunkSize);
-                }
+                fs.Position = chunkEnd + (subChunkSize & 1);
             }
 
             return (data, sampleRate);

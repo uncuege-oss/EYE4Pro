@@ -723,6 +723,7 @@ public sealed class DxfSurfaceParser : ISurfaceImporter
         var layer = "0";
         var isClosed = false;
         var elevation = 0.0;
+        double nx = 0, ny = 0, nz = 1;
         double? pendingX = null;
         var vertices = new List<Point3D>();
 
@@ -734,6 +735,9 @@ public sealed class DxfSurfaceParser : ISurfaceImporter
                 case "8":
                     layer = pair.Value;
                     break;
+                case "210": nx = ParseDouble(pair); break;
+                case "220": ny = ParseDouble(pair); break;
+                case "230": nz = ParseDouble(pair); break;
                 case "38":
                     elevation = ParseDouble(pair);
                     break;
@@ -763,6 +767,22 @@ public sealed class DxfSurfaceParser : ISurfaceImporter
         if (!isClosed)
         {
             return null;
+        }
+
+        // AutoCAD arbitrary-axis algorithm: XY and elevation are local to the polyline.
+        var normal = new Vector3D(nx, ny, nz);
+        if (normal.Length < 1e-12) throw new InvalidDataException("LWPOLYLINE düzlem normali sıfır.");
+        normal = normal.Normalize();
+        var reference = Math.Abs(normal.X) < 1.0 / 64 && Math.Abs(normal.Y) < 1.0 / 64
+            ? new Vector3D(0, 1, 0) : new Vector3D(0, 0, 1);
+        var xAxis = GeometryMath.Cross(reference, normal).Normalize();
+        var yAxis = GeometryMath.Cross(normal, xAxis);
+        for (int i = 0; i < vertices.Count; i++)
+        {
+            var p = vertices[i];
+            vertices[i] = new Point3D(xAxis.X*p.X + yAxis.X*p.Y + normal.X*elevation,
+                xAxis.Y*p.X + yAxis.Y*p.Y + normal.Y*elevation,
+                xAxis.Z*p.X + yAxis.Z*p.Y + normal.Z*elevation);
         }
 
         NormalizeVertices(vertices);

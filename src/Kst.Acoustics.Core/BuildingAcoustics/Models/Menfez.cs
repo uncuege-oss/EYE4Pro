@@ -34,6 +34,8 @@ public class Menfez
     /// Opsiyonel 16-band 1/3 oktav Dn,e(f), 100–3150 Hz.
     /// Boş ise tek sayı DneDb tüm bantlara uygulanır.
     public List<double> DneThirdOctave { get; set; } = new();
+    /// Opsiyonel Dn,e(f) değerleri, 50, 63 ve 80 Hz.
+    public List<double> DneDusukFrekans { get; set; } = new();
 
     public bool HasSpectrum => DneThirdOctave.Count >= 16;
 }

@@ -31,7 +31,11 @@
                                   SelectionChanged="DosemeCombo_SelectionChanged"/>
                     </StackPanel>
                 </Border>
-                <Button Grid.Row="1" x:Name="DosemeKataUygulaBtn"
+                <StackPanel Grid.Row="1" Spacing="3">
+                <TextBlock Text="TAVAN" Foreground="#88AABB" FontSize="9" FontWeight="Bold"/>
+                <ComboBox x:Name="TavanCombo" SelectionChanged="TavanCombo_SelectionChanged"
+                          HorizontalAlignment="Stretch" FontSize="10"/>
+                <Button x:Name="DosemeKataUygulaBtn"
                         Content="Döşemeyi tüm kata uygula"
                         HorizontalAlignment="Stretch"
                         Padding="6,4"
@@ -39,6 +43,7 @@
                         Background="#16304A"
                         Foreground="#B8E4FF"
                         Click="DosemeKataUygulaBtn_OnClick"/>
+                </StackPanel>
             </Grid>
 
             <StackPanel Grid.Row="2" Margin="6,0,6,4" Spacing="3">

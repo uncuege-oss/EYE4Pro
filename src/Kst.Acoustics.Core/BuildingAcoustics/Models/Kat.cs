@@ -29,6 +29,10 @@ public class Kat : INotifyPropertyChanged
     }
 
     public double KatYuksekligi { get; set; } // m
+    /// Bağlı M50 katının değişmez kimliği. KatNo sıralama ile değişebilir.
+    public string? GeometriKatId { get; set; }
+    /// M50 modelinde açıkça belirtilen veya kat istifinden hesaplanan taban kotu.
+    public double? TabanKotuM { get; set; }
     public string DxfFilePath { get; set; } = "";
     public bool DxfGoster { get; set; } = true;
     public bool BloklariGoster { get; set; } = true;

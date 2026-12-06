@@ -11,123 +11,78 @@ public enum UyumDurumu
     VeriEksik
 }
 
-/// <summary>
-/// Yönetmelik (RG 31.05.2017/30082) EK-3 sınır değer kontrolü.
-/// Limit seçimi (Madde 11):
-///   • Döşeme       → Tablo 3.3 (kaynak derecesi × sınıf, L'nT,w); konutta aynı bağımsız
-///                    birim içi döşeme → Tablo 3.5.
-///   • Dış cephe    → Tablo 3.1 (Lgag − ofset, A–D'de 30 dB taban; DnT,A,tr).
-///   • Ortak duvar  → Tablo 3.2 (kaynak × alıcı × sınıf, DnT,A); konutta aynı bağımsız
-///                    birim içi bölme → Tablo 3.4.
-/// U5 — Madde 11(3): kapı içeren bölme elemanlarında sınır değerden en fazla 14 dB
-/// düşük yalıtıma izin verilir (yalnız iç bölme DnT,A yolunda uygulanır).
-/// </summary>
+/// EK-3 değerlendirmesinde tanımlı komşuluklar için önce 3.4/3.5, diğerleri için 3.2/3.3 kullanılır.
 public class YonetmelikUyumServisi
 {
-    /// Madde 11(3) — kapı içeren elemanlarda izin verilen tolerans (dB).
-    public const double KapiToleransiDb = 14.0;
+    public const double KapiToleransiDb = 14;
 
-    public UyumDurumu KontrolEt(BinaSinifi sinif, Bolme bolme, double disGurultuLgag = 0)
-        => KontrolEt(sinif, AkustikPerformansSinifi.C, bolme, disGurultuLgag);
+    public UyumDurumu KontrolEt(BinaSinifi sinif, Bolme bolme, double disGurultuLgag = 0) =>
+        KontrolEt(sinif, AkustikPerformansSinifi.C, bolme, disGurultuLgag);
 
-    public UyumDurumu KontrolEt(BinaSinifi sinif, AkustikPerformansSinifi performansSinifi, Bolme bolme, double disGurultuLgag = 0)
-    {
-        if (bolme.YapiElemani == null) return UyumDurumu.VeriEksik;
+    public UyumDurumu KontrolEt(BinaSinifi sinif, AkustikPerformansSinifi performansSinifi,
+        Bolme bolme, double disGurultuLgag = 0) =>
+        KontrolEtDetayli(sinif, performansSinifi, bolme, disGurultuLgag).Durum;
 
-        var tip = BolmeTipiBelirle(bolme);
-        var limit = SecLimit(sinif, performansSinifi, tip, bolme, disGurultuLgag);
-        if (limit.HedefDeger <= 0)
-            return UyumDurumu.VeriEksik;
+    public UyumDurumu KontrolEt(BinaProje proje, Bolme bolme, BolmeTipi? tur = null,
+        AkustikPerformansSinifi? performans = null) => KontrolEtDetayli(proje, bolme, tur, performans).Durum;
 
-        if (tip == BolmeTipi.Doseme)
-        {
-            if (bolme.ApparentLnTw <= 0) return UyumDurumu.VeriEksik;
-            // L'nT,w için: mevcut ≤ limit (küçük = daha iyi)
-            return bolme.ApparentLnTw <= limit.HedefDeger ? UyumDurumu.Gecti : UyumDurumu.Kaldi;
-        }
+    public double HesaplaMarjDb(BinaSinifi sinif, Bolme bolme, double disGurultuLgag = 0) =>
+        HesaplaMarjDb(sinif, AkustikPerformansSinifi.C, bolme, disGurultuLgag);
 
-        double mevcutVal = HesaplaOlcumDegeri(bolme, limit);
-        if (mevcutVal <= 0) return UyumDurumu.VeriEksik;
-        return mevcutVal >= limit.HedefDeger ? UyumDurumu.Gecti : UyumDurumu.Kaldi;
-    }
+    public double HesaplaMarjDb(BinaSinifi sinif, AkustikPerformansSinifi performansSinifi,
+        Bolme bolme, double disGurultuLgag = 0) =>
+        Marj(bolme, KontrolEtDetayli(sinif, performansSinifi, bolme, disGurultuLgag).Limit);
 
-    /// UX — Limit'e göre dB marjı: pozitif = uygun, negatif = sınırın altında.
-    /// • Doseme (L'nT,w küçük iyi): marj = limit − mevcut
-    /// • Duvar/cephe (DnT,A büyük iyi): marj = mevcut − limit
-    /// Veri eksikse double.NaN döner. UI 5 seviyeli renklendirme bu marjı kullanır.
-    public double HesaplaMarjDb(BinaSinifi sinif, Bolme bolme, double disGurultuLgag = 0)
-        => HesaplaMarjDb(sinif, AkustikPerformansSinifi.C, bolme, disGurultuLgag);
+    public double HesaplaMarjDb(BinaProje proje, Bolme bolme, BolmeTipi? tur = null,
+        AkustikPerformansSinifi? performans = null) => Marj(bolme, KontrolEtDetayli(proje, bolme, tur, performans).Limit);
 
-    public double HesaplaMarjDb(BinaSinifi sinif, AkustikPerformansSinifi performansSinifi, Bolme bolme, double disGurultuLgag = 0)
-    {
-        if (bolme.YapiElemani == null) return double.NaN;
+    public (UyumDurumu Durum, AkustikLimit Limit) KontrolEtDetayli(BinaSinifi sinif, Bolme bolme,
+        double disGurultuLgag = 0) => KontrolEtDetayli(sinif, AkustikPerformansSinifi.C, bolme, disGurultuLgag);
 
-        var tip = BolmeTipiBelirle(bolme);
-        var limit = SecLimit(sinif, performansSinifi, tip, bolme, disGurultuLgag);
-        if (limit.HedefDeger <= 0) return double.NaN;
+    public (UyumDurumu Durum, AkustikLimit Limit) KontrolEtDetayli(BinaSinifi sinif,
+        AkustikPerformansSinifi performansSinifi, Bolme bolme, double disGurultuLgag = 0) =>
+        Degerlendir(null, sinif == BinaSinifi.S1 ? BinaIslevi.Konut : BinaIslevi.Tanimsiz,
+            performansSinifi, bolme, BolmeTipiBelirle(bolme), disGurultuLgag);
 
-        if (tip == BolmeTipi.Doseme)
-        {
-            if (bolme.ApparentLnTw <= 0) return double.NaN;
-            return limit.HedefDeger - bolme.ApparentLnTw;
-        }
+    public (UyumDurumu Durum, AkustikLimit Limit) KontrolEtDetayli(BinaProje proje, Bolme bolme,
+        BolmeTipi? tur = null, AkustikPerformansSinifi? performans = null) =>
+        Degerlendir(proje, proje.BinaIslevi, performans ?? proje.AkustikPerformansSinifi, bolme,
+            tur ?? BolmeTipiBelirle(bolme), proje.DisGurultuDb);
 
-        double mevcut = HesaplaOlcumDegeri(bolme, limit);
-        if (mevcut <= 0) return double.NaN;
-        return mevcut - limit.HedefDeger;
-    }
-
-    /// Limit değerini de döndüren overload — rapor ve UI için kullanışlı
-    public (UyumDurumu Durum, AkustikLimit Limit) KontrolEtDetayli(BinaSinifi sinif, Bolme bolme, double disGurultuLgag = 0)
-        => KontrolEtDetayli(sinif, AkustikPerformansSinifi.C, bolme, disGurultuLgag);
-
-    public (UyumDurumu Durum, AkustikLimit Limit) KontrolEtDetayli(
-        BinaSinifi sinif, AkustikPerformansSinifi performansSinifi, Bolme bolme, double disGurultuLgag = 0)
+    private (UyumDurumu Durum, AkustikLimit Limit) Degerlendir(BinaProje? proje, BinaIslevi islev,
+        AkustikPerformansSinifi performans, Bolme bolme, BolmeTipi tip, double lgag)
     {
         if (bolme.YapiElemani == null)
             return (UyumDurumu.VeriEksik, new AkustikLimit { Aciklama = "Yapı elemanı atanmamış" });
-
-        var tip = BolmeTipiBelirle(bolme);
-        var limit = SecLimit(sinif, performansSinifi, tip, bolme, disGurultuLgag);
-        var durum = KontrolEt(sinif, performansSinifi, bolme, disGurultuLgag);
-        return (durum, limit);
+        var limit = SecLimit(proje, islev, performans, tip, bolme, lgag);
+        var marj = Marj(bolme, limit);
+        return (!double.IsFinite(marj) ? UyumDurumu.VeriEksik :
+            marj >= 0 ? UyumDurumu.Gecti : UyumDurumu.Kaldi, limit);
     }
 
-    private static BolmeTipi BolmeTipiBelirle(Bolme bolme) =>
-        bolme.YapiElemani!.Tip == YapiElemaniTipi.Doseme
-            ? BolmeTipi.Doseme
-            : bolme.IsDisCephe ? BolmeTipi.DisCephe : BolmeTipi.OrtakDuvar;
-
-    /// EK-3 limit seçimi (Madde 11). Konutta (S1) aynı bağımsız birim içi komşuluklar
-    /// Tablo 3.4/3.5'ten, diğer tüm komşuluklar Tablo 3.2/3.3'ten okunur (Madde 11/7).
-    private static AkustikLimit SecLimit(
-        BinaSinifi sinif,
-        AkustikPerformansSinifi performansSinifi,
-        BolmeTipi tip,
-        Bolme bolme,
-        double disGurultuLgag)
+    private double Marj(Bolme bolme, AkustikLimit limit)
     {
-        bool konutIciBirim = sinif == BinaSinifi.S1 &&
-                             bolme.KomsulukTipi == BolmeKomsulukTipi.AyniBagimsizBolumIci;
+        if (limit.HedefDeger <= 0) return double.NaN;
+        var darbe = limit.BolmeTipi == BolmeTipi.Doseme;
+        var deger = darbe ? bolme.ApparentLnTw : HesaplaOlcumDegeri(bolme, limit);
+        if (!double.IsFinite(deger) || deger <= 0) return double.NaN;
+        return darbe ? limit.HedefDeger - deger : deger - limit.HedefDeger;
+    }
 
-        var limit = tip switch
+    private static BolmeTipi BolmeTipiBelirle(Bolme bolme) => bolme.DarbeYolu ? BolmeTipi.Doseme :
+        bolme.IsDisCephe ? BolmeTipi.DisCephe : BolmeTipi.OrtakDuvar;
+
+    private static AkustikLimit SecLimit(BinaProje? proje, BinaIslevi islev, AkustikPerformansSinifi performans,
+        BolmeTipi tip, Bolme bolme, double lgag)
+    {
+        var limit = Ek3KomsulukTablosu.LimitBul(proje, islev, performans, bolme, tip) ?? (tip switch
         {
-            BolmeTipi.Doseme => konutIciBirim
-                ? YonetmelikLimitleri.GetTablo35AyniBirimLimit(performansSinifi)
-                : YonetmelikLimitleri.GetTablo33Limit(performansSinifi, bolme.KaynakMekan?.KaynakDerecesi ?? ""),
-
-            BolmeTipi.DisCephe => YonetmelikLimitleri.GetTablo31Limit(
-                performansSinifi,
-                bolme.KaynakMekan?.AliciSinifi ?? "",   // dış cephede iç mekan KaynakMekan'dır
-                disGurultuLgag),
-
-            _ => konutIciBirim
-                ? YonetmelikLimitleri.GetTablo34AyniBirimLimit(performansSinifi)
-                : YonetmelikLimitleri.GetTablo32Limit(
-                    performansSinifi,
-                    bolme.KaynakMekan?.KaynakDerecesi ?? "",
-                    bolme.AliciMekan?.AliciSinifi ?? ""),
-        };
+            BolmeTipi.Doseme => YonetmelikLimitleri.GetTablo33Limit(performans, bolme.KaynakMekan?.KaynakDerecesi ?? ""),
+            BolmeTipi.DisCephe => YonetmelikLimitleri.GetTablo31Limit(performans, bolme.KaynakMekan?.AliciSinifi ?? "", lgag),
+            _ => YonetmelikLimitleri.GetTablo32Limit(performans, bolme.KaynakMekan?.KaynakDerecesi ?? "",
+                bolme.AliciMekan?.AliciSinifi ?? ""),
+        });
+        limit.BolmeTipi = tip;
 
         // U5 — Madde 11(3) / Tablo 3.2-3.4 dipnotu: kapı içeren iç bölme elemanlarında
         // sınır değerden en fazla 14 dB düşük yalıtıma izin verilir.

@@ -1,10 +1,8 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Kst.Acoustics.Core.RoomModes.Diffusers;
+using static Kst.Acoustics.App.Controls.DiffuserPreviewDrawing;
 
 namespace Kst.Acoustics.App.Controls;
 
@@ -12,203 +10,76 @@ public sealed class QrdDiffuserPreviewControl : Control
 {
     public static readonly StyledProperty<IReadOnlyList<DiffuserWell>?> WellsProperty =
         AvaloniaProperty.Register<QrdDiffuserPreviewControl, IReadOnlyList<DiffuserWell>?>(nameof(Wells));
+    public static readonly StyledProperty<double> PanelHeightMmProperty =
+        AvaloniaProperty.Register<QrdDiffuserPreviewControl, double>(nameof(PanelHeightMm), 600);
+    public static readonly StyledProperty<double> DividerThicknessMmProperty =
+        AvaloniaProperty.Register<QrdDiffuserPreviewControl, double>(nameof(DividerThicknessMm));
 
-    public IReadOnlyList<DiffuserWell>? Wells
-    {
-        get => GetValue(WellsProperty);
-        set => SetValue(WellsProperty, value);
-    }
+    public IReadOnlyList<DiffuserWell>? Wells { get => GetValue(WellsProperty); set => SetValue(WellsProperty, value); }
+    public double PanelHeightMm { get => GetValue(PanelHeightMmProperty); set => SetValue(PanelHeightMmProperty, value); }
+    public double DividerThicknessMm { get => GetValue(DividerThicknessMmProperty); set => SetValue(DividerThicknessMmProperty, value); }
 
-    static QrdDiffuserPreviewControl()
-    {
-        AffectsRender<QrdDiffuserPreviewControl>(WellsProperty);
-    }
+    private static readonly IBrush Bottom = Brush.Parse("#41627D");
+    private static readonly IBrush Side = Brush.Parse("#665481");
+    private static readonly IBrush Roof = Brush.Parse("#9378B1");
+    private static readonly IBrush Frame = Brush.Parse("#3C4859");
+
+    static QrdDiffuserPreviewControl() =>
+        AffectsRender<QrdDiffuserPreviewControl>(WellsProperty, PanelHeightMmProperty, DividerThicknessMmProperty);
 
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-
-        var bounds = Bounds;
-        context.FillRectangle(new SolidColorBrush(Color.Parse("#0F172A")), bounds);
-
+        var bounds = new Rect(Bounds.Size);
+        context.FillRectangle(Background, bounds);
         var wells = Wells;
-        if (wells == null || wells.Count == 0)
+        if (wells is not { Count: > 0 } || !double.IsFinite(PanelHeightMm) || PanelHeightMm <= 0)
         {
-            DrawCenteredText(context, "Panel verisi yok", bounds, "#64748B", 13);
+            Label(context, "Panel verisi yok", 9, 8);
             return;
         }
 
-        var maxDepth = Math.Max(1, wells.Max(w => w.DepthMm));
-        var margin = 28.0;
-        var titleHeight = 28.0;
-        var labelHeight = 26.0;
-        var plot = new Rect(
-            margin,
-            titleHeight + margin,
-            Math.Max(1, bounds.Width - margin * 2),
-            Math.Max(1, bounds.Height - titleHeight - margin * 2 - labelHeight));
+        double divider = Math.Max(0, DividerThicknessMm);
+        double width = wells.Sum(well => well.WidthMm + divider);
+        double deepest = wells.Max(well => well.DepthMm);
+        Label(context, $"QRD · {width:0.##} × {PanelHeightMm:0.##} mm · azami derinlik {deepest:0.#} mm", 9, 5);
+        if (bounds.Width < 60 || bounds.Height < 65 || width <= 0) return;
 
-        var outlinePen = new Pen(new SolidColorBrush(Color.Parse("#233044")), 1);
-        var edgePen = new Pen(new SolidColorBrush(Color.Parse("#52637A")), 1);
-        var textBrush = new SolidColorBrush(Color.Parse("#CBD5E1"));
-        var backBrush = new SolidColorBrush(Color.Parse("#3B82F6"));
-        var recessBrush = new SolidColorBrush(Color.Parse("#C49BE4"));
-        var sideBrush = new SolidColorBrush(Color.Parse("#7C3AED"));
-        var frontBrush = new SolidColorBrush(Color.Parse("#1E293B"));
+        // Cabinet projection: all dimensions share one millimetre scale, with a fixed oblique depth axis.
+        const double depthX = 0.38, depthY = -0.32;
+        double plotHeight = bounds.Height - 53;
+        double boxWidth = width + deepest * depthX;
+        double boxHeight = PanelHeightMm - deepest * depthY;
+        double scale = Math.Min((bounds.Width - 26) / boxWidth, plotHeight / boxHeight);
+        if (!double.IsFinite(scale) || scale <= 0) return;
+        double frontLeft = (bounds.Width - boxWidth * scale) / 2;
+        double frontTop = 24 + (plotHeight - boxHeight * scale) / 2 - deepest * depthY * scale;
+        Point Project(double x, double down, double depth) =>
+            new(frontLeft + scale * (x + depthX * depth), frontTop + scale * (down + depthY * depth));
 
-        var cellWidth = plot.Width / wells.Count;
-        var panelHeight = Math.Max(70, plot.Height - 48);
-        var depthScale = Math.Min(plot.Height * 0.22, Math.Max(34, cellWidth * 0.72)) / maxDepth;
-        var skewX = Math.Min(28, cellWidth * 0.42);
-        var skewY = Math.Min(24, panelHeight * 0.16);
-        var baseY = plot.Bottom - 28;
-        var topY = baseY - panelHeight;
-        var startX = plot.X;
-
-        DrawPanelShadow(context, wells.Count, cellWidth, panelHeight, maxDepth * depthScale, skewX, skewY, startX, baseY);
-
-        for (var i = wells.Count - 1; i >= 0; i--)
+        var frontTopLeft = Project(0, 0, 0);
+        var frontBottomRight = Project(width, PanelHeightMm, 0);
+        Face(context, Frame, frontTopLeft, Project(width, 0, 0), Project(width, 0, deepest), Project(0, 0, deepest));
+        Face(context, Side, Project(width, 0, 0), Project(width, 0, deepest),
+            Project(width, PanelHeightMm, deepest), frontBottomRight);
+        context.DrawRectangle(Frame, Edge, new Rect(frontTopLeft, frontBottomRight));
+        double x = divider / 2;
+        foreach (var well in wells)
         {
-            var well = wells[i];
-            var x0 = startX + i * cellWidth;
-            var x1 = x0 + cellWidth - 2;
-            var depth = well.DepthMm * depthScale;
-            var dx = depth / Math.Max(maxDepth * depthScale, 1) * skewX;
-            var dy = depth / Math.Max(maxDepth * depthScale, 1) * skewY;
-
-            var front = new[]
+            double right = x + well.WidthMm;
+            var opening = new Rect(Project(x, 0, 0), Project(right, PanelHeightMm, 0));
+            using (context.PushClip(opening))
             {
-                new Point(x0, topY),
-                new Point(x1, topY),
-                new Point(x1, baseY),
-                new Point(x0, baseY)
-            };
-            var recess = new[]
-            {
-                new Point(x0 + dx, topY - dy),
-                new Point(x1 + dx, topY - dy),
-                new Point(x1 + dx, baseY - dy),
-                new Point(x0 + dx, baseY - dy)
-            };
-            var leftSide = new[]
-            {
-                new Point(x0, topY),
-                new Point(x0 + dx, topY - dy),
-                new Point(x0 + dx, baseY - dy),
-                new Point(x0, baseY)
-            };
-            var rightSide = new[]
-            {
-                new Point(x1, topY),
-                new Point(x1 + dx, topY - dy),
-                new Point(x1 + dx, baseY - dy),
-                new Point(x1, baseY)
-            };
-            var topSide = new[]
-            {
-                new Point(x0, topY),
-                new Point(x1, topY),
-                new Point(x1 + dx, topY - dy),
-                new Point(x0 + dx, topY - dy)
-            };
-
-            DrawPolygon(context, recess, backBrush, outlinePen);
-            DrawPolygon(context, leftSide, sideBrush, outlinePen);
-            DrawPolygon(context, rightSide, sideBrush, outlinePen);
-            DrawPolygon(context, topSide, recessBrush, edgePen);
-            DrawPolygon(context, front, frontBrush, edgePen);
-
-            var depthText = well.DepthMm <= 0.05 ? "0" : $"{well.DepthMm:F0}";
-            DrawText(context, depthText, x0 + cellWidth * 0.5, topY - dy - 17, 10, "#E2E8F0", centered: true);
-            DrawText(context, well.Residue.ToString(), x0 + cellWidth * 0.5, baseY + 7, 11, "#CBD5E1", centered: true);
+                context.FillRectangle(Side, opening);
+                var backTopLeft = Project(x, 0, well.DepthMm);
+                var backBottomRight = Project(right, PanelHeightMm, well.DepthMm);
+                context.DrawRectangle(Bottom, Edge, new Rect(backTopLeft, backBottomRight));
+                Face(context, Side, opening.TopLeft, backTopLeft, Project(x, PanelHeightMm, well.DepthMm), opening.BottomLeft);
+                Face(context, Roof, opening.BottomLeft, opening.BottomRight, backBottomRight, Project(x, PanelHeightMm, well.DepthMm));
+            }
+            context.DrawRectangle(null, Edge, opening);
+            x = right + divider;
         }
-
-        var title = new FormattedText(
-            $"QRD 3B önizleme - maksimum derinlik {maxDepth:F0} mm",
-            System.Globalization.CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            Typeface.Default,
-            12,
-            textBrush);
-        context.DrawText(title, new Point(margin, 8));
-
-        DrawText(context, "Üst değerler kuyu derinliği (mm), alt değerler QRD kalıntısıdır.", margin, bounds.Bottom - 20, 10, "#64748B");
-    }
-
-    private static void DrawPanelShadow(
-        DrawingContext context,
-        int count,
-        double cellWidth,
-        double cellHeight,
-        double depth,
-        double skewX,
-        double skewY,
-        double startX,
-        double baseY)
-    {
-        var x0 = startX - 8;
-        var x1 = startX + count * cellWidth + skewX + 8;
-        var y0 = baseY - cellHeight - skewY - 10;
-        var y1 = baseY + 10;
-        var shadow = new[]
-        {
-            new Point(x0, y0),
-            new Point(x1, y0),
-            new Point(x1, y1),
-            new Point(x0, y1)
-        };
-        DrawPolygon(context, shadow, new SolidColorBrush(Color.Parse("#111827")), null);
-    }
-
-    private static void DrawPolygon(DrawingContext context, IReadOnlyList<Point> points, IBrush brush, IPen? pen)
-    {
-        if (points.Count == 0)
-            return;
-
-        var geometry = new StreamGeometry();
-        using (var ctx = geometry.Open())
-        {
-            ctx.BeginFigure(points[0], isFilled: true);
-            for (var i = 1; i < points.Count; i++)
-                ctx.LineTo(points[i]);
-            ctx.EndFigure(isClosed: true);
-        }
-
-        context.DrawGeometry(brush, pen, geometry);
-    }
-
-    private static void DrawText(
-        DrawingContext context,
-        string text,
-        double x,
-        double y,
-        double size,
-        string color,
-        bool centered = false)
-    {
-        var formatted = new FormattedText(
-            text,
-            System.Globalization.CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            Typeface.Default,
-            size,
-            new SolidColorBrush(Color.Parse(color)));
-
-        context.DrawText(formatted, new Point(centered ? x - formatted.Width / 2 : x, y));
-    }
-
-    private static void DrawCenteredText(DrawingContext context, string text, Rect bounds, string color, double size)
-    {
-        var formatted = new FormattedText(
-            text,
-            System.Globalization.CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            Typeface.Default,
-            size,
-            new SolidColorBrush(Color.Parse(color)));
-
-        context.DrawText(formatted, new Point(
-            bounds.X + (bounds.Width - formatted.Width) / 2,
-            bounds.Y + (bounds.Height - formatted.Height) / 2));
+        WidthDimension(context, frontLeft, frontLeft + width * scale, frontBottomRight.Y + 5, width);
     }
 }

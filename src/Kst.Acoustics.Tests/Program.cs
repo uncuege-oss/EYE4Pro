@@ -159,7 +159,7 @@ var tests = new (string Name, Action Test)[]
     ("Panel random incidence absorption matches matched-impedance integral", PanelRandomIncidenceAbsorptionMatchesMatchedImpedanceIntegral),
     ("Panel DXF quality UI items summarize import risks", PanelDxfQualityUiItemsSummarizeImportRisks),
     ("Panel reports include DXF quality decision items", PanelReportsIncludeDxfQualityDecisionItems),
-    ("Panel layer clears DXF import state on parametric edit", PanelLayerClearsDxfImportStateOnParametricEdit),
+    ("Panel layer preserves DXF until explicit conversion", PanelLayerProtectsDxfUntilExplicitConversion),
     ("Panel preview ignores malformed DXF numeric values", PanelPreviewIgnoresMalformedDxfNumericValues),
     ("Panel reports omit frequency table when no layers are included", PanelReportsOmitFrequencyTableWhenNoLayersAreIncluded),
     ("Sound insulation connection settings affect double wall result", SoundInsulationConnectionSettingsAffectDoubleWallResult),
@@ -345,6 +345,10 @@ var tests = new (string Name, Action Test)[]
     ("Building acoustics report: incomplete facade is data-missing without numeric margin", M08ReportHardeningRegressionTests.IncompleteFacadeIsDataMissingWithoutNumericMargin),
     ("Building acoustics report: Excel octave sheet uses same result set as summary", M08ReportHardeningRegressionTests.ExcelOctaveSheetUsesTheSameResultSetAsSummary),
     ("Building acoustics report: 3D result uses canonical missing status", M08ReportHardeningRegressionTests.ThreeDimensionalResultUsesCanonicalMissingStatus),
+    ("M08 repair: calculation audit examples", M08CalculationRepairTests.Run),
+    ("M08 repair: every exterior edge and both shared faces import openings", M08GeometryRepairTests.OpeningsOnEveryEdgeAndBothSharedFaces),
+    ("M08 repair: floor reorder and source join removal preserve assignments", M08GeometryRepairTests.FloorReorderPreservesAssignmentsAndRemovedSourceJoins),
+    ("M08 repair: real storey direction and both airborne paths", M08GeometryRepairTests.PhysicalStoreyDirectionAndBothAirbornePaths),
     ("Building acoustics report: DXF excludes calculation-excluded rooms", M08ReportHardeningRegressionTests.DxfDoesNotRenderCalculationExcludedRooms),
     ("Basit proje çiz: armatür yerleşimi eski mantık gelse de grid kullanır", BasitProjeCizKabloTests.ArmatürYerlesimiEskiMantikGelseDeGridDizilimKullanir),
     ("Basit proje çiz: otomatik armatür yerleşimi sadece grid adaylarını kullanır", BasitProjeCizKabloTests.OtomatikArmatürYerlesimiSadeceGridAdaylariniKullanir),
@@ -808,6 +812,9 @@ var tests = new (string Name, Action Test)[]
 var moduleAuditTests = ModuleAuditRegressionTests.Cases.Concat(ModuleAuditGeometryTests.Cases).ToArray();
 tests = tests.Concat(moduleAuditTests).ToArray();
 if (args.Contains("--module-audit")) tests = moduleAuditTests;
+if (args.Contains("--m08"))
+    tests = tests.Where(t => t.Name.StartsWith("Building acoustics", StringComparison.OrdinalIgnoreCase)
+        || t.Name.Contains("M08", StringComparison.OrdinalIgnoreCase)).ToArray();
 var failed = 0;
 foreach (var (name, test) in tests)
 {
@@ -5267,7 +5274,7 @@ static string InvokePanelReport(PanelDesignViewModel vm, string methodName)
         ?? throw new InvalidOperationException($"Panel report method did not return text: {methodName}");
 }
 
-static void PanelLayerClearsDxfImportStateOnParametricEdit()
+static void PanelLayerProtectsDxfUntilExplicitConversion()
 {
     AssertDxfStateClearsOnLayerEdit(vm => vm.HoleDiameter += 1.0, "hole diameter");
     AssertDxfStateClearsOnLayerEdit(vm => vm.HoleSpacing += 1.0, "hole spacing");
@@ -5297,6 +5304,10 @@ static void AssertDxfStateClearsOnLayerEdit(Action<LayerViewModel> edit, string 
     vm.LayerChanged += (_, _) => changed++;
 
     edit(vm);
+    if (!vm.UsesCustomOpenings || vm.DxfEntities is not { Count: 1 } || changed != 0)
+        throw new InvalidOperationException($"DXF geometry was modified by a regular {label} edit.");
+    vm.ConvertToRegular();
+    edit(vm);
 
     if (layer.CustomOpenings != null)
         throw new InvalidOperationException($"Custom openings should be cleared after {label} edit.");
@@ -5310,28 +5321,14 @@ static void AssertDxfStateClearsOnLayerEdit(Action<LayerViewModel> edit, string 
 
 static void PanelPreviewIgnoresMalformedDxfNumericValues()
 {
-    var pairs = new List<DxfPair>
-    {
-        new("10", "0"),
-        new("20", "0"),
-        new("10", "oops"),
-        new("20", "25"),
-        new("10", "50"),
-        new("20", "NaN"),
-        new("10", "100"),
-        new("20", "100")
-    };
-
-    var points = InvokePanelPreviewPointParser(pairs);
-    if (points.Count != 2)
-        throw new InvalidOperationException($"Malformed DXF coordinates should be skipped; actual point count {points.Count}.");
-    AssertClose(0.0, points[0].X, 1e-12, "Preview valid first X");
-    AssertClose(0.0, points[0].Y, 1e-12, "Preview valid first Y");
-    AssertClose(100.0, points[1].X, 1e-12, "Preview valid last X");
-    AssertClose(100.0, points[1].Y, 1e-12, "Preview valid last Y");
-
-    double invalidScalar = InvokePanelPreviewDxfDouble([new DxfPair("40", "Infinity")], "40");
-    AssertClose(0.0, invalidScalar, 1e-12, "Preview non-finite scalar should fall back to zero");
+    // The renderer and solver consume the same parsed contours.
+    const string source = "0\nSECTION\n2\nENTITIES\n0\n3DFACE\n10\n0\n20\n0\n11\n100\n21\n0\n12\n100\n22\n100\n13\n0\n23\n100\n"
+        + "0\nCIRCLE\n10\n50\n20\n50\n40\nInfinity\n0\nLINE\n10\noops\n20\n25\n11\n20\n21\n10\n0\nENDSEC\n0\nEOF";
+    var result = new DxfPanelParser().Parse(source);
+    var panel = result.PreviewContours.Single(c => c.Kind == DxfContourKind.Panel);
+    if (!result.HasGeometryErrors || result.InvalidNumericValueCount < 2 || panel.Points.Count != 4
+        || result.PreviewContours.Any(c => c.Points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y))))
+        throw new InvalidOperationException("Canonical preview must keep the valid face and diagnose malformed geometry.");
 }
 
 static void PanelReportsOmitFrequencyTableWhenNoLayersAreIncluded()
@@ -5353,30 +5350,6 @@ static void PanelReportsOmitFrequencyTableWhenNoLayersAreIncluded()
     }
 }
 
-static List<(double X, double Y)> InvokePanelPreviewPointParser(List<DxfPair> pairs)
-{
-    var method = typeof(PanelPreviewControl).GetMethod(
-        "GetPolylinePoints",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-    if (method == null)
-        throw new InvalidOperationException("Panel preview polyline parser not found.");
-
-    return method.Invoke(null, [pairs]) as List<(double X, double Y)>
-        ?? throw new InvalidOperationException("Panel preview polyline parser returned an unexpected value.");
-}
-
-static double InvokePanelPreviewDxfDouble(List<DxfPair> pairs, string code)
-{
-    var method = typeof(PanelPreviewControl).GetMethod(
-        "GetDxfDouble",
-        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-    if (method == null)
-        throw new InvalidOperationException("Panel preview scalar parser not found.");
-
-    return method.Invoke(null, [pairs, code]) is double value
-        ? value
-        : throw new InvalidOperationException("Panel preview scalar parser returned an unexpected value.");
-}
 
 static Dictionary<int, double> ThirdOctavesForPractical(
     double alpha250,
@@ -6115,8 +6088,8 @@ static void BuildingEk3LimitTablesMatchRegulation()
 
     // Yönlendirme: S1 + aynı bağımsız birim içi duvar → Tablo 3.4; döşeme → Tablo 3.5.
     var bb = Guid.NewGuid();
-    var kaynak = CreateRectMekan("Oda 1", 0, 0, 3, 3); kaynak.BagimsizBolumId = bb; kaynak.KaynakDerecesi = "OG";
-    var alici  = CreateRectMekan("Oda 2", 3, 0, 6, 3); alici.BagimsizBolumId = bb; alici.AliciSinifi = "I";
+    var kaynak = CreateRectMekan("Salon", 0, 0, 3, 3); kaynak.BagimsizBolumId = bb; kaynak.KaynakDerecesi = "OG";
+    var alici  = CreateRectMekan("Yatak Odası", 3, 0, 6, 3); alici.BagimsizBolumId = bb; alici.AliciSinifi = "I";
     var duvar = new Bolme
     {
         Ad = "İç bölme", Alan = 9,

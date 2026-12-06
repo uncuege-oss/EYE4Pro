@@ -54,35 +54,25 @@ public sealed class AcousticParameters
         {
             var rt500 = Bands.FirstOrDefault(b => b.FrequencyHz == 500)?.RT60 ?? double.NaN;
             var rt1k  = Bands.FirstOrDefault(b => b.FrequencyHz == 1000)?.RT60 ?? double.NaN;
-            if (double.IsNaN(rt500) || double.IsNaN(rt1k)) return double.NaN;
+            if (!double.IsFinite(rt500) || !double.IsFinite(rt1k) || rt500 <= 0 || rt1k <= 0) return double.NaN;
             return (rt500 + rt1k) / 2;
         }
     }
 
     /// <summary>Bass Ratio (BR) = (RT125 + RT250) / (RT500 + RT1000)</summary>
-    public double BR
-    {
-        get
-        {
-            var r1 = (Bands.FirstOrDefault(b => b.FrequencyHz == 125)?.RT60 ?? 0) +
-                     (Bands.FirstOrDefault(b => b.FrequencyHz == 250)?.RT60 ?? 0);
-            var r2 = (Bands.FirstOrDefault(b => b.FrequencyHz == 500)?.RT60 ?? 0) +
-                     (Bands.FirstOrDefault(b => b.FrequencyHz == 1000)?.RT60 ?? 0);
-            return r2 > 0 ? r1 / r2 : 0;
-        }
-    }
+    public double BR => FrequencyRatio(125, 250);
 
     /// <summary>Treble Ratio (TR) = (RT2k + RT4k) / (RT500 + RT1k)</summary>
-    public double TR
+    public double TR => FrequencyRatio(2000, 4000);
+
+    private double FrequencyRatio(int firstHz, int secondHz)
     {
-        get
-        {
-            var r1 = (Bands.FirstOrDefault(b => b.FrequencyHz == 2000)?.RT60 ?? 0) +
-                     (Bands.FirstOrDefault(b => b.FrequencyHz == 4000)?.RT60 ?? 0);
-            var r2 = (Bands.FirstOrDefault(b => b.FrequencyHz == 500)?.RT60 ?? 0) +
-                     (Bands.FirstOrDefault(b => b.FrequencyHz == 1000)?.RT60 ?? 0);
-            return r2 > 0 ? r1 / r2 : 0;
-        }
+        var first = Bands.FirstOrDefault(b => b.FrequencyHz == firstHz)?.RT60 ?? double.NaN;
+        var second = Bands.FirstOrDefault(b => b.FrequencyHz == secondHz)?.RT60 ?? double.NaN;
+        var mid = RT60_Mid;
+        return first > 0 && second > 0 && double.IsFinite(first + second) && double.IsFinite(mid)
+            ? (first + second) / (2 * mid)
+            : double.NaN;
     }
 
     /// <summary>Inter-Aural Cross-Correlation. Mono alıcı verisinde hesaplanamaz.</summary>

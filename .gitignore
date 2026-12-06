@@ -6,6 +6,7 @@
 publish/
 outputs/
 /src/Kst.Acoustics.App/EYE4PRO.app/
+/src/Kst.Acoustics.App/.eye4pro-build-version*
 /src/Kst.Acoustics.ThemeLab/ThemeLab.app/
 EYE4PRO-Acoustics-*.zip
 
@@ -34,3 +35,11 @@ coverage/
 coverage.*
 *.coverage
 *.coveragexml
+
+# Local experiments and their build outputs (keep only tracked scratch files)
+/scratch/*/
+!/scratch/PrizTest/
+acad.err
+
+# Large generated earthwork quantity exports
+/terrain/60-hafriyat-hesapla/ornekler/**/*-metraj.csv

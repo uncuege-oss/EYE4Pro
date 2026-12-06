@@ -191,6 +191,14 @@ public static class MimariProjeMetinServisi
         return new(count, evidence, warnings);
     }
 
+    internal static double? KapiEtiketiGenisligi(string metin)
+    {
+        var m = AciklikEtiketi.Match(Duzelt(metin));
+        if (!m.Success || m.Groups["tip"].Value.StartsWith('P')) return null;
+        var genislik = Metre(m.Groups["w"].Value, m.Groups["u"].Value);
+        return genislik is >= .55 and <= 1.8 ? genislik : null;
+    }
+
     private sealed record OlcuEslesmesi(List<BinaAciklik> Acikliklar, double Distance);
 
     private static bool GenislikUyusur(double actual, double annotated)

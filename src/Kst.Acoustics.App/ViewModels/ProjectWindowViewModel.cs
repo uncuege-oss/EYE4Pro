@@ -15,6 +15,7 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
 
     public ProjectWindowViewModel(AcousticsProject project, IReadOnlyList<string>? sessionWarnings = null)
     {
+        project = PanelYerlesimServisi.RecoverPanelOwnership(project);
         _project = project;
         _sessionWarnings = sessionWarnings?
             .Where(w => !string.IsNullOrWhiteSpace(w))
@@ -54,18 +55,12 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
                 var material = resolved ?? MaterialLibrary.Default;
                 var row = new CategoryMaterialViewModel(
                     node.Name, node.Count, material,
-                    unresolvedMaterialId: matId is not null && resolved is null ? matId : null);
-                row.PropertyChanged += (s, e) =>
-                {
-                    RefreshMaterialStatus();
-                    if (e.PropertyName == nameof(CategoryMaterialViewModel.SelectedMaterial)
-                        && s is CategoryMaterialViewModel changed)
-                        OnCategoryMaterialChanged(changed.Category);
-                };
+                    unresolvedMaterialId: matId is not null && resolved is null ? matId : null, explicitAssignment: matId is not null);
+                row.PropertyChanged += CategoryMaterialChanged;
                 return row;
             }));
 
-        RefreshMaterialStatus();
+        InitSurfaceMaterials();
         InitLightTracingOptions();
         RestoreSimulationSettings(project.SimulationSettings ?? project.LastResult?.Parameters);
 
@@ -101,11 +96,11 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
         MaterialDatabase.Instance.Changed += OnMaterialDatabaseChanged;
 
         InitPanels();
-        InitSurfaceMaterials();
     }
 
     public void Dispose()
     {
+        CancelLightTracing();
         CancelActiveSimulation();
         MaterialDatabase.Instance.Changed -= OnMaterialDatabaseChanged;
     }
@@ -157,10 +152,18 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
         });
     }
 
+    private void CategoryMaterialChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CategoryMaterialViewModel.SelectedMaterial) && sender is CategoryMaterialViewModel row)
+            OnCategoryMaterialChanged(row.Category);
+    }
+
     public void RefreshMaterialAssignmentLists()
     {
         foreach (var row in CategoryMaterialRows)
             row.RefreshAvailableMaterials();
+        RefreshSurfaceMaterialChoices();
+        RebuildSurfaceMaterialRows();
     }
 
     public string MaterialStatusText
@@ -180,13 +183,13 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
 
     private void RefreshMaterialStatus()
     {
-        var total    = CategoryMaterialRows.Count;
-        var assigned = CategoryMaterialRows.Count(r => r.SelectedMaterial != MaterialLibrary.Default);
-        var unresolved = CategoryMaterialRows.Count(r => r.HasUnresolvedMaterial);
-        MaterialStatusText = unresolved > 0
-            ? $"{assigned}/{total} kategori özelleştirildi · {unresolved} eksik materyal kimliği korunuyor"
-            : $"{assigned}/{total} kategori özelleştirildi";
-        AllMaterialsAssigned = total > 0;   // her kategori en az default'a sahip
+        var total = _allSurfaceMaterialRows.Count;
+        var assigned = _allSurfaceMaterialRows.Count(r => r.HasValidAssignment);
+        var unresolved = _allSurfaceMaterialRows.Count(r => r.MissingMaterialId is not null);
+        MaterialStatusText = $"{assigned}/{total} yüzeyde doğrulanmış malzeme" +
+            (unresolved > 0 ? $" · {unresolved} yüzeyde eksik malzeme kimliği" : "");
+        AllMaterialsAssigned = total > 0 && assigned == total;
+        OnPropertyChanged(nameof(SimulationPreflightText));
         
         RefreshSabineCalculation();
     }
@@ -260,15 +263,14 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
         var areaScale = metersPerUnit * metersPerUnit;
         double totalArea = 0;
         double[] A     = new double[8]; // Sabine: Σ(αᵢ × Sⱼ)
-        double[] alphaS = new double[8]; // Eyring: Σ(αᵢ × Sⱼ) / S_total → ᾱᵢ
+        var categoryMaterials = BuildCategoryMaterialMap();
 
         foreach (var surf in _workingSurfaces)
         {
             var area = SurfaceTransformService.ComputeArea(surf.Vertices) * areaScale;
             totalArea += area;
 
-            var catRow   = CategoryMaterialRows.FirstOrDefault(r => string.Equals(r.Category, surf.Category, StringComparison.OrdinalIgnoreCase));
-            var material = catRow?.SelectedMaterial ?? MaterialLibrary.Default;
+            var material = MaterialResolver.Resolve(surf, _surfaceMaterialOverrides, categoryMaterials).Material;
 
             for (int i = 0; i < 8; i++)
                 A[i] += area * material.Alpha[i];
@@ -308,7 +310,7 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
                 : 0;
             if (rt > 0) { rtMidEyring += rt; midCount++; }
         }
-        if (midCount > 0)
+        if (midCount == 2)
         {
             rtMidEyring /= midCount;
             var fs = 2000 * Math.Sqrt(rtMidEyring / RoomVolume);
@@ -322,7 +324,7 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
 
     /// <summary>Mevcut atamaları proje kaydına dönüştürür.</summary>
     public IReadOnlyDictionary<string, string> BuildCategoryMaterialMap() =>
-        CategoryMaterialRows.ToDictionary(r => r.Category, r => r.PersistedMaterialId);
+        CategoryMaterialRows.Where(r => r.HasExplicitAssignment).ToDictionary(r => r.Category, r => r.PersistedMaterialId, StringComparer.OrdinalIgnoreCase);
 
     // --- Viewport ---
 
@@ -333,6 +335,9 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
 
     internal void NotifySurfacesChanged()
     {
+        OnPropertyChanged(nameof(SelectedMaterialDetail));
+        _simulationGeometry = null;
+        _pointCheckSources = null;
         OnPropertyChanged(nameof(ProjectSurfaces));
         OnPropertyChanged(nameof(VisibleSurfaces));
         MarkDirty();
@@ -366,7 +371,7 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
 
     /// <summary>Viewport'a yalnızca görünür kategorilerin yüzeylerini gönderir.</summary>
     public IReadOnlyList<ProjectSurface> VisibleSurfaces =>
-        _workingSurfaces
+        (_geometryPreview ?? _workingSurfaces)
             .Where(s => CategoryNodes
                 .FirstOrDefault(n => string.Equals(n.Name, s.Category, StringComparison.OrdinalIgnoreCase))
                 ?.IsVisible != false)
@@ -410,6 +415,7 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
             if (SetProperty(ref _highlightedSurfaceId, value))
             {
                 RefreshSelectedSurface(value);
+                OnPropertyChanged(nameof(SelectedMaterialDetail));
                 OnPropertyChanged(nameof(CanDeleteSelectedSurface));
             }
         }
@@ -426,6 +432,7 @@ public sealed partial class ProjectWindowViewModel : ViewModelBase, IDisposable
             {
                 RefreshSelectedSurfaces();
                 SyncPanelRowsFromSelectedSurfaceIds(normalized);
+                OnPropertyChanged(nameof(SelectedMaterialDetail));
                 OnPropertyChanged(nameof(CanApplyTransform));
                 OnPropertyChanged(nameof(CanDeleteSelectedSurface));
             }
@@ -519,7 +526,12 @@ public sealed class SurfaceNodeViewModel
 public sealed class CategoryMaterialViewModel : ViewModelBase
 {
     public string Category   { get; }
-    public int    SurfCount  { get; }
+    private int _surfCount;
+    public int SurfCount
+    {
+        get => _surfCount;
+        internal set { if (SetProperty(ref _surfCount, value)) OnPropertyChanged(nameof(CategoryLabel)); }
+    }
     public string CategoryLabel => $"{Category}  ({SurfCount})";
 
     public IReadOnlyList<AcousticMaterial> AvailableMaterials
@@ -534,20 +546,22 @@ public sealed class CategoryMaterialViewModel : ViewModelBase
         get => _selectedMaterial;
         set
         {
-            if (SetProperty(ref _selectedMaterial, value))
-            {
-                _unresolvedMaterialId = null;
-                OnPropertyChanged(nameof(HasUnresolvedMaterial));
-                OnPropertyChanged(nameof(PersistedMaterialId));
-                OnPropertyChanged(nameof(AlphaRow));
-                OnPropertyChanged(nameof(ScatteringText));
-            }
+            if (Equals(_selectedMaterial, value) && HasExplicitAssignment && !HasUnresolvedMaterial) return;
+            HasExplicitAssignment = true;
+            _unresolvedMaterialId = null;
+            _selectedMaterial = value;
+            OnPropertyChanged(nameof(SelectedMaterial));
+            OnPropertyChanged(nameof(HasUnresolvedMaterial));
+            OnPropertyChanged(nameof(PersistedMaterialId));
+            OnPropertyChanged(nameof(AlphaRow));
+            OnPropertyChanged(nameof(ScatteringText));
         }
     }
     private AcousticMaterial _selectedMaterial;
 
     private string? _unresolvedMaterialId;
     public bool HasUnresolvedMaterial => !string.IsNullOrWhiteSpace(_unresolvedMaterialId);
+    public bool HasExplicitAssignment { get; private set; }
     public string PersistedMaterialId => _unresolvedMaterialId ?? SelectedMaterial.Id;
 
     public int OverrideCount
@@ -578,12 +592,13 @@ public sealed class CategoryMaterialViewModel : ViewModelBase
         string category,
         int surfCount,
         AcousticMaterial initial,
-        string? unresolvedMaterialId = null)
+        string? unresolvedMaterialId = null, bool explicitAssignment = true)
     {
         Category          = category;
         SurfCount         = surfCount;
         _selectedMaterial = initial;
         _unresolvedMaterialId = unresolvedMaterialId;
+        HasExplicitAssignment = explicitAssignment;
         RefreshAvailableMaterials();
     }
 

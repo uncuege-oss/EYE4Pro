@@ -21,6 +21,11 @@ public class Bolme : INotifyPropertyChanged
     public Point2D Baslangic { get; set; }
     public Point2D Bitis { get; set; }
     public bool HasGeometry { get; set; }
+    [JsonIgnore] public bool YatayHavaYolu { get; set; }
+    [JsonIgnore] public bool DarbeYolu => !YatayHavaYolu && YapiElemani?.Tip == YapiElemaniTipi.Doseme;
+    [JsonIgnore] public Point2D KaynakKatOfset { get; set; }
+    [JsonIgnore] public Point2D AliciKatOfset { get; set; }
+    [JsonIgnore] public Mekan? YatayDosemeSahibi { get; set; }
     public List<BolmeAcikligi> Acikliklar { get; set; } = new();
     public List<Menfez> Menfezler { get; set; } = new();
     public List<Junction> Junctions { get; set; } = new();
@@ -124,10 +129,11 @@ public class BolmeAcikligi
     /// B4 — Eşik yüksekliği (m): açıklığın alt kenarının döşemeden yüksekliği.
     /// 0 ise tip varsayılanı (Kapı: 0, Pencere: 0.9 m) kullanılır.
     public double EsikYuksekligiM { get; set; } = 0.0;
+    public bool EsikYuksekligiBelirtildi { get; set; }
     public double Alan => Genislik * Yukseklik;
 
     /// B4 — Etkin eşik yüksekliği: kullanıcı tanımlı varsa onu, yoksa tip varsayılanını döner.
-    public double EtkinEsikYuksekligiM => EsikYuksekligiM > 0
+    public double EtkinEsikYuksekligiM => EsikYuksekligiBelirtildi || EsikYuksekligiM > 0
         ? EsikYuksekligiM
         : (Tip == BolmeAcikligiTipi.Kapi ? 0.0 : 0.9);
 }

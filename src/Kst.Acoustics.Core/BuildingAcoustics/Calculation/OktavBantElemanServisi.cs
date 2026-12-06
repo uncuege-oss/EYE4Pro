@@ -49,7 +49,9 @@ public static class OktavBantElemanServisi
         KaynakEtiketi(TamHavaSpektrumuVar(e) ? EtkinSpektrumKaynagi(e) : SpektrumVeriKaynagi.Model);
 
     public static string DarbeSpektrumKaynagiEtiketi(YapiElemani e) =>
-        KaynakEtiketi(TamOktavDarbeVerisiVar(e) ? EtkinDarbeSpektrumKaynagi(e) : SpektrumVeriKaynagi.Model);
+        e.DeltaLw > 0 && TamOktavDarbeVerisiVar(e)
+            ? (e.YuzerDosemeRezonansHz is > 0 ? "ModelTahmin (frekansa bağlı kaplama)" : "ModelTahmin (sabit ΔLw)")
+            : KaynakEtiketi(TamOktavDarbeVerisiVar(e) ? EtkinDarbeSpektrumKaynagi(e) : SpektrumVeriKaynagi.Model);
 
     /// Hava sesi yalıtımı R(f) dizisi (7 bant). HasRealOktavData ise ölçüm verisi; aksi halde model.
     /// Sonuçta ApplyLining çağrılır: DeltaRThirdOctave uzunluk eşleşirse per-band, aksi halde uniform DeltaRDb.
@@ -187,14 +189,25 @@ public static class OktavBantElemanServisi
         if (e.Tip != YapiElemaniTipi.Doseme || e.Lnw <= 0)
             return new double[7];
 
+        var raw = CiplakDarbeDizisi(e);
+        return e.DeltaLw > 0 ? UygulaYuzerDosemeDuzeltme(raw, e) : raw;
+    }
+
+    // Katalogdaki L63–L4k kolonları çıplak döşemenin bantlarıdır.
+    internal static double[] CiplakDarbeDizisi(YapiElemani e)
+    {
+        var model = ModelDarbeSesi(e);
         if (TamOktavDarbeVerisiVar(e))
         {
             double[] raw = [e.L63, e.L125, e.L250, e.L500, e.L1k, e.L2k, e.L4k];
-            // DeltaLw uygula (fr varsa frekans bağımlı, yoksa sabit)
-            return e.DeltaLw > 0 ? UygulaYuzerDosemeDuzeltme(raw, e) : raw;
+            // Önceki katalog tamamlayıcısı model bantlarını ΔLw düşülmüş olarak saklıyordu.
+            // Yalnız bütün bantlarda bu modelin imzasını taşıyan eski model kayıtlarını tanı.
+            if (e.DeltaLw > 0 && EtkinDarbeSpektrumKaynagi(e) == SpektrumVeriKaynagi.Model &&
+                raw.Select((v, i) => Math.Abs(v - (model[i] - e.DeltaLw)) <= 0.051).All(uygun => uygun))
+                return model;
+            return raw;
         }
-
-        return ModelDarbeSesi(e);
+        return model;
     }
 
     // ─── Tek cidarlı model (kütle yasası + çakışma dipi) ────────────────────
@@ -266,7 +279,7 @@ public static class OktavBantElemanServisi
         // ISO 717-2 referans eğrisi 63–4000 Hz indeksleri (100–3150 Hz dizisinden seçim):
         // 63Hz≈+4, 125≈+3, 250≈+2, 500≈0, 1k≈-1, 2k≈-4, 4k≈-7 (yaklaşık Ln şekli)
         double[] offsets = [4, 3, 2, 0, -1, -4, -7];
-        double lnBase = e.Lnw - e.DeltaLw;
+        double lnBase = e.Lnw;
         var result = new double[7];
 
         for (int i = 0; i < 7; i++)
@@ -287,9 +300,11 @@ public static class OktavBantElemanServisi
             double f = Freqler[i];
             double delta;
 
-            if (fr is { } frVal && frVal > 0 && f > frVal)
+            if (fr is null or <= 0)
+                delta = e.DeltaLw; // Etiketlenen uniform bant tahmini; ölçülmüş kaplama spektrumu değildir.
+            else if (f > fr.Value)
                 // fr üzerinde: 40 log(f/fr) eğimi ile azalan Ln (ISO 15643 modeli)
-                delta = Math.Min(e.DeltaLw, 40.0 * Math.Log10(f / frVal));
+                delta = Math.Min(e.DeltaLw, 40.0 * Math.Log10(f / fr.Value));
             else
                 // fr altında: azaltma yok (kötü yalıtım bölgesi)
                 delta = 0;

@@ -61,6 +61,8 @@ public static class AcousticsProjectValidator
         }
 
         var seenSurfaceIds = new HashSet<int>();
+        var linkedPanels = new HashSet<Guid>();
+        var panelIds = project.PanelKonfigurasyon?.Paneller?.Where(p => p is not null).Select(p => p.Id).ToHashSet();
         for (var surfaceIndex = 0; surfaceIndex < project.Surfaces.Count; surfaceIndex++)
         {
             var surface = project.Surfaces[surfaceIndex];
@@ -71,6 +73,10 @@ public static class AcousticsProjectValidator
                 continue;
             }
 
+            if (surface.GeneratedPanelId is { } panelId &&
+                (panelIds?.Contains(panelId) != true || !linkedPanels.Add(panelId)))
+                issues.Add(new ProjectValidationIssue($"Yüzey {surface.Id} geçersiz veya yinelenen panel bağlantısı içeriyor.",
+                    ProjectValidationSeverity.Error));
             if (!seenSurfaceIds.Add(surface.Id))
                 issues.Add(new ProjectValidationIssue(
                     $"Yinelenen yüzey ID'si: {surface.Id} ('{surface.Name}').", ProjectValidationSeverity.Error));
@@ -118,6 +124,7 @@ public static class AcousticsProjectValidator
             issues,
             expectedUnitScale);
         ValidateSimulationResult(project.LastResult, issues);
+        ValidateSimulationResult(project.AlternateSimulationResult, issues);
 
         return issues;
     }

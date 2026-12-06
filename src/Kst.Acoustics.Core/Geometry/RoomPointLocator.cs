@@ -1,4 +1,5 @@
 using Kst.Acoustics.Core.Projects;
+using Kst.Acoustics.Core.Importing;
 using Kst.Acoustics.Core.Simulation;
 
 namespace Kst.Acoustics.Core.Geometry;
@@ -17,7 +18,7 @@ public static class RoomPointLocator
         var distances = new List<double>();
         foreach (var surface in surfaces)
         {
-            if (surface.Vertices.Count < 3 || surface.Vertices.Any(v => !IsFinite(v)))
+            if (surface.GeneratedPanelId.HasValue || surface.Vertices.Count < 3 || surface.Vertices.Any(v => !IsFinite(v)))
                 continue;
 
             foreach (var (a, b, c) in RayTracingService.TriangulatePolygon(surface.Vertices))
@@ -43,6 +44,49 @@ public static class RoomPointLocator
         }
 
         return uniqueCount % 2 == 1;
+    }
+
+    public static Point3D? NearSurface(ProjectSurface surface, IReadOnlyList<ProjectSurface> surfaces,
+        SurfaceImportUnit unit, bool closed)
+    {
+        var triangles = RayTracingService.TriangulatePolygon(surface.Vertices).ToArray();
+        if (triangles.Length == 0) return null;
+        var center = SurfaceTransformService.ComputeCentroid(surface.Vertices);
+        var anchors = new List<(Point3D Position, Vector3D Normal)>();
+        foreach (var (a, b, c) in triangles)
+        {
+            var cross = GeometryMath.Cross(GeometryMath.ToVector(a, b), GeometryMath.ToVector(a, c));
+            if (cross.Length < 1e-12) continue;
+            var normal = cross.Normalize();
+            // Keep the familiar central snap on convex faces when the centroid lies on a triangle.
+            if (anchors.Count == 0 || anchors[0].Position != center)
+            {
+                if (TryRayTriangleDistance(GeometryMath.Add(center, normal), -normal, a, b, c, out var d)
+                    && Math.Abs(d - 1) < 1e-6)
+                    anchors.Insert(0, (center, normal));
+            }
+            anchors.Add((new Point3D((a.X+b.X+c.X)/3, (a.Y+b.Y+c.Y)/3, (a.Z+b.Z+c.Z)/3), normal));
+        }
+
+        var offset = 0.1 / ProjectScalingService.GetMetersPerUnit(unit);
+        // In narrow closed rooms a full ten-centimetre displacement may already cross the opposite wall.
+        for (int i = 0; i < (closed ? 12 : 1); i++, offset *= 0.5)
+        {
+            foreach (var (position, normal) in anchors)
+            {
+                var plus = GeometryMath.Add(position, normal * offset);
+                var minus = GeometryMath.Add(position, normal * -offset);
+                if (IsInside(plus, surfaces)) return plus;
+                if (IsInside(minus, surfaces)) return minus;
+                if (!closed)
+                {
+                    var roomCenter = SurfaceTransformService.ComputeCentroid(
+                        surfaces.SelectMany(s => s.Vertices).ToArray());
+                    return GeometryMath.Dot(GeometryMath.ToVector(position, roomCenter), normal) >= 0 ? plus : minus;
+                }
+            }
+        }
+        return null;
     }
 
     private static bool TryRayTriangleDistance(

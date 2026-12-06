@@ -94,8 +94,8 @@ public partial class MimariCiktiWindow : Window
     {
         try
         {
-            var hedef = await KayitHedefi("Bina Geometrisi (.e4bina) Üret", "json", "EYE4PRO Bina", null,
-                $"{DosyaAdi()}.e4bina.json");
+            var hedef = await KayitHedefi("Bina Geometrisi (.e4bina) Üret", "e4bina", "EYE4PRO Bina", null,
+                $"{DosyaAdi()}.e4bina");
             if (hedef is null)
                 return;
 

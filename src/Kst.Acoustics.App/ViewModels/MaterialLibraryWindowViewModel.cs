@@ -5,10 +5,13 @@ namespace Kst.Acoustics.App.ViewModels;
 
 public sealed class MaterialLibraryWindowViewModel : ViewModelBase
 {
-    private readonly MaterialDatabase _db = MaterialDatabase.Instance;
+    private readonly MaterialDatabase _db;
 
-    public MaterialLibraryWindowViewModel()
+    public MaterialLibraryWindowViewModel() : this(MaterialDatabase.Instance) { }
+    public MaterialLibraryWindowViewModel(MaterialDatabase library)
     {
+        _db = library;
+        _statusText = $"{_db.All.Count} materyal yüklendi.";
         Reload();
     }
 
@@ -83,7 +86,7 @@ public sealed class MaterialLibraryWindowViewModel : ViewModelBase
         get => _statusText;
         set => SetProperty(ref _statusText, value);
     }
-    private string _statusText = $"{MaterialDatabase.Instance.All.Count} materyal yüklendi.";
+    private string _statusText;
 
     // ── Komutlar ──────────────────────────────────────────────────────────────
 
@@ -103,14 +106,12 @@ public sealed class MaterialLibraryWindowViewModel : ViewModelBase
         if (!CanSave) return;
 
         var mat = BuildFromEditor();
-        if (IsEditorForNew)
+        string error;
+        bool saved = IsEditorForNew ? _db.TryAdd(mat, out error) : _db.TryUpdate(mat, out error);
+        if (!saved)
         {
-            if (!_db.Add(mat))
-            { StatusText = $"⚠ '{mat.Id}' ID'si zaten mevcut."; return; }
-        }
-        else
-        {
-            _db.Update(mat);
+            StatusText = $"'{mat.DisplayName}' kaydedilemedi: {error}";
+            return;
         }
 
         Reload();
@@ -205,7 +206,9 @@ public sealed class MaterialLibraryWindowViewModel : ViewModelBase
         new(EditId.Trim(), EditName.Trim(),
             [EditAlpha63, EditAlpha125, EditAlpha250, EditAlpha500,
              EditAlpha1k, EditAlpha2k,  EditAlpha4k,  EditAlpha8k],
-            EditScattering,
+            !IsEditorForNew && SelectedRow?.Material is { } original && EditScattering == original.ScatteringMid
+                ? (double[])original.Scattering.Clone()
+                : Enumerable.Repeat(EditScattering, 8).ToArray(),
             EditCategory.Trim(),
             EditNote.Trim(),
             EditReference.Trim(),

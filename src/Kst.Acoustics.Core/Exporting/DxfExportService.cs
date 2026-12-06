@@ -2,17 +2,30 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Kst.Acoustics.Core.Importing;
 using Kst.Acoustics.Core.Projects;
 
 namespace Kst.Acoustics.Core.Exporting;
 
 public sealed class DxfExportService
 {
-    public void Export(string path, IReadOnlyList<ProjectSurface> surfaces)
+    public void Export(string path, IReadOnlyList<ProjectSurface> surfaces, SurfaceImportUnit unit = SurfaceImportUnit.Millimeters)
     {
         var sb = new StringBuilder();
 
-        // DXF Header
+        var unitCode = unit switch
+        {
+            SurfaceImportUnit.Meters => 6,
+            SurfaceImportUnit.Centimeters => 5,
+            SurfaceImportUnit.Millimeters => 4,
+            SurfaceImportUnit.Feet => 2,
+            SurfaceImportUnit.Inches => 1,
+            _ => throw new ArgumentOutOfRangeException(nameof(unit))
+        };
+        foreach (var line in new[] { "0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70",
+            unitCode.ToString(System.Globalization.CultureInfo.InvariantCulture), "0", "ENDSEC" })
+            sb.AppendLine(line);
+
         sb.AppendLine("0");
         sb.AppendLine("SECTION");
         sb.AppendLine("2");

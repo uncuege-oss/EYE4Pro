@@ -39,7 +39,7 @@ Aktif kapsam:
 Kapsam dışı / model sınırı:
 - Bina ölçeğinde flanking transmission M03 kapsamı değildir; M08 tarafına aittir.
 - Resmi laboratuvar sertifikası yerine geçmez; mühendislik tahminidir.
-- Katı-katı bağlı arayüzler ve PVB gibi viskoelastik laminasyonlar tam global-matris yöntemiyle çözülmez.
+- TMM bitişik elastik katılarda izotrop ve tam bağlı arayüz kabul eder. PVB gibi frekansa ve sıcaklığa bağlı viskoelastik katmanları modellemek için ölçülmüş kompleks modül verisi gerekir.
 - Mekanik köprüleme TMM içinde doğrudan modellenmez; empirical/hybrid yaklaşımda dikkate alınır.
 
 ---
@@ -60,11 +60,11 @@ Empirical model:
 - Triple-leaf uyarısı/penaltısı
 
 TMM model:
-- Kompleks 2x2 zincir matris çarpımı
+- Pasif iki kapılı saçılma zinciri. Bitişik elastik katılarda hız ve gerilme sürekliliği birlikte çözülür.
 - Plate, air, porous ve solid layer dalları
 - Poröz katmanlar için Johnson-Champoux-Allard (JCA) etkin akışkan yaklaşımı
 - Elastik veri bulunan masif katmanlarda Allard-Atalla katı tabaka matrisi
-- Alan/field incidence integrali 0-78 derece aralığında örneklenir
+- Alan geliş açısı integrali 0–78° aralığında çözülür. Tam hesapta üçte bir oktav bantlarında iletilen güç ortalanır ve yakınsama sınırına ulaşılan bantlar bildirilir.
 
 Hybrid model:
 - 300 Hz altı TMM davranışı baskın
@@ -81,7 +81,8 @@ Hybrid model:
 - Olumsuz sapmalar ve sınırlayıcı frekanslar sonuç modelinde tutulur.
 - `C` ve `Ctr` spektrum adaptasyon terimleri `Rw`'den ayrı hesaplanır.
 - `STC` ve `OITC` tahmini değerlerdir; kesin ASTM sertifikası gibi sunulmamalıdır.
-- OITC için mevcut 1/3 oktav bant verileri kullanılır; lisanslı kesin ASTM tablo doğrulaması ileride ayrıca yapılmalıdır.
+- OITC 80–4.000 Hz bantlarının A ağırlıklı referans spektrumuyla hesaplanır. RAL-TL20-233 ve ASTM E1332-22 atıflı RAL TL24-317 ölçüm örneklerinde 24 ve 29 doğrulandı.
+- ISO 717-1 bantları değerlendirmeden önce 0,1 dB hassasiyete indirilir. STC ve OITC kendi bant kapsamları uygunsa Rw’den bağımsız verilir.
 
 ---
 
@@ -106,9 +107,9 @@ Malzeme alanları:
 
 Kütüphane kuralları:
 - Yerleşik ve kullanıcı tanımlı malzemeler ayrı tutulur.
-- `SaveLibrary` yalnız kullanıcı malzemelerini diske yazar.
+- `SaveCatalog` kullanıcı malzemelerini ve ayrı yerleşik favori tercihlerini yedekli yazar. Yerleşik fiziksel veriler kullanıcı kopyasında düzenlenir.
 - Kaynak ve güvenilirlik bilgisi rapora taşınmalıdır.
-- CSV içe/dışa aktarma invariant culture ve `;` ayracıyla çalışır; tırnak ve satır sonu kaçırılmalıdır.
+- CSV aktarımı invariant culture ve `;` ayracı kullanır. Tırnak ve satır sonları korunur. Excel ve CSV JCA parametrelerini taşır ve geçersiz aktarım satırlarını bildirir.
 
 ---
 
@@ -117,7 +118,8 @@ Kütüphane kuralları:
 - Ses yalıtımı ekranı katman tabanlı tasarım arayüzüdür.
 - Katman ekleme, silme, yukarı/aşağı taşıma desteklenir.
 - Malzeme seçimi ve kalınlık/parametre düzenleme canlı hesap tetikler.
-- UI hesapları 150 ms debounce ile çalıştırır; sürükleme/yazma sırasında donmamalıdır.
+- Katman değişiklikleri iptal edilebilir arka plan önizlemesini başlatır. Tam hesap, rapor ve karşılaştırma komutları güncel girdiyle çalışır. Önizleme tek sayı derecesi üretmez.
+- `.e4p03` dosyası düzenlenebilir sistemi, alternatifleri ve kompozit bileşenleri saklar. Kayıt yedeklidir. Hazır sistemler, son projeler ve geri alma/yineleme ana ekrandan erişilebilir.
 - Bağlantı tipi ve dikme aralığı UI'dan seçilebilir.
 - Grafik TL eğrisi, Rw referans eğrisi, kritik frekans ve MAM rezonans işaretlerini gösterebilir.
 - TMM overlay opsiyonel olarak empirical/hybrid eğrinin üstüne çizilebilir.
@@ -168,14 +170,13 @@ Güvenilirlik puanı:
 - **Empirical tek levha coincidence üstü** kütle-kanunu(f)'ye çapalıdır (`massLaw(f) + sınırlı plateau`); eski `plateau(fc) + 10·oktav` formülü kütle kanununu sınırsız aşıyordu (200mm beton 5000 Hz'de 100 dB). Toparlanma `CoincidenceRecoveryOctaves=0.75` oktav içinde smoothstep ile yapılır; süreksizlik bırakmaz.
 - **Coincidence çukur derinliği** `MaxCoincidenceDipDb=-15 dB` ile sınırlıdır; çok düşük sönümlü malzemelerde (cam, çelik) sonsuz-panel formülünün -20..-35 dB değeri gerçekçi 1/3 oktav ölçümüne (10-15 dB) çekilir.
 - **Empirical çift cidar** sınırlayıcı frekans `f_l = c/(2π·d)` üstünde kavite terimini dondurur; `20·log(f·d)` terimi `f_l`'de doygunlaşır. Eski model `f_l`'siz olduğundan TL sınırsız büyüyordu (100/50/100 beton 3150 Hz'de 186 dB, Rw=95). Sharp sabiti **-19** korunur (bkz. çift cidar maddesi).
-- **Global fiziksel tavan** `MaxRealisticTl=85 dB`: empirical (tek/çift/triple) tüm bantlar bu değerle sınırlanır — sonlu eleman boyutu, sızıntı yolları ve laboratuvar ölçüm tabanı gerçeğini yansıtan güvenlik ağı.
-- Bu sınırlandırmalar yalnız Empirical/Hybrid'i etkiler; TMM fiziksel olarak zaten sınırlıdır (dokunulmadı).
+- **Ampirik model tavanı** `MaxRealisticTl=85 dB` ampirik eğriyi sınırlar. TMM'nin ayrı 120 dB raporlama sınırına ulaşan bantları uyarıda görünür.
 - **Köprü (stud) platosu** `CalculateBridgeTL` bağlantı tipiyle ofsetlenir: `Direct=+6`, `ResilientChannel=+16`, `Clips=+24` (baseBridge = `20·log(f·m_tot)−50` üstüne). Eski `Direct=−5` platoyu çok düşük tutup MAM-sınırlı çelik-stud duvarları Rw 28-35'e çökertiyordu; çelik stud gerçekte yalnız yüksek-frekans platosunu sınırlar. Sıralama her zaman `None(ideal) ≥ Clips ≥ RC ≥ Direct`.
 - **MAM rezonans çukuru dar Gauss çentiği**: çift cidar TL'de rezonans f₀'da merkezlenmiş, log-frekansta Gauss (σ≈0.30 oktav) bir çentiktir; tepe derinliği dolgulu boşlukta 7 dB, boş hava boşluğunda 12 dB. Poröz dolgu çentiği söndürür. ESKİ HATA: `f0·0.7..f0·1.4` arası DÜZ ceza, rezonans bandının kenarlarını da (f0=120 iken 100/160 Hz) cezalandırıp ayrıştırılmış ideali gerçek-dışı düşük tutuyordu.
 - **Bağlantı tipi ayrışması**: Dar çentik sayesinde ayrıştırılmış ideal (None) artık gerçekçi (ince yünlü duvar ~49, ağır ~68); `None ≥ Clips ≥ RC > Direct` net ayrışır (örn. ince yünlü: 49/48/46/39, ağır: 68/62/56/46). **f₀ bağlantı tipiyle kaydırılmaz** — hava yayı + mekanik yay paraleldir, resilient bağlantı hava-yayı f₀'ını düşüremez; ayrışma çentik + köprü platosundan gelir, `MassAirMassResonance` raporu değişmez. (Önceki "resilient f₀'ı düşürür" notu fizik-yanlıştı, düzeltildi.)
-- **Triple-leaf (3+ yaprak) tutarlılığı**: Yaklaşımda f0 hem de kavite `d`/f_l artık **toplam boşluğu** kullanır (sentetik temsilci boşluk, dolgulu boşluk öncelikli). ESKİ TUTARSIZLIK: f0 totalGap ile, `CalculateDoubleLayerTL` çağrısı gaps[0] ile hesaplanıyordu. Sonuç global tavanla sınırlı, uyarı verilir.
+- **Üç ve üzeri yaprak** için her iç boşluk ayrı hava yayı olarak alınır. Kütle-normalize sistemden çıkan rezonanslar tanıda gösterilir. Ampirik eğri çoklu kavitede yaklaşık kalır.
 - **TMM JCA poröz Zc**: Karakteristik empedans `Z_c = √(ρ_eff·K_eff)` makroskopik formdadır (ρ_eff, K_eff zaten /φ içerir). ESKİ HATA: ayrıca `/φ` → 1/φ² (Allard konvansiyonuna göre fazladan bir 1/φ). φ≈1'de ihmal (~0.1 dB), düşük porozitede önemli; eski kod φ düştükçe TL'yi yanlış yönde **artırıyordu**.
-- **OITC formülü doğru** (kod hatası değil): `10·log10(incident/transmitted)` formu, incident terimi mutlak ofseti normalize ettiğinden ASTM E1332'nin `100.13 − 10log(Σ…)` formuna **matematiksel eşdeğerdir**. Yalnız göreli referans spektrumu yaklaşıktır; lisanslı ASTM tablosuyla doğrulanmalı (kalan açık).
+- **Köprü iletimi** dar dikme aralığında artar. Ampirik paralel yol varsayımı pasiflik sınırını aşarsa ilgili bant sonuçtan çıkarılır. Saf TMM mekanik köprülemeyi atlar. Hibritte etki 300–700 Hz arasında ampirik ağırlıkla artar.
 
 ---
 
@@ -258,3 +259,9 @@ Son bilinen genel hedef:
 Çok satırlı CSV malzeme adları korunuyor; duvar dosyaları atomik ve yedekli yazılıyor (A03–A04).
 
 Ayrıntılı hata listesi ve doğrulama: depo kökündeki `modul-denetimi-2026-11-05.md`.
+
+## 4 Aralık 2026 — hesap ve kullanım düzeltmeleri
+
+İç kavite hesabı bitişik boşlukları toplar ve gerçek dolgulu kalınlığı kullanır. Geçersiz model ve kompozit girdileri için güvenilir derecelendirme üretilmez. Yüksek kayıplı TMM hesaplarında saçılma zinciri, açı ve bant yakınsama denetimi kullanılır. Karşılaştırma ve rapor, güncel tam hesap girdisinin kopyasını saklar. Kompozit alan düzenlemesi değişmeyen elemanların bant eğrilerini yeniden kullanır.
+
+Yeniden üretim örnekleri, düzeltme kapsamı ve ölçümler için [M03 hata incelemesi](m03-hata-incelemesi.md).

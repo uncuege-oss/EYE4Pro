@@ -1,84 +1,123 @@
-using System;
-using System.Collections.Generic;
-
 namespace Kst.Acoustics.Core.RoomModes;
 
-/// <summary>
-/// Bir mod için basınç alanı örneklemesi yapar.
-/// </summary>
+public enum RoomAxis { X, Y, Z }
+
 public static class PressureFieldSampler
 {
-    /// <summary>
-    /// Belirli bir mod için yüzeylerdeki basınç dağılımını örnekler.
-    /// </summary>
-    public static List<PressurePoint> SampleSurface(RoomMode mode, RoomModeInput room, int resolution = 20)
+    public const int MaximumSamples = 32_768;
+    public const int MaximumResolution = 64;
+
+    /// <summary>Samples the rigid-wall mode on the six surfaces, sharing edges and corners.</summary>
+    public static List<PressurePoint> SampleSurface(RoomMode mode, RoomModeInput room, int resolution = 20) =>
+        SampleSurface(mode, room, out _, resolution);
+
+    public static List<PressurePoint> SampleSurface(RoomMode mode, RoomModeInput room, out bool resolutionLimited,
+        int resolution = 20)
     {
-        var points = new List<PressurePoint>();
-
-        // 6 Yüzey (X=0, X=Lx, Y=0, Y=Ly, Z=0, Z=Lz)
-        // X-Y yüzeyleri (Z=0, Z=Lz)
-        SampleFace(points, mode, room, resolution, Axis.X, Axis.Y, Axis.Z, 0);
-        SampleFace(points, mode, room, resolution, Axis.X, Axis.Y, Axis.Z, room.LengthZ);
-
-        // X-Z yüzeyleri (Y=0, Y=Ly)
-        SampleFace(points, mode, room, resolution, Axis.X, Axis.Z, Axis.Y, 0);
-        SampleFace(points, mode, room, resolution, Axis.X, Axis.Z, Axis.Y, room.LengthY);
-
-        // Y-Z yüzeyleri (X=0, X=Lx)
-        SampleFace(points, mode, room, resolution, Axis.Y, Axis.Z, Axis.X, 0);
-        SampleFace(points, mode, room, resolution, Axis.Y, Axis.Z, Axis.X, room.LengthX);
-
+        Validate(mode, room, resolution);
+        long nx = Intervals(mode.Nx, resolution);
+        long ny = Intervals(mode.Ny, resolution);
+        long nz = Intervals(mode.Nz, resolution);
+        double count = 2 * ((double)nx * ny + (double)nx * nz + (double)ny * nz) + 2;
+        resolutionLimited = count > MaximumSamples;
+        if (resolutionLimited) return [];
+        var x = SampleAxis(room.LengthX, mode.Nx, (int)nx);
+        var y = SampleAxis(room.LengthY, mode.Ny, (int)ny);
+        var z = SampleAxis(room.LengthZ, mode.Nz, (int)nz);
+        var points = new List<PressurePoint>((int)count);
+        // Z faces include all four edges, Y faces omit those Z edges, X faces keep the interiors.
+        for (int i = 0; i < x.Length; i++)
+        {
+            for (int j = 0; j < y.Length; j++)
+            {
+                points.Add(MakePoint(x[i], y[j], z[0]));
+                points.Add(MakePoint(x[i], y[j], z[^1]));
+            }
+            for (int k = 1; k < z.Length - 1; k++)
+            {
+                points.Add(MakePoint(x[i], y[0], z[k]));
+                points.Add(MakePoint(x[i], y[^1], z[k]));
+            }
+        }
+        for (int j = 1; j < y.Length - 1; j++)
+            for (int k = 1; k < z.Length - 1; k++)
+            {
+                points.Add(MakePoint(x[0], y[j], z[k]));
+                points.Add(MakePoint(x[^1], y[j], z[k]));
+            }
         return points;
     }
 
-    private static void SampleFace(List<PressurePoint> points, RoomMode mode, RoomModeInput room, int res, Axis a1, Axis a2, Axis staticAxis, double staticVal)
+    /// <summary>Samples a plane perpendicular to axis, at a fraction (0..1) of the corresponding room dimension.</summary>
+    public static List<PressurePoint> SampleSlice(RoomMode mode, RoomModeInput room, RoomAxis axis,
+        double positionFraction, out bool resolutionLimited, int resolution = 20)
     {
-        double len1 = GetLength(room, a1);
-        double len2 = GetLength(room, a2);
+        Validate(mode, room, resolution);
+        if (!Enum.IsDefined(axis)) throw new ArgumentOutOfRangeException(nameof(axis));
+        if (!(positionFraction is >= 0 and <= 1)) throw new ArgumentOutOfRangeException(nameof(positionFraction));
 
-        for (int i = 0; i <= res; i++)
+        long nx = axis == RoomAxis.X ? 0 : Intervals(mode.Nx, resolution);
+        long ny = axis == RoomAxis.Y ? 0 : Intervals(mode.Ny, resolution);
+        long nz = axis == RoomAxis.Z ? 0 : Intervals(mode.Nz, resolution);
+        double count = (nx + 1d) * (ny + 1) * (nz + 1);
+        resolutionLimited = count > MaximumSamples;
+        if (resolutionLimited) return [];
+
+        var x = SampleAxis(room.LengthX, mode.Nx, (int)nx, positionFraction);
+        var y = SampleAxis(room.LengthY, mode.Ny, (int)ny, positionFraction);
+        var z = SampleAxis(room.LengthZ, mode.Nz, (int)nz, positionFraction);
+        var points = new List<PressurePoint>((int)count);
+        foreach (var a in x)
+            foreach (var b in y)
+                foreach (var c in z)
+                    points.Add(MakePoint(a, b, c));
+        return points;
+    }
+
+    // A multiple of two intervals per half-wave puts a sample on every node and antinode.
+    private static long Intervals(int index, int resolution)
+    {
+        if (index == 0) return resolution;
+        long halfPeriods = 2L * index;
+        return halfPeriods * ((resolution + halfPeriods - 1) / halfPeriods);
+    }
+
+    private static (double Position, double Value)[] SampleAxis(double length, int index, int intervals, double fraction = 0)
+    {
+        var samples = new (double, double)[intervals + 1];
+        for (int i = 0; i < samples.Length; i++)
         {
-            double v1 = (i / (double)res) * len1;
-            for (int j = 0; j <= res; j++)
-            {
-                double v2 = (j / (double)res) * len2;
-
-                double x = 0, y = 0, z = 0;
-                SetCoord(ref x, ref y, ref z, a1, v1);
-                SetCoord(ref x, ref y, ref z, a2, v2);
-                SetCoord(ref x, ref y, ref z, staticAxis, staticVal);
-
-                double p = CalculatePressure(x, y, z, mode, room);
-                points.Add(new PressurePoint(x, y, z, p));
-            }
+            double t = intervals == 0 ? fraction : (double)i / intervals;
+            double phase = intervals == 0 ? index * fraction : (double)index * i / intervals;
+            samples[i] = (t * length, double.CosPi(phase));
         }
+        return samples;
+    }
+
+    private static PressurePoint MakePoint((double Position, double Value) x, (double Position, double Value) y,
+        (double Position, double Value) z) => new(x.Position, y.Position, z.Position, x.Value * y.Value * z.Value);
+
+    private static void Validate(RoomMode mode, RoomModeInput room, int resolution)
+    {
+        ArgumentNullException.ThrowIfNull(mode);
+        ArgumentNullException.ThrowIfNull(room);
+        if (resolution is < 1 or > MaximumResolution)
+            throw new ArgumentOutOfRangeException(nameof(resolution), $"Örnekleme çözünürlüğü 1–{MaximumResolution} aralığında olmalıdır.");
+        if (!(room.LengthX > 0 && room.LengthY > 0 && room.LengthZ > 0) ||
+            !double.IsFinite(room.LengthX) || !double.IsFinite(room.LengthY) || !double.IsFinite(room.LengthZ))
+            throw new ArgumentOutOfRangeException(nameof(room), "Oda boyutları pozitif ve sonlu olmalıdır.");
+        _ = RoomModeCalculator.DetermineModeType(mode.Nx, mode.Ny, mode.Nz);
     }
 
     public static double CalculatePressure(double x, double y, double z, RoomMode mode, RoomModeInput room)
     {
-        return Math.Cos(mode.Nx * Math.PI * x / room.LengthX) *
-               Math.Cos(mode.Ny * Math.PI * y / room.LengthY) *
-               Math.Cos(mode.Nz * Math.PI * z / room.LengthZ);
+        Validate(mode, room, 1);
+        if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z))
+            throw new ArgumentOutOfRangeException(nameof(x), "Örnekleme koordinatları sonlu olmalıdır.");
+        return double.CosPi(mode.Nx * (x / room.LengthX)) *
+               double.CosPi(mode.Ny * (y / room.LengthY)) *
+               double.CosPi(mode.Nz * (z / room.LengthZ));
     }
-
-    private static double GetLength(RoomModeInput room, Axis axis) => axis switch
-    {
-        Axis.X => room.LengthX,
-        Axis.Y => room.LengthY,
-        _ => room.LengthZ
-    };
-
-    private static void SetCoord(ref double x, ref double y, ref double z, Axis axis, double val)
-    {
-        switch (axis)
-        {
-            case Axis.X: x = val; break;
-            case Axis.Y: y = val; break;
-            case Axis.Z: z = val; break;
-        }
-    }
-
-    private enum Axis { X, Y, Z }
 }
 
 public record PressurePoint(double X, double Y, double Z, double Pressure);

@@ -312,13 +312,68 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
     public void VertexSil(int index)
     {
         var oda = SeciliOda;
-        if (oda is null || oda.Poligon.Count <= 3) return; // üçgenden küçülemez
-        if (index < 0 || index >= oda.Poligon.Count) return;
+        if (oda?.NoktaSilinmisSinir(index) is not { } kalan) return;
         UndoSnapshotAl();
-        oda.Poligon.RemoveAt(index);
+        oda.Poligon.Clear();
+        oda.Poligon.AddRange(kalan);
         oda.AlanM2 = AlanHesapla(oda.Poligon);
         OnPropertyChanged(nameof(SeciliOdaBilgi));
-        DurumMesaji = $"'{oda.Ad}' köşesi silindi ({oda.Poligon.Count} köşe kaldı).";
+        DurumMesaji = $"'{oda.Ad}' sınırından nokta silindi ({oda.Poligon.Count} nokta kaldı).";
+    }
+
+    public bool OdayiBol(BinaOda oda, OdaBolmeSonucu bolme)
+    {
+        if (SeciliKat is not { BloklariGoster: true } kat || !ReferenceEquals(SeciliOda, oda) ||
+            !oda.Poligon.SequenceEqual(bolme.Kaynak)) return false;
+
+        var (ana, ek, anaAlan, ekAlan) = bolme.BirinciAlan >= bolme.IkinciAlan
+            ? (bolme.Birinci, bolme.Ikinci, bolme.BirinciAlan, bolme.IkinciAlan)
+            : (bolme.Ikinci, bolme.Birinci, bolme.IkinciAlan, bolme.BirinciAlan);
+        var yeni = CloneOda(oda);
+        yeni.Id = Guid.NewGuid().ToString();
+        int sira = 2;
+        do { yeni.Ad = $"{oda.Ad} {sira++}"; }
+        while (kat.Odalar.Any(o => string.Equals(o.Ad, yeni.Ad, StringComparison.OrdinalIgnoreCase)));
+        yeni.Poligon = ek.ToList();
+        yeni.AlanM2 = ekAlan;
+
+        UndoSnapshotAl();
+        oda.Poligon.Clear();
+        oda.Poligon.AddRange(ana);
+        oda.AlanM2 = anaAlan;
+        kat.Odalar.Insert(kat.Odalar.IndexOf(oda) + 1, yeni);
+        // Açıklıklar kat koordinatlarında saklanır. Açık tavan/döşeme ise oda kimliğine bağlıdır.
+        foreach (var birlesim in Geo.DuseyBirlesimleri)
+        {
+            int i = birlesim.Uyeler.FindIndex(u => u.OdaId == oda.Id);
+            if (i < 0) continue;
+            var uye = birlesim.Uyeler[i];
+            birlesim.Uyeler.Insert(i + 1, new BinaBirlesimUyesi { KatId = uye.KatId, KatNo = uye.KatNo,
+                OdaId = yeni.Id, TavanAcik = uye.TavanAcik, DosemeAcik = uye.DosemeAcik });
+        }
+        kat.SayilariYenile();
+        OnPropertyChanged(nameof(SeciliOdaBilgi));
+        DurumMesaji = $"{oda.Ad} ({anaAlan:N2} m²) ve {yeni.Ad} ({ekAlan:N2} m²) oluşturuldu.";
+        return true;
+    }
+
+    public void DikKoseyeCevir(int kenar)
+    {
+        var oda = SeciliOda;
+        if (oda is null) return;
+        if (OdaDikKoseServisi.KoseyiBul(oda.Poligon, kenar, out var neden) is not { } kose)
+        {
+            DurumMesaji = neden!;
+            return;
+        }
+
+        UndoSnapshotAl();
+        int bitis = (kenar + 1) % oda.Poligon.Count;
+        oda.Poligon[kenar] = kose;
+        oda.Poligon.RemoveAt(bitis);
+        oda.AlanM2 = AlanHesapla(oda.Poligon);
+        OnPropertyChanged(nameof(SeciliOdaBilgi));
+        DurumMesaji = $"'{oda.Ad}' duvarları 90° köşede birleşti ({oda.AlanM2:N2} m²).";
     }
 
     public void VertexEkleSonra(int index, double x, double y)
@@ -434,6 +489,7 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
 
         if (_seciliKat != kat) SeciliKat = kat;
         SeciliOdaId = snapshot.SeciliOdaId is { } id && kat.Odalar.Any(o => o.Id == id) ? id : null;
+        OnPropertyChanged(nameof(SeciliOda)); // Aynı kimliğin geri yüklenen kopyasını düzenle.
         SeciliAciklikId = null;
         OnPropertyChanged(nameof(SeciliOdaBirlesik));
         OnPropertyChanged(nameof(SeciliOdaBilgi));
@@ -477,6 +533,8 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
         AktifMi = b.AktifMi,
         UstKatNo = b.UstKatNo,
         AltKatNo = b.AltKatNo,
+        GeriAlmaUstKatOdalari = b.GeriAlmaUstKatOdalari?.Select(CloneOda).ToList(),
+        GeriAlmaAltKatOdalari = b.GeriAlmaAltKatOdalari?.Select(CloneOda).ToList(),
         Uyeler = b.Uyeler.Select(u => new BinaBirlesimUyesi
         {
             KatId = u.KatId,

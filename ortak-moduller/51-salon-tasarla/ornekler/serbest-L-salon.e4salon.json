@@ -1,0 +1,389 @@
+{
+  "SemaSurum": 2,
+  "SerbestTasarim": true,
+  "GeometriRevizyon": 1,
+  "SalonAdi": "L Plan — Serbest Salon Örneği",
+  "SalonYuksekligiM": 8,
+  "FasetKenarSayisi": 96,
+  "Katmanlar": [
+    {
+      "Id": "zemin",
+      "Tip": "Zemin",
+      "Ad": "Zemin",
+      "Gorunur": true,
+      "RenkHex": "#65A5CC"
+    },
+    {
+      "Id": "sahne",
+      "Tip": "Sahne",
+      "Ad": "Sahne",
+      "Gorunur": true,
+      "RenkHex": "#DBAA52"
+    },
+    {
+      "Id": "seyirci",
+      "Tip": "Seyirci",
+      "Ad": "Seyirci",
+      "Gorunur": true,
+      "RenkHex": "#50C899"
+    },
+    {
+      "Id": "balkon",
+      "Tip": "Balkon",
+      "Ad": "Balkon",
+      "Gorunur": true,
+      "RenkHex": "#AF87D5"
+    },
+    {
+      "Id": "tavan",
+      "Tip": "Tavan",
+      "Ad": "Tavan",
+      "Gorunur": true,
+      "RenkHex": "#9E90CE"
+    },
+    {
+      "Id": "duvar",
+      "Tip": "DuvarSeyirci",
+      "Ad": "Duvar",
+      "Gorunur": true,
+      "RenkHex": "#CCD8E5"
+    },
+    {
+      "Id": "kapi",
+      "Tip": "Kapi",
+      "Ad": "Kapı",
+      "Gorunur": true,
+      "RenkHex": "#D6A873"
+    },
+    {
+      "Id": "genel",
+      "Tip": "Genel",
+      "Ad": "Genel",
+      "Gorunur": true,
+      "RenkHex": "#8397A5"
+    }
+  ],
+  "CizimOgeleri": [
+    {
+      "Id": "Salon sınırı",
+      "Ad": "Salon sınırı",
+      "Tip": "Polyline",
+      "Kapali": true,
+      "Islev": "Sinir",
+      "KatmanId": "zemin",
+      "Noktalar": [
+        {
+          "X": 0,
+          "Y": 0
+        },
+        {
+          "X": 20,
+          "Y": 0
+        },
+        {
+          "X": 20,
+          "Y": 16
+        },
+        {
+          "X": 12,
+          "Y": 16
+        },
+        {
+          "X": 12,
+          "Y": 24
+        },
+        {
+          "X": 0,
+          "Y": 24
+        }
+      ],
+      "KenarKimlikleri": [
+        "Salon sınırı0",
+        "Salon sınırı1",
+        "Salon sınırı2",
+        "Salon sınırı3",
+        "Salon sınırı4",
+        "Salon sınırı5"
+      ],
+      "KenarKavisleri": [
+        0,
+        0,
+        0,
+        0,
+        0.15,
+        0
+      ],
+      "CiktiyaDahil": true
+    },
+    {
+      "Id": "Sahne",
+      "Ad": "Sahne",
+      "Tip": "Polyline",
+      "Kapali": true,
+      "Islev": "Sahne",
+      "KatmanId": "sahne",
+      "Noktalar": [
+        {
+          "X": 2,
+          "Y": 1
+        },
+        {
+          "X": 10,
+          "Y": 1
+        },
+        {
+          "X": 10,
+          "Y": 5
+        },
+        {
+          "X": 2,
+          "Y": 5
+        }
+      ],
+      "KenarKimlikleri": [
+        "Sahne0",
+        "Sahne1",
+        "Sahne2",
+        "Sahne3"
+      ],
+      "KenarKavisleri": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CiktiyaDahil": true,
+      "YukseklikM": 1
+    },
+    {
+      "Id": "Ana seyirci",
+      "Ad": "Ana seyirci",
+      "Tip": "Polyline",
+      "Kapali": true,
+      "Islev": "Seyirci",
+      "KatmanId": "seyirci",
+      "Noktalar": [
+        {
+          "X": 1,
+          "Y": 7
+        },
+        {
+          "X": 11,
+          "Y": 7
+        },
+        {
+          "X": 11,
+          "Y": 22
+        },
+        {
+          "X": 1,
+          "Y": 22
+        }
+      ],
+      "KenarKimlikleri": [
+        "Ana seyirci0",
+        "Ana seyirci1",
+        "Ana seyirci2",
+        "Ana seyirci3"
+      ],
+      "KenarKavisleri": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CiktiyaDahil": true,
+      "KademeSayisi": 8,
+      "KademeYuksekligiM": 0.18,
+      "YayliSiralar": true,
+      "SiraMerkezi": {
+        "X": 6,
+        "Y": 4
+      }
+    },
+    {
+      "Id": "Orta koridor",
+      "Ad": "Orta koridor",
+      "Tip": "Polyline",
+      "Kapali": true,
+      "Islev": "Koridor",
+      "KatmanId": "genel",
+      "Noktalar": [
+        {
+          "X": 5.3,
+          "Y": 7
+        },
+        {
+          "X": 6.699999999999999,
+          "Y": 7
+        },
+        {
+          "X": 6.699999999999999,
+          "Y": 24
+        },
+        {
+          "X": 5.3,
+          "Y": 24
+        }
+      ],
+      "KenarKimlikleri": [
+        "Orta koridor0",
+        "Orta koridor1",
+        "Orta koridor2",
+        "Orta koridor3"
+      ],
+      "KenarKavisleri": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CiktiyaDahil": true
+    },
+    {
+      "Id": "Yan balkon",
+      "Ad": "Yan balkon",
+      "Tip": "Polyline",
+      "Kapali": true,
+      "Islev": "Balkon",
+      "KatmanId": "balkon",
+      "Noktalar": [
+        {
+          "X": 13,
+          "Y": 8
+        },
+        {
+          "X": 19,
+          "Y": 8
+        },
+        {
+          "X": 19,
+          "Y": 15
+        },
+        {
+          "X": 13,
+          "Y": 15
+        }
+      ],
+      "KenarKimlikleri": [
+        "Yan balkon0",
+        "Yan balkon1",
+        "Yan balkon2",
+        "Yan balkon3"
+      ],
+      "KenarKavisleri": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CiktiyaDahil": true,
+      "KotM": 4,
+      "KalinlikM": 0.3,
+      "ParapetM": 0.9
+    },
+    {
+      "Id": "Balkon seyircisi",
+      "Ad": "Balkon seyircisi",
+      "Tip": "Polyline",
+      "Kapali": true,
+      "Islev": "Seyirci",
+      "KatmanId": "seyirci",
+      "Noktalar": [
+        {
+          "X": 13.5,
+          "Y": 8.5
+        },
+        {
+          "X": 18.5,
+          "Y": 8.5
+        },
+        {
+          "X": 18.5,
+          "Y": 14.5
+        },
+        {
+          "X": 13.5,
+          "Y": 14.5
+        }
+      ],
+      "KenarKimlikleri": [
+        "Balkon seyircisi0",
+        "Balkon seyircisi1",
+        "Balkon seyircisi2",
+        "Balkon seyircisi3"
+      ],
+      "KenarKavisleri": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CiktiyaDahil": true,
+      "KotM": 4,
+      "KademeSayisi": 5,
+      "KademeYuksekligiM": 0.16,
+      "UstNesneId": "Yan balkon"
+    },
+    {
+      "Id": "Eğimli tavan",
+      "Ad": "Eğimli tavan",
+      "Tip": "Polyline",
+      "Kapali": true,
+      "Islev": "Tavan",
+      "KatmanId": "tavan",
+      "Noktalar": [
+        {
+          "X": 12,
+          "Y": 8
+        },
+        {
+          "X": 20,
+          "Y": 8
+        },
+        {
+          "X": 20,
+          "Y": 16
+        },
+        {
+          "X": 12,
+          "Y": 16
+        }
+      ],
+      "KenarKimlikleri": [
+        "Eğimli tavan0",
+        "Eğimli tavan1",
+        "Eğimli tavan2",
+        "Eğimli tavan3"
+      ],
+      "KenarKavisleri": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "CiktiyaDahil": true,
+      "KotM": 7.8,
+      "EgimX": 0.04,
+      "KotReferansi": {
+        "X": 12,
+        "Y": 8
+      }
+    }
+  ],
+  "Acikliklar": [
+    {
+      "Id": "giris",
+      "Ad": "Ana giriş",
+      "Tip": "Kapi",
+      "DuvarId": "Salon sınırı",
+      "KenarId": "Salon sınırı0",
+      "KenarOrani": 0.7,
+      "MerkezX": 14,
+      "MerkezY": 0,
+      "GenislikM": 1.8,
+      "YukseklikM": 2.2,
+      "AltKotM": 0
+    }
+  ]
+}

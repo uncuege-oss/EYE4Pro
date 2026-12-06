@@ -57,6 +57,12 @@ public static class AcousticsProjectMigrator
                 "Proje dosyası geçersiz:\n" + string.Join("\n", messages));
         }
 
+        migrated = Kst.Acoustics.Core.Geometry.PanelYerlesimServisi.RecoverPanelOwnership(migrated);
+        if (migrated.VolumeOrigin is RoomVolumeOrigin.ClosedMesh or RoomVolumeOrigin.BoundingBoxEstimate)
+        {
+            var estimate = RoomVolumeCalculator.Estimate(migrated.Surfaces, migrated.Unit);
+            migrated = migrated with { RoomVolume = estimate.VolumeM3, VolumeOrigin = estimate.Origin };
+        }
         var warnings = issues
             .Where(i => i.Severity == ProjectValidationSeverity.Warning)
             .Select(i => i.Message)

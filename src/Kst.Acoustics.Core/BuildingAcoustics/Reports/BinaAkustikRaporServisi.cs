@@ -33,7 +33,7 @@ public class BinaAkustikRaporServisi
         sb.AppendLine();
 
         foreach (var grup in TabloVerisiOlustur(proje, haricTutulanBolmeIdleri)
-                     .GroupBy(s => new { s.Kat, s.Mekan }))
+                     .GroupBy(s => new { s.Kat, s.Mekan, s.MekanId }))
         {
             sb.AppendLine($"KAT {grup.Key.Kat} — {grup.Key.Mekan}");
             foreach (var satir in grup)
@@ -53,6 +53,8 @@ public class BinaAkustikRaporServisi
                     $"  - [{satir.SonucTuruEtiketi}] {satir.Bolme}: {satir.Deger:F1}{belirsizlik} {satir.Birim} " +
                     $"(limit {limitMetni}, marj {marjMetni}) | {durum} " +
                     $"| Güven: {satir.GuvenOzeti}{kaynak}");
+                if (satir.SonucTuru == AkustikRaporSonucTuru.DisCephe)
+                    sb.AppendLine($"    {satir.YonetmelikEk}");
             }
             sb.AppendLine();
         }
@@ -114,15 +116,19 @@ public class BinaAkustikRaporServisi
             }
         }
 
-        // Katlar arası darbe yolları mekan.Bolmeler koleksiyonunda yaşamaz. Aynı servis ve
-        // deterministik Id hem UI hem bütün rapor formatlarının aynı yolu seçmesini sağlar.
-        foreach (var bolme in new KatlarArasiDarbeYoluServisi().DegerlendirilmisDarbeBolmeleri(proje))
+        // Katlar arası satırlar alıcı oda altında gösterilir. Her iletim yönü ve ölçüt
+        // bağımsız bir rapor kimliğine sahiptir.
+        var katlarArasi = new KatlarArasiDarbeYoluServisi();
+        var katYollari = katlarArasi.DegerlendirilmisDarbeBolmeleri(proje)
+            .Concat(katlarArasi.DegerlendirilmisHavaBolmeleri(proje));
+        var odaKatlari = proje.Katlar.SelectMany(k => k.Mekanlar.Select(m => (m.Id, Kat: k)))
+            .ToLookup(x => x.Id, x => x.Kat);
+        foreach (var bolme in katYollari)
         {
             if (haricTutulanBolmeIdleri?.Contains(bolme.Id) == true || HesapDisiBolme(bolme))
                 continue;
-            var kat = proje.Katlar.FirstOrDefault(k =>
-                k.Mekanlar.Any(m => m.Id == bolme.KaynakMekan?.Id));
-            satirlar.Add(BolmeSatiriOlustur(proje, kat, bolme.KaynakMekan, bolme));
+            var alici = bolme.AliciMekan!;
+            satirlar.Add(BolmeSatiriOlustur(proje, odaKatlari[alici.Id].FirstOrDefault(), alici, bolme));
         }
 
         foreach (var kat in proje.Katlar)
@@ -160,7 +166,7 @@ public class BinaAkustikRaporServisi
     /// değerlendirme satırına dönüştürür.
     public RaporSatiri BolmeSatiriOlustur(BinaProje proje, Kat? kat, Mekan? mekan, Bolme bolme)
     {
-        var isDoseme = bolme.YapiElemani?.Tip == YapiElemaniTipi.Doseme;
+        var isDoseme = bolme.DarbeYolu;
         var isDisCephe = bolme.IsDisCephe;
         var spektral = isDisCephe ? _disGurultuServisi.HesaplaSpektralDisCephe(proje, bolme) : null;
         var (uyum, limit) = DisGurultuUygulanmisLimit(proje, bolme, spektral);
@@ -186,13 +192,16 @@ public class BinaAkustikRaporServisi
         return new RaporSatiri
         {
             SonucId = bolme.Id,
+            MekanId = mekan?.Id ?? bolme.KaynakMekan?.Id ?? Guid.Empty,
+            IlgiliBolme = bolme,
+            GuvenRengi = guven.Renk,
             SonucTuru = isDoseme ? AkustikRaporSonucTuru.DarbeSesi
                 : isDisCephe ? AkustikRaporSonucTuru.DisCephe
                 : AkustikRaporSonucTuru.HavaSesi,
             Kat = kat?.KatNo.ToString() ?? "—",
             Mekan = mekan?.Ad ?? bolme.KaynakMekan?.Ad ?? "—",
-            KaynakMekan = bolme.KaynakMekan?.Ad ?? mekan?.Ad ?? "",
-            AliciMekan = bolme.AliciMekan?.Ad ?? "",
+            KaynakMekan = isDisCephe ? "Dış ortam" : bolme.KaynakMekan?.Ad ?? "",
+            AliciMekan = (isDisCephe ? bolme.KaynakMekan : bolme.AliciMekan)?.Ad ?? "",
             Bolme = bolme.Ad,
             Rw = bolme.ApparentRw,
             Dntw = bolme.Dntw,
@@ -210,6 +219,8 @@ public class BinaAkustikRaporServisi
             DisGurultuDb = isDisCephe ? proje.DisGurultuDb : null,
             IcGurultuDb = isDisCephe ? spektral?.IcToplam : null,
             IcHedefDb = icHedef,
+            IcGurultuKarariVerilebilir = spektral?.IcGurultuKarariVerilebilir == true && icHedef.HasValue,
+            IcGurultuKosullari = spektral?.IcGurultuKosullari ?? "",
             D2mNt50Db = isDisCephe ? spektral?.D2mNt50 : null,
             SpektrumKaynak = isDisCephe ? spektral?.Kaynak ?? kaynak : kaynak,
             VeriKaynagi = isDisCephe
@@ -224,7 +235,7 @@ public class BinaAkustikRaporServisi
     private static RaporSatiri TesisatSatiri(Kat kat, Mekan mekan,
         EK5TesisatServisi.TesisatSonucu sonuc, Guid id, string ad) => new()
     {
-        SonucId = id,
+        SonucId = id, MekanId = mekan.Id, GuvenRengi = "#2E8B57",
         SonucTuru = ad.StartsWith("Sürekli", StringComparison.Ordinal)
             ? AkustikRaporSonucTuru.TesisatSurekli
             : AkustikRaporSonucTuru.TesisatKesikli,
@@ -244,14 +255,16 @@ public class BinaAkustikRaporServisi
         var varsayilan = mekan.EmilimAlani <= 0;
         return new RaporSatiri
         {
-            SonucId = id, SonucTuru = AkustikRaporSonucTuru.Reverberasyon,
+            SonucId = id, MekanId = mekan.Id, SonucTuru = AkustikRaporSonucTuru.Reverberasyon,
+            GuvenRengi = varsayilan ? "#A66B00" : "#28708A",
             Kat = kat.KatNo.ToString(), Mekan = mekan.Ad, Bolme = "Reverberasyon süresi",
             KaynakMekan = mekan.Ad,
             HacimM3 = mekan.Hacim,
             Deger = sonuc.TahminiTSn, LimitDeger = sonuc.TMaxSn ?? 0,
             MarjDb = sonuc.Durum == UyumDurumu.VeriEksik ? double.NaN : sonuc.MarjSn ?? double.NaN,
             DahaDusukDahaIyi = true,
-            Birim = "s T", YonetmelikEk = $"EK-6 Tablo 6.1: {sonuc.SatirAdi}",
+            Birim = "s", YonetmelikEk = $"EK-6 Tablo 6.1: {sonuc.SatirAdi}" +
+                (sonuc.OzelTasarim ? " — özel tasarım" : sonuc.UzmanKarariGerekir ? " — uzman kararı gerekli" : ""),
             Durum = sonuc.Durum.ToString(), VeriKaynagi = varsayilan ? "Varsayılan/tahmin" : "Kullanıcı emilim beyanı",
             GuvenPuani = varsayilan ? 30 : 75, GuvenSeviyesi = varsayilan ? "Düşük" : "Orta",
             GuvenOzeti = varsayilan
@@ -352,7 +365,7 @@ public class BinaAkustikRaporServisi
             ws.Cell(row, 5).Style.NumberFormat.Format = "0.0";
             ws.Cell(row, 6).Value = satir.Belirsizlik;
             ws.Cell(row, 6).Style.NumberFormat.Format = "0.0";
-            ws.Cell(row, 7).Value = satir.LimitDeger;
+            if (satir.LimitDeger > 0) ws.Cell(row, 7).Value = satir.LimitDeger;
             ws.Cell(row, 7).Style.NumberFormat.Format = "0.0";
             if (!double.IsNaN(satir.MarjDb)) ws.Cell(row, 8).Value = satir.MarjDb;
             ws.Cell(row, 8).Style.NumberFormat.Format = "+0.0;-0.0;0.0";
@@ -391,10 +404,9 @@ public class BinaAkustikRaporServisi
         // Özet ve oktav sayfaları aynı kanonik sonuç kümesini kullanır. Cephe ayrıntı
         // satırları fiziksel elemanları gösterebilir; dahil olup olmadıkları oda-birleşik
         // cephe SonucId'sinden belirlenir.
-        var dahilSonucIdleri = TabloVerisiOlustur(proje, haricTutulanBolmeIdleri)
-            .Where(s => SatirGecer(s, filtre))
-            .Select(s => s.SonucId)
-            .ToHashSet();
+        var dahilSatirlar = TabloVerisiOlustur(proje, haricTutulanBolmeIdleri)
+            .Where(s => SatirGecer(s, filtre)).ToList();
+        var dahilSonucIdleri = dahilSatirlar.Select(s => s.SonucId).ToHashSet();
 
         string[] freqBasliklari = ["63 Hz", "125 Hz", "250 Hz", "500 Hz", "1000 Hz", "2000 Hz", "4000 Hz"];
         string[] headers =
@@ -431,7 +443,7 @@ public class BinaAkustikRaporServisi
                     if (!dahilSonucIdleri.Contains(sonucId))
                         continue;
 
-                    bool isDoseme = bolme.YapiElemani?.Tip == YapiElemaniTipi.Doseme;
+                    bool isDoseme = bolme.DarbeYolu;
 
                     if (!isDoseme && bolme.OktavHavaSesiSonucu is { } hava)
                     {
@@ -445,6 +457,16 @@ public class BinaAkustikRaporServisi
                     }
                 }
             }
+        }
+
+        foreach (var satir in dahilSatirlar.Where(s => s.IlgiliBolme?.YatayHavaYolu == true || s.IlgiliBolme?.YatayDosemeSahibi != null))
+        {
+            var bolme = satir.IlgiliBolme!;
+            int.TryParse(satir.Kat, out var katNo);
+            if (bolme.DarbeYolu && bolme.OktavDarbeSesiSonucu is { } darbe)
+                YazOktavSatiri(ws, row++, katNo, satir.Mekan, bolme.Ad, "L'n(f)", darbe.Kaynak, darbe.Ln_f, darbe.LnwHesap, 0, 0);
+            else if (bolme.OktavHavaSesiSonucu is { } hava)
+                YazOktavSatiri(ws, row++, katNo, satir.Mekan, bolme.Ad, "R'(f)", hava.Kaynak, hava.R_f, hava.RwHesap, hava.CHesap, hava.CtrHesap);
         }
 
         ws.Columns().AdjustToContents();
@@ -469,11 +491,11 @@ public class BinaAkustikRaporServisi
 
         for (int i = 0; i < bantlar.Length && i < 7; i++)
         {
-            ws.Cell(row, 6 + i).Value = bantlar[i];
+            if (double.IsFinite(bantlar[i])) ws.Cell(row, 6 + i).Value = bantlar[i];
             ws.Cell(row, 6 + i).Style.NumberFormat.Format = "0.0";
         }
 
-        ws.Cell(row, 13).Value = tekSayi;
+        if (double.IsFinite(tekSayi)) ws.Cell(row, 13).Value = tekSayi;
         ws.Cell(row, 13).Style.NumberFormat.Format = "0.0";
         ws.Cell(row, 13).Style.Font.Bold = true;
 
@@ -502,62 +524,24 @@ public class BinaAkustikRaporServisi
     private (UyumDurumu Durum, AkustikLimit Limit) DisGurultuUygulanmisLimit(
         BinaProje proje, Bolme bolme, DisCepheSpektralSonuc? spektral)
     {
-        // P0 düzeltmesi (2026-07-14) — disGurultuLgag artık ilk çağrıya geçiliyor; limit
-        // Tablo 3.1'in gerçek Lgag − ofset(hassasiyet, sınıf) formülüyle geliyor
-        // (YonetmelikLimitleri.GetTablo31Limit). Eskiden bu parametre geçilmiyordu (Lgag=0
-        // varsayımıyla yalnız 30 dB taban hesaplanıyordu), ardından yanlış düz "Lgag−35"
-        // formülüyle elle eziliyordu — örn. C sınıfı/I hassasiyette gerçek limit 43 dB iken
-        // rapor 30 dB'ye düşürüyordu (UI'da "kaldı" iken raporda "geçti" görünebiliyordu).
-        var (uyum, limit) = _uyumServisi.KontrolEtDetayli(
-            proje.BinaSinifi,
-            proje.AkustikPerformansSinifi,
-            bolme,
-            proje.DisGurultuDb);
-
+        var (uyum, limit) = _uyumServisi.KontrolEtDetayli(proje, bolme);
         if (!bolme.IsDisCephe)
             return (uyum, limit);
 
-        if (proje.DisGurultuDb <= 0)
-        {
-            limit.Aciklama = "Dış cephe değerlendirmesi için Lgag/Lden girilmedi.";
-            return (UyumDurumu.VeriEksik, limit);
-        }
-
-        if (limit.HedefDeger <= 0)
+        // EK-3 yalıtımı ve EK-4 iç düzeyi farklı fiziksel ölçütlerdir. Her sınırı
+        // kendi büyüklüğüyle karşılaştır. Bilinen bir ihlal eksik veride de görünür.
+        if (proje.DisGurultuDb <= 0 || spektral == null || !double.IsFinite(spektral.DnTATr))
             return (UyumDurumu.VeriEksik, limit);
 
-        // Ek konfor kriteri (ViewModel.Hesapla() ile tutarlı): DnT,A,tr yönetmelik limitini
-        // geçse de ortaya çıkan iç gürültü hedefin üstündeyse "Kaldı" sayılır.
-        // EK-4 entegrasyonu — hedef alıcı mekan işlevine göre Tablo 4.1'den gelir;
-        // eşleşmeyen kullanım tipi resmî değerlendirmede VeriEksik kalır.
         var icHedef = EK4IcGurultuServisi.IcGurultuHedefiBul(proje, bolme.KaynakMekan);
-        if (icHedef == null)
-        {
-            limit.Aciklama = "EK-4 Tablo 4.1 için mekan kullanım tipi eşleşmedi; iç gürültü hedefi belirlenemedi.";
-            return (UyumDurumu.VeriEksik, limit);
-        }
-
-        // Tek ortak hedef: EK-3 Tablo 3.1 gereği ile EK-4 iç düzeyini sağlayacak
-        // Lgag−L_iç gereğinin daha sıkısı. UI, metin, HTML, Excel, DXF ve 3D bu
-        // rapor satırını kullandığında aynı limite bakar.
-        var ek3Hedef = limit.HedefDeger;
-        var ek4Hedef = proje.DisGurultuDb - icHedef.Value;
-        limit.HedefDeger = Math.Max(ek3Hedef, ek4Hedef);
-        limit.Aciklama =
-            $"EK-3 Tablo 3.1: {ek3Hedef:F0} dB; EK-4 Tablo 4.1 iç hedef {icHedef:F0} dBA " +
-            $"(Lgag {proje.DisGurultuDb:F0} − {icHedef:F0} = {ek4Hedef:F0} dB); uygulanan DnT,A,tr ≥ {limit.HedefDeger:F0} dB";
-
-        if (spektral == null || !double.IsFinite(spektral.DnTATr) || spektral.DnTATr <= 0 ||
-            !double.IsFinite(spektral.IcToplam))
-            return (UyumDurumu.VeriEksik, limit);
-
-        var deger = spektral.DnTATr;
-        var icToplam = spektral.IcToplam;
-        uyum = deger > 0 && deger >= limit.HedefDeger &&
-               !double.IsNaN(icToplam) && icToplam <= icHedef.Value
-            ? UyumDurumu.Gecti
-            : UyumDurumu.Kaldi;
-        return (uyum, limit);
+        bool yalitimBiliniyor = limit.HedefDeger > 0;
+        bool icBiliniyor = icHedef.HasValue && spektral.IcGurultuKarariVerilebilir && double.IsFinite(spektral.IcToplam);
+        limit.Aciklama += $" · EK-4 Tablo 4.1: {(icHedef.HasValue ? $"{icHedef:F0} dBA" : "hedef belirlenemedi")}. " +
+            $"{spektral.IcGurultuKosullari}. D₂m,nT,50: {spektral.DusukFrekansKaynagi}.";
+        if ((yalitimBiliniyor && spektral.DnTATr < limit.HedefDeger) ||
+            (icBiliniyor && spektral.IcToplam > icHedef))
+            return (UyumDurumu.Kaldi, limit);
+        return (yalitimBiliniyor && icBiliniyor ? UyumDurumu.Gecti : UyumDurumu.VeriEksik, limit);
     }
 
     private static double UygulanmisMarj(
@@ -569,11 +553,13 @@ public class BinaAkustikRaporServisi
         DisCepheSpektralSonuc? spektral,
         double? icHedef)
     {
-        if (uyum == UyumDurumu.VeriEksik || limit.HedefDeger <= 0 || deger <= 0)
-            return double.NaN;
+        if (uyum == UyumDurumu.VeriEksik) return double.NaN;
+        if (isDisCephe && limit.HedefDeger <= 0 && spektral?.IcGurultuKarariVerilebilir == true && icHedef.HasValue)
+            return icHedef.Value - spektral.IcToplam;
+        if (limit.HedefDeger <= 0 || deger <= 0) return double.NaN;
 
         var marj = isDoseme ? limit.HedefDeger - deger : deger - limit.HedefDeger;
-        if (isDisCephe && spektral != null && icHedef is { } hedef)
+        if (isDisCephe && spektral?.IcGurultuKarariVerilebilir == true && icHedef is { } hedef)
             marj = Math.Min(marj, hedef - spektral.IcToplam);
         return marj;
     }
@@ -614,6 +600,11 @@ public static class RaporSonucIdleri
 public class RaporSatiri
 {
     public Guid SonucId { get; set; }
+    public Guid MekanId { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public Bolme? IlgiliBolme { get; set; }
+    public string GuvenRengi { get; set; } = "#7894A8";
+    public bool IcGurultuKarariVerilebilir { get; set; }
+    public string IcGurultuKosullari { get; set; } = "";
     public AkustikRaporSonucTuru SonucTuru { get; set; }
     public string SonucTuruEtiketi => SonucTuru switch
     {

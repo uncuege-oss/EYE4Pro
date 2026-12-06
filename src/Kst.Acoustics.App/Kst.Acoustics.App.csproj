@@ -44,8 +44,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Kst.Acoustics.Tests" />
     <InternalsVisibleTo Include="TerrainRender.Regression" />
     <InternalsVisibleTo Include="TerrainComparison.Regression" />
     <ProjectReference Include="..\Kst.Acoustics.Core\Kst.Acoustics.Core.csproj" />
   </ItemGroup>
+
+  <Import Project="BuildVersion.targets" />
 </Project>

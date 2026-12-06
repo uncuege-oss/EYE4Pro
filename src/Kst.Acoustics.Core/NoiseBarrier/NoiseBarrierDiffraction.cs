@@ -50,4 +50,43 @@ public static class NoiseBarrierDiffraction
     {
         return Math.Clamp(CalculateKurzeAndersonAttenuation(pathDifferenceMeters, frequencyHz, speedOfSound), 0.0, 30.0);
     }
+
+    internal static double CalculateScreenEdge(DiffractionMethod method, double signedDelta, double frequency,
+        double directLength, double firstLeg, double lastLeg, double betweenEdges, bool verticalRoute)
+    {
+        if (method == DiffractionMethod.Iso9613_2)
+        {
+            // ISO 9613-2:2024, §7.4.1, eşitlik 18–21. Geometri sonlu perde yaklaşımına aittir.
+            const double nominalSoundSpeed = 340;
+            double wavelength = nominalSoundSpeed / frequency;
+            double multiple = 1;
+            if (betweenEdges > 0)
+            {
+                double ratio = 5 * wavelength / betweenEdges;
+                double squared = ratio * ratio;
+                multiple = (1 + squared) / (1.0 / 3 + squared);
+            }
+            double rate = 20 * multiple / wavelength;
+            double aboveThreshold = signedDelta + 2 / rate;
+            if (aboveThreshold <= 0)
+                return 0;
+            double weather = verticalRoute
+                ? Math.Exp(-Math.Sqrt(firstLeg * lastLeg * directLength / (2 * aboveThreshold)) / 2000)
+                : 1;
+            double loss = 10 * Math.Log10(1 + rate * aboveThreshold * weather);
+            return verticalRoute ? Math.Min(betweenEdges > 0 ? 25 : 20, loss) : loss;
+        }
+
+        // Pozitif yol farkında yayımlanan ampirik bağıntılar, aydınlık bölgede sürekli Fresnel geçişi.
+        double fresnel = 2 * signedDelta * frequency / DefaultSpeedOfSound;
+        if (fresnel <= 0)
+        {
+            double brightLoss = 10 * Math.Log10(Math.Max(1, 3 + 20 * fresnel));
+            return method == DiffractionMethod.Maekawa ? brightLoss : brightLoss * (5 / (10 * Math.Log10(3)));
+        }
+
+        return method == DiffractionMethod.Maekawa
+            ? CalculateMaekawaAttenuation(signedDelta, frequency)
+            : CalculateKurzeAndersonAttenuation(signedDelta, frequency);
+    }
 }

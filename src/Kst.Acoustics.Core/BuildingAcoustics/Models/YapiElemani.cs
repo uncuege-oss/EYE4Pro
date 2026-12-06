@@ -89,6 +89,9 @@ public class YapiElemani
     /// boş ise uniform DeltaRDb düşer. Catalog ΔR(f) verisi bu listeye yazılır.
     public List<double> DeltaRThirdOctave { get; set; } = new();
 
+    /// Kaplama dahil, 50, 63 ve 80 Hz için beyan edilen R(f). Ana 16 banttan bağımsızdır.
+    public List<double> RDusukFrekans { get; set; } = new();
+
     /// Kaplama dahil etkin tek sayı Rw. Hesap motorları bu değeri kullanır.
     public double EffectiveRw => Rw + DeltaRDb;
     /// A6 — Eleman bağlantı tipi: Kij hesabı için kullanılır (12354-1 Annex E).

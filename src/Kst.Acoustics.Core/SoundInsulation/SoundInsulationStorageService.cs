@@ -1,15 +1,16 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Kst.Acoustics.Core.Common;
 
 namespace Kst.Acoustics.Core.SoundInsulation;
 
-/// <summary>
-/// Service for saving and loading wall assemblies and materials as JSON.
-/// </summary>
+/// <summary>Stores wall assemblies as JSON and exchanges material data as semicolon-separated CSV.</summary>
 public static class SoundInsulationStorageService
 {
     private static readonly JsonSerializerOptions Options = new()
@@ -19,96 +20,97 @@ public static class SoundInsulationStorageService
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public static string SerializeAssemblies(List<WallAssembly> assemblies)
-    {
-        return JsonSerializer.Serialize(assemblies, Options);
-    }
+    // Preserve the first eight columns from the original material CSV format.
+    private static readonly int[] CsvFieldOrder =
+        [0, 1, 2, 3, 4, 5, 7, 8, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
 
-    public static List<WallAssembly>? DeserializeAssemblies(string json)
-    {
-        return JsonSerializer.Deserialize<List<WallAssembly>>(json, Options);
-    }
+    public static string SerializeAssemblies(List<WallAssembly> assemblies) =>
+        JsonSerializer.Serialize(assemblies, Options);
 
-    public static void SaveToFile(List<WallAssembly> assemblies, string filePath)
-    {
-        string json = SerializeAssemblies(assemblies);
-        GuvenliDosyaYazmaServisi.Yaz(filePath, json);
-    }
+    public static List<WallAssembly>? DeserializeAssemblies(string json) =>
+        JsonSerializer.Deserialize<List<WallAssembly>>(json, Options);
 
-    public static List<WallAssembly> LoadFromFile(string filePath)
-    {
-        if (!File.Exists(filePath)) return new List<WallAssembly>();
-        string json = File.ReadAllText(filePath);
-        return DeserializeAssemblies(json) ?? new List<WallAssembly>();
-    }
+    public static void SaveToFile(List<WallAssembly> assemblies, string filePath) =>
+        GuvenliDosyaYazmaServisi.Yaz(filePath, SerializeAssemblies(assemblies));
+
+    public static List<WallAssembly> LoadFromFile(string filePath) =>
+        File.Exists(filePath) ? DeserializeAssemblies(File.ReadAllText(filePath)) ?? [] : [];
 
     public static void ExportMaterialsToCsv(List<SoundInsulationMaterial> materials, string filePath)
     {
         using var writer = new StreamWriter(filePath);
-        writer.WriteLine("Id;Name;Category;SubCategory;Density;YoungModulus;LossFactor;FlowResistivity");
-        foreach (var m in materials)
+        writer.WriteLine(string.Join(";", CsvFieldOrder.Select(field => SoundInsulationMaterialExchange.FieldNames[field])));
+
+        foreach (var material in materials)
         {
-            writer.WriteLine(string.Join(";",
-                EscapeCsv(m.Id),
-                EscapeCsv(m.Name),
-                EscapeCsv(m.Category),
-                EscapeCsv(m.SubCategory),
-                m.Density.ToString(CultureInfo.InvariantCulture),
-                m.YoungModulus.ToString(CultureInfo.InvariantCulture),
-                m.LossFactor.ToString(CultureInfo.InvariantCulture),
-                m.FlowResistivity.ToString(CultureInfo.InvariantCulture)));
+            var values = SoundInsulationMaterialExchange.Values(material);
+            writer.WriteLine(string.Join(";", CsvFieldOrder.Select(field => EscapeCsv(
+                Convert.ToString(values[field], CultureInfo.InvariantCulture) ?? ""))));
         }
     }
 
-    public static List<SoundInsulationMaterial> ImportMaterialsFromCsv(string filePath)
+    public static List<SoundInsulationMaterial> ImportMaterialsFromCsv(string filePath) =>
+        File.Exists(filePath) ? ImportMaterialsFromCsvDetailed(filePath).Rows.Select(row => row.Material).ToList() : [];
+
+    public static SoundInsulationMaterialImportResult ImportMaterialsFromCsvDetailed(string filePath)
     {
-        var materials = new List<SoundInsulationMaterial>();
-        if (!File.Exists(filePath)) return materials;
-
         var records = SplitCsvRecords(File.ReadAllText(filePath));
-        if (records.Count <= 1) return materials;
-
-        for (int i = 1; i < records.Count; i++)
+        var rows = new List<SoundInsulationMaterialImportRow>();
+        var warnings = new List<string>();
+        var header = records.FindIndex(record => record.Cells.Any(cell => !string.IsNullOrWhiteSpace(cell)));
+        if (header < 0) return new(rows, ["Malzeme başlıkları bulunamadı."]);
+        int[] columns;
+        string summary;
+        try { (columns, summary) = SoundInsulationMaterialExchange.MapHeaders(records[header].Cells); }
+        catch (InvalidDataException ex) { return new(rows, [ex.Message]); }
+        foreach (var (rowNumber, cells) in records.Skip(header + 1))
         {
-            var parts = records[i];
-            if (parts.Length < 8) continue;
-            if (!double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var density)) continue;
-            if (!double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out var youngModulus)) continue;
-            if (!double.TryParse(parts[6], NumberStyles.Float, CultureInfo.InvariantCulture, out var lossFactor)) continue;
-            if (!double.TryParse(parts[7], NumberStyles.Float, CultureInfo.InvariantCulture, out var flowResistivity)) continue;
+            if (cells.All(string.IsNullOrWhiteSpace))
+                continue;
 
-            materials.Add(new SoundInsulationMaterial(
-                id: parts[0],
-                name: parts[1],
-                category: parts[2],
-                subCategory: parts[3],
-                density: density,
-                youngModulus: youngModulus,
-                lossFactor: lossFactor,
-                flowResistivity: flowResistivity
-            ));
+            if (cells.Length != records[header].Cells.Length)
+            {
+                warnings.Add($"Satır {rowNumber} · Sütun sayısı başlıklarla uyuşmuyor.");
+                continue;
+            }
+
+            try
+            {
+                var material = SoundInsulationMaterialExchange.Parse(field => columns[field] >= 0 ? cells[columns[field]] : "", "Literature");
+                rows.Add(new SoundInsulationMaterialImportRow(rowNumber, material));
+            }
+            catch (InvalidDataException ex)
+            {
+                warnings.Add($"Satır {rowNumber} · {ex.Message}");
+            }
         }
-        return materials;
+
+        return new SoundInsulationMaterialImportResult(rows, warnings) { ColumnSummary = summary };
     }
 
     private static string EscapeCsv(string value)
     {
-        if (!value.Contains(';') && !value.Contains('"') && !value.Contains('\n') && !value.Contains('\r')) return value;
+        if (!value.Contains(';') && !value.Contains('"') && !value.Contains('\n') && !value.Contains('\r'))
+            return value;
+
         return $"\"{value.Replace("\"", "\"\"")}\"";
     }
 
-    private static List<string[]> SplitCsvRecords(string line)
+    private static List<(int RowNumber, string[] Cells)> SplitCsvRecords(string content)
     {
-        var records = new List<string[]>();
+        var records = new List<(int RowNumber, string[] Cells)>();
         var values = new List<string>();
-        var current = new System.Text.StringBuilder();
-        var inQuotes = false;
-        for (var i = 0; i < line.Length; i++)
+        var current = new StringBuilder();
+        int rowStart = 1;
+        int lineNumber = 1;
+        bool inQuotes = false;
+
+        for (int i = 0; i < content.Length; i++)
         {
-            var ch = line[i];
+            char ch = content[i];
             if (ch == '"')
             {
-                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+                if (inQuotes && i + 1 < content.Length && content[i + 1] == '"')
                 {
                     current.Append('"');
                     i++;
@@ -123,25 +125,43 @@ public static class SoundInsulationStorageService
                 values.Add(current.ToString());
                 current.Clear();
             }
-            else if ((ch == '\r' || ch == '\n') && !inQuotes)
+            else if (ch is '\r' or '\n')
             {
-                values.Add(current.ToString());
-                records.Add(values.ToArray());
-                values.Clear();
-                current.Clear();
-                if (ch == '\r' && i + 1 < line.Length && line[i + 1] == '\n') i++;
+                bool crlf = ch == '\r' && i + 1 < content.Length && content[i + 1] == '\n';
+                lineNumber++;
+                if (inQuotes)
+                {
+                    current.Append(ch);
+                    if (crlf)
+                        current.Append(content[i + 1]);
+                }
+                else
+                {
+                    values.Add(current.ToString());
+                    records.Add((rowStart, values.ToArray()));
+                    values.Clear();
+                    current.Clear();
+                    rowStart = lineNumber;
+                }
+
+                if (crlf)
+                    i++;
             }
             else
             {
                 current.Append(ch);
             }
         }
-        if (inQuotes) throw new InvalidDataException("CSV dosyasında kapatılmamış tırnak bulunuyor.");
+
+        if (inQuotes)
+            throw new InvalidDataException($"CSV satırı {rowStart} içinde kapatılmamış tırnak bulunuyor.");
+
         if (current.Length > 0 || values.Count > 0)
         {
             values.Add(current.ToString());
-            records.Add(values.ToArray());
+            records.Add((rowStart, values.ToArray()));
         }
+
         return records;
     }
 }

@@ -46,24 +46,31 @@ public sealed class SurfaceMaterialRowViewModel : ViewModelBase
     }
     private bool _isSelected;
 
-    public string MaterialDisplay => AssignedMaterial.DisplayName;
-    public string OverrideBadge   => IsOverride ? "★" : "";
+    public bool HasValidAssignment { get; private set; }
+    public string? MissingMaterialId { get; private set; }
+    public string MaterialDisplay => MissingMaterialId is null ? AssignedMaterial.DisplayName :
+        $"{AssignedMaterial.DisplayName} (eksik atama: {MissingMaterialId})";
+    public string OverrideBadge => MissingMaterialId is not null ? "⚠" : IsOverride ? "★" : "";
 
-    public SurfaceMaterialRowViewModel(int id, string name, string category, AcousticMaterial assigned, bool isOverride)
+    public SurfaceMaterialRowViewModel(int id, string name, string category, EffectiveSurfaceMaterial effective)
     {
         Id = id;
         Name = name;
         Category = category;
-        _assignedMaterial = assigned;
-        _isOverride = isOverride;
+        _assignedMaterial = effective.Material;
+        _isOverride = effective.IsOverride;
+        HasValidAssignment = effective.IsAssigned && effective.MissingMaterialId is null;
+        MissingMaterialId = effective.MissingMaterialId;
     }
 
-    internal void Update(AcousticMaterial assigned, bool isOverride)
+    internal void Update(EffectiveSurfaceMaterial effective)
     {
-        AssignedMaterial = assigned;
-        IsOverride = isOverride;
-        // OverrideBadge & MaterialDisplay direct
+        AssignedMaterial = effective.Material;
+        IsOverride = effective.IsOverride;
+        HasValidAssignment = effective.IsAssigned && effective.MissingMaterialId is null;
+        MissingMaterialId = effective.MissingMaterialId;
         OnPropertyChanged(nameof(MaterialDisplay));
+        OnPropertyChanged(nameof(OverrideBadge));
     }
 }
 
@@ -75,6 +82,7 @@ public sealed partial class ProjectWindowViewModel
     private readonly Dictionary<string, string> _surfaceMaterialOverrides = new();
 
     private readonly List<SurfaceMaterialRowViewModel> _allSurfaceMaterialRows = new();
+    private ILookup<string, SurfaceMaterialRowViewModel> _surfaceRowsByCategory = Array.Empty<SurfaceMaterialRowViewModel>().ToLookup(r => r.Category, StringComparer.OrdinalIgnoreCase);
 
     public ObservableCollection<SurfaceMaterialRowViewModel> SurfaceMaterialRows { get; } = new();
     public ObservableCollection<string>                       SurfaceMaterialCategoryFilters { get; } = new();
@@ -126,13 +134,7 @@ public sealed partial class ProjectWindowViewModel
                 _surfaceMaterialOverrides[kvp.Key] = kvp.Value;
         }
 
-        // Kategori filtresi
-        SurfaceMaterialCategoryFilters.Clear();
-        SurfaceMaterialCategoryFilters.Add(SurfaceMaterialFilterAll);
-        foreach (var cat in _workingSurfaces.Select(s => s.Category).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(c => c, StringComparer.OrdinalIgnoreCase))
-            SurfaceMaterialCategoryFilters.Add(cat);
-        _selectedSurfaceMaterialCategoryFilter = SurfaceMaterialFilterAll;
-        OnPropertyChanged(nameof(SelectedSurfaceMaterialCategoryFilter));
+
 
         // Materyal seçenekleri (favoriler)
         RefreshSurfaceMaterialChoices();
@@ -153,15 +155,31 @@ public sealed partial class ProjectWindowViewModel
 
     private void RebuildSurfaceMaterialRows()
     {
+        var categoryMaterials = BuildCategoryMaterialMap();
+        var selected = _allSurfaceMaterialRows.Where(row => row.IsSelected).Select(row => row.Id).ToHashSet();
+        var validIds = _workingSurfaces.Select(s => s.Id.ToString(CultureInfo.InvariantCulture)).ToHashSet();
+        foreach (var key in _surfaceMaterialOverrides.Keys.Where(id => !validIds.Contains(id)).ToArray())
+            _surfaceMaterialOverrides.Remove(key);
+
         _allSurfaceMaterialRows.Clear();
         foreach (var s in _workingSurfaces.OrderBy(s => s.Category).ThenBy(s => s.Id))
         {
-            var (mat, isOverride) = ResolveSurfaceMaterial(s);
-            _allSurfaceMaterialRows.Add(new SurfaceMaterialRowViewModel(s.Id, s.Name, s.Category, mat, isOverride));
+            var row = new SurfaceMaterialRowViewModel(s.Id, s.Name, s.Category, MaterialResolver.Resolve(s, _surfaceMaterialOverrides, categoryMaterials));
+            row.IsSelected = selected.Contains(s.Id);
+            _allSurfaceMaterialRows.Add(row);
         }
+        _surfaceRowsByCategory = _allSurfaceMaterialRows.ToLookup(r => r.Category, StringComparer.OrdinalIgnoreCase);
+        var filter = SelectedSurfaceMaterialCategoryFilter;
+        SurfaceMaterialCategoryFilters.Clear();
+        SurfaceMaterialCategoryFilters.Add(SurfaceMaterialFilterAll);
+        foreach (var group in _surfaceRowsByCategory)
+            SurfaceMaterialCategoryFilters.Add(group.Key);
+        _selectedSurfaceMaterialCategoryFilter = filter is not null && _surfaceRowsByCategory.Contains(filter) ? filter : SurfaceMaterialFilterAll;
+        OnPropertyChanged(nameof(SelectedSurfaceMaterialCategoryFilter));
         RefreshSurfaceMaterialFilter();
         RefreshSurfaceMaterialOverrideSummary();
         RefreshCategoryOverrideBadges();
+        RefreshMaterialStatus();
     }
 
     private void RefreshSurfaceMaterialFilter()
@@ -190,6 +208,7 @@ public sealed partial class ProjectWindowViewModel
 
     private void RefreshSurfaceMaterialOverrideSummary()
     {
+        OnPropertyChanged(nameof(SelectedMaterialDetail));
         var n = _surfaceMaterialOverrides.Count;
         SurfaceMaterialOverrideSummary = n == 0
             ? "Tüm yüzeyler kategori varsayılanını kullanıyor."
@@ -197,30 +216,38 @@ public sealed partial class ProjectWindowViewModel
     }
 
     /// <summary>Seçili tüm satırlar için override materyali atar.</summary>
-    public void AssignMaterialToSelectedSurfaces()
+    public void AssignMaterialToSelectedSurfaces() =>
+        AssignMaterial(SurfaceMaterialRows.Where(r => r.IsSelected).ToArray());
+
+    public void AssignMaterialToViewportSelection()
     {
-        var mat = SelectedSurfaceMaterialChoice;
-        if (mat is null)
+        var ids = SelectedSurfaceIds.ToHashSet();
+        if (ids.Count == 0 && HighlightedSurfaceId is int highlighted) ids.Add(highlighted);
+        AssignMaterial(_allSurfaceMaterialRows.Where(row => ids.Contains(row.Id)).ToArray());
+    }
+
+    private void AssignMaterial(IReadOnlyList<SurfaceMaterialRowViewModel> selected)
+    {
+        if (SelectedSurfaceMaterialChoice is not { } mat)
         {
             StatusMessage = "Önce atanacak malzemeyi seçin.";
             return;
         }
-
-        var selected = SurfaceMaterialRows.Where(r => r.IsSelected).ToList();
         if (selected.Count == 0)
         {
-            StatusMessage = "Önce listede yüzey(ler) seçin.";
+            StatusMessage = "Önce bir veya daha fazla yüzey seçin.";
             return;
         }
 
         foreach (var row in selected)
         {
             _surfaceMaterialOverrides[row.Id.ToString(CultureInfo.InvariantCulture)] = mat.Id;
-            row.Update(mat, isOverride: true);
+            row.Update(new EffectiveSurfaceMaterial(mat, true, true, null));
         }
 
         MarkDirty();
         InvalidateSimulationResult("Yüzey materyali değiştirildi.");
+        RefreshMaterialStatus();
         RefreshSurfaceMaterialOverrideSummary();
         RefreshCategoryOverrideBadges();
         StatusMessage = $"{selected.Count} yüzeye {mat.DisplayName} atandı.";
@@ -236,39 +263,23 @@ public sealed partial class ProjectWindowViewModel
             return;
         }
 
+        var categoryMaterials = BuildCategoryMaterialMap();
         foreach (var row in selected)
         {
             _surfaceMaterialOverrides.Remove(row.Id.ToString(CultureInfo.InvariantCulture));
-            var surface = _workingSurfaces.FirstOrDefault(s => s.Id == row.Id);
-            if (surface is null) continue;
-            var (mat, isOverride) = ResolveSurfaceMaterial(surface);
-            row.Update(mat, isOverride);
+            row.Update(ResolveSurfaceMaterial(row.Id, categoryMaterials.GetValueOrDefault(row.Category)));
         }
 
         MarkDirty();
         InvalidateSimulationResult("Yüzey materyal override'ı kaldırıldı.");
+        RefreshMaterialStatus();
         RefreshSurfaceMaterialOverrideSummary();
         RefreshCategoryOverrideBadges();
         StatusMessage = $"{selected.Count} yüzey kategori varsayılanına döndürüldü.";
     }
 
-    private (AcousticMaterial Material, bool IsOverride) ResolveSurfaceMaterial(ProjectSurface surface)
-    {
-        // Override kontrolü
-        if (_surfaceMaterialOverrides.TryGetValue(surface.Id.ToString(CultureInfo.InvariantCulture), out var overrideId)
-            && !string.IsNullOrEmpty(overrideId))
-        {
-            var m = MaterialDatabase.Instance.FindById(overrideId) ?? MaterialLibrary.FindById(overrideId);
-            if (m is not null) return (m, true);
-        }
-
-        // Kategori varsayılanı (CategoryMaterialRows üzerinden, çünkü kullanıcı UI'da değiştirmiş olabilir)
-        var catRow = CategoryMaterialRows.FirstOrDefault(r =>
-            r.Category.Equals(surface.Category, StringComparison.OrdinalIgnoreCase));
-        if (catRow?.SelectedMaterial is { } catMat) return (catMat, false);
-
-        return (MaterialLibrary.Default, false);
-    }
+    private EffectiveSurfaceMaterial ResolveSurfaceMaterial(int surfaceId, string? categoryMaterialId) =>
+        MaterialResolver.Resolve(_surfaceMaterialOverrides.GetValueOrDefault(surfaceId.ToString(CultureInfo.InvariantCulture)), categoryMaterialId);
 
     /// <summary>Kategori satırı materyali değiştiğinde veya yüzey override'ı değiştiğinde
     /// kategori satırının override sayacını güncelle.</summary>
@@ -293,15 +304,14 @@ public sealed partial class ProjectWindowViewModel
     {
         MarkDirty();
         InvalidateSimulationResult($"'{category}' kategori materyali değiştirildi.");
-        foreach (var row in _allSurfaceMaterialRows)
+        var categoryId = CategoryMaterialRows.FirstOrDefault(r => r.Category.Equals(category, StringComparison.OrdinalIgnoreCase))?.PersistedMaterialId;
+        foreach (var row in _surfaceRowsByCategory[category])
         {
-            if (!row.Category.Equals(category, StringComparison.OrdinalIgnoreCase)) continue;
             if (row.IsOverride) continue;
-            var surface = _workingSurfaces.FirstOrDefault(s => s.Id == row.Id);
-            if (surface is null) continue;
-            var (mat, isOverride) = ResolveSurfaceMaterial(surface);
-            row.Update(mat, isOverride);
+            row.Update(ResolveSurfaceMaterial(row.Id, categoryId));
         }
+        RefreshMaterialStatus();
+        OnPropertyChanged(nameof(SelectedMaterialDetail));
     }
 
     /// <summary>

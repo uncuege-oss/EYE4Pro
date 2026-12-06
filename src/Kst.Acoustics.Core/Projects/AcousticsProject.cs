@@ -21,6 +21,10 @@ public sealed record AcousticsProject(
     IReadOnlyList<string>? ImportWarnings = null,
     Kst.Acoustics.Core.Simulation.SimulationParameters? SimulationSettings = null)
 {
+    /// <summary>Etkin sonuçla birlikte korunan son önizleme veya rapor hesabı.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Kst.Acoustics.Core.Simulation.SimulationResult? AlternateSimulationResult { get; init; }
+
     /// <summary>Proje dosyasının şema sürümü (migrasyon için kullanılır).</summary>
     public int SemaSurum { get; init; } = 1;
 

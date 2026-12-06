@@ -15,7 +15,7 @@ public static class SimulationInputFingerprint
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-        Add(hash, "EYE4PRO-M01-SIM-V1");
+        Add(hash, "EYE4PRO-M01-SIM-V2");
         Add(hash, (int)project.Unit);
         Add(hash, project.RoomVolume);
 
@@ -26,6 +26,7 @@ public static class SimulationInputFingerprint
             Add(hash, surface.Name);
             Add(hash, surface.Category);
             Add(hash, surface.OwnerId);
+            Add(hash, surface.GeneratedPanelId?.ToString("D"));
             Add(hash, surface.Vertices.Count);
             foreach (var vertex in surface.Vertices)
             {
@@ -53,6 +54,7 @@ public static class SimulationInputFingerprint
         Add(hash, parameters.Seed ?? int.MinValue);
         Add(hash, parameters.MaskGridOutsideRoom);
         Add(hash, parameters.ConvergenceModeIndex);
+        Add(hash, parameters.IsPreview);
 
         if (parameters.ReceiverGrid is { } grid)
         {

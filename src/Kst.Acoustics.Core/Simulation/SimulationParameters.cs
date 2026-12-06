@@ -16,4 +16,14 @@ public sealed record SimulationParameters(
     double        UnitScale             = 1.0,    // proje birimi → metre; Run project.Unit'ten enjekte eder (G referansı 10m metre cinsinden)
     bool          MaskGridOutsideRoom   = true,   // kapalı kabukta oda dışı ızgara hücrelerini NaN ile maskeler
     string?       InputFingerprint      = null,   // sonucu üreten değişmez girdi snapshot'ının SHA-256 izi
-    int           ConvergenceModeIndex  = 1);     // UI yakınsama profili; proje ayarlarıyla birlikte saklanır
+    int           ConvergenceModeIndex  = 1,
+    bool          IsPreview             = false)
+{
+    public SimulationParameters AsPreview() => IsPreview ? this : this with
+    {
+        IsPreview = true,
+        RayCount = Math.Clamp(RayCount / 5, 100, 5000),
+        ReceiverGrid = ReceiverGrid is { } grid ? grid with { CellSize = grid.CellSize * 2 } : null,
+        InputFingerprint = null
+    };
+}

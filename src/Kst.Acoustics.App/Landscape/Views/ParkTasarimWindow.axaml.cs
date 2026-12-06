@@ -49,7 +49,7 @@ public partial class ParkTasarimWindow : Window
 
     private async void BinaYukle_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        var path = await DosyaSec("Bina Seç", "EYE4PRO Bina (.e4bina.json)", "*.e4bina.json");
+        var path = await DosyaSec("Bina Seç", "EYE4PRO Bina (.e4bina)", "*.e4bina", "*.e4bina.json");
         if (path is null) return;
         if (!Sayi(SetbackBox.Text, out double setback) || setback < 0) setback = 0;
         try
@@ -136,13 +136,13 @@ public partial class ParkTasarimWindow : Window
 
     // ── Yardımcılar ───────────────────────────────────────────────────────────
 
-    private async System.Threading.Tasks.Task<string?> DosyaSec(string baslik, string ad, string desen)
+    private async System.Threading.Tasks.Task<string?> DosyaSec(string baslik, string ad, params string[] desenler)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = baslik,
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType(ad) { Patterns = [desen] }]
+            FileTypeFilter = [new FilePickerFileType(ad) { Patterns = desenler }]
         });
         return files.Count > 0 ? files[0].Path.LocalPath : null;
     }

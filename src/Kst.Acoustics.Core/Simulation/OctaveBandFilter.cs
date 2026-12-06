@@ -23,12 +23,11 @@ public sealed class OctaveBandFilter
         if (centerHz <= 0) throw new ArgumentOutOfRangeException(nameof(centerHz));
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate));
 
-        // Nyquist üstü merkez frekansı için filtre devre dışı (pass-through olur)
+        // A band above the usable Nyquist limit contributes no energy.
         double nyquist = sampleRate * 0.5;
         if (centerHz >= nyquist * 0.95)
         {
-            // Pass-through biquad
-            _b0 = 1; _b1 = 0; _b2 = 0; _a1 = 0; _a2 = 0;
+            _b0 = 0; _b1 = 0; _b2 = 0; _a1 = 0; _a2 = 0;
             return;
         }
 

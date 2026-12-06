@@ -8,6 +8,9 @@ namespace Kst.Acoustics.Core.RoomModes;
 /// </summary>
 public class RoomModeResult
 {
+    public bool IsValid { get; internal set; }
+    internal RoomModalGeometry? Geometry { get; set; }
+
     /// <summary>
     /// Hesaplanan tüm modlar.
     /// </summary>

@@ -689,6 +689,19 @@ public sealed partial class GeometryPreviewControl : Control
 
 
 
+    public void FocusPoint(Point3D position)
+    {
+        HighlightedPointPosition = position;
+        var surfaces = BuildProjectedSurfaces();
+        if (surfaces is not { Length: > 0 } || Bounds.Width <= 1 || Bounds.Height <= 1) return;
+        var scene = BuildSceneSetup(Bounds, surfaces);
+        var p = ProjectPoint(position);
+        var x = scene.OffsetX + (p.X - scene.MinX) * scene.BaseScale;
+        var y = scene.OffsetY + (scene.MaxY - p.Y) * scene.BaseScale;
+        _pan = new Point((Bounds.Center.X - x) * _zoom, (Bounds.Center.Y - y) * _zoom);
+        InvalidateVisual();
+    }
+
     private Point ProjectPoint(Point3D point)
     {
         return Projection switch

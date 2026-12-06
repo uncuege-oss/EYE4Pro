@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -45,30 +46,32 @@ public partial class BinaGeometriWindow : Window
     {
         if (PlanCanvas is { } c)
         {
-            c.OnOdaSecildi = oda =>
-            {
-                _vm.SeciliOdaId = oda?.Id;
-                if (oda is not null)
-                    _vm.DurumMesaji = $"Seçili: {oda.Ad}  ({oda.AlanM2:F1} m²)";
-            };
+            c.OnOdaSecildi = OdayiSec;
 
             // Oda düzenleme callback'leri
             c.OnOdaCizimTamam     = noktalar => { _vm.OdaEkle(noktalar); PlanCanvas?.InvalidateVisual(); };
             c.OnVertexTasimaBasladi = () => _vm.UndoSnapshotAl(); // lazy-Snap: sürükleme başına tek snapshot
             c.OnVertexTasindi     = (idx, x, y) => _vm.VertexGuncelle(idx, x, y);
             c.OnVertexSilIstegi   = idx => _vm.VertexSil(idx);
+            c.OnDikKoseIstegi     = _vm.DikKoseyeCevir;
+            c.OdaBolIstegi        = _vm.OdayiBol;
+            c.BolmeIpucu         += mesaj => _vm.DurumMesaji = mesaj;
+            c.BolmeAraciDegisti  += () =>
+            {
+                OdaBolBtn.IsVisible = !c.OdaBolmeModu;
+                BolmeIptalBtn.IsVisible = c.OdaBolmeModu;
+                var cm = c.BolmeMesafesiCm;
+                BolmeOlcuPanel.IsVisible = cm.HasValue;
+                if (cm.HasValue) BolmeMesafeText.Text = cm.Value.ToString("0.###", CultureInfo.CurrentCulture);
+            };
             c.OnKenarCiftTiklandi = (idx, x, y) => _vm.VertexEkleSonra(idx, x, y);
             c.OnCizimModuDegisti  = aktif =>
             {
                 if (OdaCizBtn      is { } b1) b1.IsVisible = !aktif;
                 if (OdaCizBitirBtn is { } b2) b2.IsVisible = aktif;
                 if (OdaCizIptalBtn is { } b3) b3.IsVisible = aktif;
-                if (CanvasIpucu    is { } ip)
-                    ip.Text = aktif
-                        ? "Tıkla = nokta ekle · ilk noktaya tıkla / çift tık = bitir · Esc = iptal"
-                        : "Köşe sürükle · kenar sürükle = duvarı taşı · kenara çift tık = köşe ekle · köşeye sağ tık = köşe sil";
                 if (aktif)
-                    _vm.DurumMesaji = "Oda çizim modu: plana tıklayarak köşeleri yerleştirin (en az 3 nokta).";
+                    _vm.DurumMesaji = "Köşeleri yerleştirin. İlk noktaya tıklayarak veya çift tıklayarak bitirin. Esc ile vazgeçin.";
             };
 
             // Açıklık callback'leri
@@ -101,10 +104,16 @@ public partial class BinaGeometriWindow : Window
                 BinaDuseyBirlesimServisi.DosemeAcikMi(_vm.Geo, odaId));
         }
         _vm.PropertyChanged += OnVmPropertyChanged;
+        SyncEditPanelFromVm();
+        SyncIzlenenOda();
+        SyncAciklikPanel();
     }
 
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(BinaGeometriViewModel.SeciliKat) or nameof(BinaGeometriViewModel.SeciliOda)
+            or nameof(BinaGeometriViewModel.SeciliOdaBilgi))
+            PlanCanvas?.BolmeHedefiGuncel();
         if (e.PropertyName == nameof(BinaGeometriViewModel.SeciliKat))
             SyncEditPanelFromVm();
         else if (e.PropertyName == nameof(BinaGeometriViewModel.KatOfsetX))
@@ -231,6 +240,7 @@ public partial class BinaGeometriWindow : Window
         {
             case nameof(BinaKat.DxfGoster):
             case nameof(BinaKat.BloklariGoster):
+                PlanCanvas?.BolmeHedefiGuncel();
                 _vm.Kirlet();
                 PlanCanvas?.InvalidateVisual();
                 break;
@@ -335,8 +345,8 @@ public partial class BinaGeometriWindow : Window
         {
             Title = "Bina Geometrisi Aç",
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina.json)")
-                { Patterns = ["*.e4bina.json"] }]
+            FileTypeFilter = [new FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina)")
+                { Patterns = ["*.e4bina", "*.e4bina.json"] }]
         });
         var path = files.Count > 0 ? files[0].Path.LocalPath : null;
         if (string.IsNullOrWhiteSpace(path)) return;
@@ -374,23 +384,44 @@ public partial class BinaGeometriWindow : Window
         if (string.IsNullOrWhiteSpace(_vm.Geo.DosyaYolu))
             return await FarkliKaydet();
 
+        if (!_vm.Geo.DosyaYolu.EndsWith(".e4bina", StringComparison.OrdinalIgnoreCase))
+            return await FarkliKaydet();
         return KaydetYola(_vm.Geo.DosyaYolu);
     }
 
     private async Task<bool> FarkliKaydet()
     {
         var ad = string.IsNullOrWhiteSpace(_vm.Geo.BinaAdi) ? "Bina" : _vm.Geo.BinaAdi;
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var onceki = _vm.Geo.DosyaYolu;
+        var onerilen = string.IsNullOrWhiteSpace(onceki) ? ad : Path.GetFileName(onceki);
+        string? klasor = string.IsNullOrWhiteSpace(onceki) ? null : Path.GetDirectoryName(Path.GetFullPath(onceki));
+        var konum = klasor is null ? null : await StorageProvider.TryGetFolderFromPathAsync(klasor);
+        while (true)
         {
-            Title = "Bina Geometrisi Kaydet",
-            DefaultExtension = "e4bina.json",
-            SuggestedFileName = $"{ad}.e4bina.json",
-            FileTypeChoices = [new FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina.json)")
-                { Patterns = ["*.e4bina.json"] }]
-        });
-        var path = file?.Path.LocalPath;
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        return KaydetYola(path);
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Bina Geometrisi Kaydet",
+                DefaultExtension = "e4bina",
+                SuggestedFileName = BinaKayitAdi(onerilen),
+                SuggestedStartLocation = konum,
+                ShowOverwritePrompt = true,
+                FileTypeChoices = [new FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina)")
+                    { Patterns = ["*.e4bina"] }]
+            });
+            if (file is null) return false;
+            string secilen = file.Path.LocalPath;
+            string hedef = BinaKayitAdi(secilen);
+            if (hedef == secilen || !File.Exists(hedef)) return KaydetYola(hedef);
+            // Uzantı düzeltilince hedef değişti. Onayı gerçek hedef için al.
+            onerilen = Path.GetFileName(hedef);
+            konum = await file.GetParentAsync();
+        }
+    }
+
+    internal static string BinaKayitAdi(string ad)
+    {
+        if (ad.EndsWith(".e4bina.json", StringComparison.OrdinalIgnoreCase)) return ad[..^5];
+        return ad.EndsWith(".e4bina", StringComparison.OrdinalIgnoreCase) ? ad : ad + ".e4bina";
     }
 
     private bool KaydetYola(string path)
@@ -425,12 +456,16 @@ public partial class BinaGeometriWindow : Window
         if (e.AddedItems.Count > 0 && e.AddedItems[0] is BinaOda oda)
         {
             if (_vm.SeciliOdaId != oda.Id)
-            {
-                _vm.SeciliOdaId = oda.Id;
-                _vm.DurumMesaji = $"Seçili: {oda.Ad}  ({oda.AlanM2:F1} m²)";
-            }
+                OdayiSec(oda);
             PlanCanvas?.InvalidateVisual();
         }
+    }
+
+    private void OdayiSec(BinaOda? oda)
+    {
+        _vm.SeciliOdaId = oda?.Id;
+        if (oda is not null)
+            _vm.DurumMesaji = $"{oda.Ad} ({oda.AlanM2:N2} m²)   ·   Köşeyi veya duvarı sürükleyin. Nokta eklemek için kenara çift tıklayın.";
     }
 
     private void KatEkle_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -467,8 +502,8 @@ public partial class BinaGeometriWindow : Window
             var cizim = await Task.Run(() => new DxfKatPlaniParser().KatmanliOku(cad.DxfYolu));
             IsEnabled = true;
             _vm.DurumMesaji = "Katmanları açıp kapatın; hazır olduğunuzda Üret'e basın.";
-            var katmanlar = await new MimariKatmanSecimWindow(cizim).ShowDialog<List<string>?>(this);
-            if (katmanlar is null)
+            var onizleme = await new MimariKatmanSecimWindow(cizim).ShowDialog<BinaKat?>(this);
+            if (onizleme is null)
             {
                 _vm.DurumMesaji = "İçe aktarma iptal edildi; mevcut bina değiştirilmedi.";
                 return;
@@ -477,9 +512,8 @@ public partial class BinaGeometriWindow : Window
             _vm.DurumMesaji = "Açık katmanlardan katlar, odalar ve açıklıklar üretiliyor…";
             // Üretim kat bulamasa da kaynak çizim incelenebilmeli. Bu bağımsız
             // kopya DWG oturumunun geçici DXF'i silindikten sonra da kullanılabilir.
-            var onizleme = await Task.Run(() => cizim.HamKatOlustur(katmanlar));
             onizleme.DxfFilePath = path;
-            var result = await Task.Run(() => new DxfKatYukleyici().OtomatikYukle(cizim.HamKatOlustur(katmanlar), path));
+            var result = await Task.Run(() => new DxfKatYukleyici().OtomatikYukle(onizleme, path));
             _sonIceriAktarmaCizimi = onizleme;
             _sonIceriAktarmaRaporu = string.Join("\n\n", result.Notlar);
             foreach (var kat in result.Katlar) _vm.Geo.Katlar.Add(kat);
@@ -566,8 +600,8 @@ public partial class BinaGeometriWindow : Window
             using var cad = await MimariCadDosyasi.AcAsync(path);
             var cizim = await Task.Run(() => new DxfKatPlaniParser().KatmanliOku(cad.DxfYolu));
             IsEnabled = true;
-            var katmanlar = await new MimariKatmanSecimWindow(cizim).ShowDialog<List<string>?>(this);
-            if (katmanlar is null)
+            var onizleme = await new MimariKatmanSecimWindow(cizim).ShowDialog<BinaKat?>(this);
+            if (onizleme is null)
             {
                 _vm.DurumMesaji = "Kat planı yükleme iptal edildi; mevcut kat değiştirilmedi.";
                 return;
@@ -577,7 +611,7 @@ public partial class BinaGeometriWindow : Window
             var yeniKat = await Task.Run(() =>
             {
                 var yukleyici = new BinaServices.DxfKatYukleyici();
-                return yukleyici.Yukle(cizim.HamKatOlustur(katmanlar), kat.KatNo, kat.Ad, kat.KatYuksekligiM);
+                return yukleyici.Yukle(onizleme, kat.KatNo, kat.Ad, kat.KatYuksekligiM);
             });
 
             var eskiOdalar = kat.Odalar.ToList();
@@ -618,8 +652,9 @@ public partial class BinaGeometriWindow : Window
             var aciklikMetinleri = MimariProjeMetinServisi.AciklikBoyutlariniUygula(kat);
             kat.IceriAktarimNotlari = yeniKat.IceriAktarimNotlari.Concat(odaMetinleri.Uyarilar)
                 .Concat(aciklikMetinleri.Uyarilar).Concat(MimariGeometriKaliteServisi.Uygula(kat)).ToList();
-            kat.IceriAktarimNotlari.Insert(0, $"Üretimde kullanılan katmanlar: {string.Join(", ", katmanlar)}");
-            _sonIceriAktarmaCizimi = cizim.HamKatOlustur(katmanlar);
+            kat.IceriAktarimNotlari.Insert(0, $"Üretimde kullanılan katmanlar: {string.Join(", ", onizleme.KaynakKatmanlari!)}");
+            if (yeniKat.UnitWarning is { } olcekNotu) kat.IceriAktarimNotlari.Insert(0, olcekNotu);
+            _sonIceriAktarmaCizimi = onizleme;
             _sonIceriAktarmaCizimi.DxfFilePath = path;
             _sonIceriAktarmaRaporu = string.Join("\n\n", kat.IceriAktarimNotlari);
 
@@ -752,6 +787,28 @@ public partial class BinaGeometriWindow : Window
     private void OdaCiz_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
         => PlanCanvas?.OdaCizimBaslat();
 
+    private void OdaBol_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => PlanCanvas.OdaBolmeyeBasla();
+
+    private void BolmeIptal_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => PlanCanvas.BolmeyiKapat("Odayı bölme işleminden vazgeçildi.");
+
+    private void BolmeMesafe_TextChanging(object? sender, TextChangingEventArgs e)
+    {
+        if (sender is not TextBox { IsFocused: true } box) return;
+        var metin = box.Text?.Trim() ?? "";
+        if (metin.EndsWith("cm", StringComparison.OrdinalIgnoreCase)) metin = metin[..^2].TrimEnd();
+        bool sayi = double.TryParse(metin.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double cm);
+        PlanCanvas.BolmeMesafesiniAyarla(sayi ? cm : double.NaN);
+    }
+
+    private void BolmeMesafe_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        PlanCanvas.Focus();
+        e.Handled = true;
+    }
+
     private void OdaCizBitir_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
         => PlanCanvas?.OdaCizimBitir();
 
@@ -773,6 +830,12 @@ public partial class BinaGeometriWindow : Window
 
     private void Window_KeyDown(object? sender, KeyEventArgs e)
     {
+        if (PlanCanvas?.OdaBolmeModu == true && e.Key == Key.Escape)
+        {
+            PlanCanvas.BolmeyiKapat("Odayı bölme işleminden vazgeçildi.");
+            e.Handled = true;
+            return;
+        }
         // TextBox içinde yazarken kısayollar devreye girmesin
         if (e.Source is TextBox) return;
 
@@ -805,11 +868,11 @@ public partial class BinaGeometriWindow : Window
                 PlanCanvas.OdaCizimBitir();
                 e.Handled = true;
                 break;
-            case Key.Delete or Key.Back when _vm.AciklikSecili && PlanCanvas?.OdaCizimModu != true:
+            case Key.Delete or Key.Back when _vm.AciklikSecili && PlanCanvas?.OdaCizimModu != true && PlanCanvas?.OdaBolmeModu != true:
                 AciklikSil_OnClick(null, new Avalonia.Interactivity.RoutedEventArgs());
                 e.Handled = true;
                 break;
-            case Key.Delete or Key.Back when _vm.OdaSecili && PlanCanvas?.OdaCizimModu != true:
+            case Key.Delete or Key.Back when _vm.OdaSecili && PlanCanvas?.OdaCizimModu != true && PlanCanvas?.OdaBolmeModu != true:
                 OdaSil_OnClick(null, new Avalonia.Interactivity.RoutedEventArgs());
                 e.Handled = true;
                 break;
@@ -820,6 +883,7 @@ public partial class BinaGeometriWindow : Window
 
     private void GeriAlUndo_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        PlanCanvas?.BolmeyiKapat();
         _vm.GeriAl();
         SyncAciklikPanel();
         PlanCanvas?.InvalidateVisual();
@@ -827,6 +891,7 @@ public partial class BinaGeometriWindow : Window
 
     private void IleriAlRedo_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        PlanCanvas?.BolmeyiKapat();
         _vm.IleriAl();
         SyncAciklikPanel();
         PlanCanvas?.InvalidateVisual();

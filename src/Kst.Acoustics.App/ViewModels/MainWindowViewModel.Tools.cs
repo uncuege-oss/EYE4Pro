@@ -7,10 +7,19 @@ namespace Kst.Acoustics.App.ViewModels;
 
 public partial class MainWindowViewModel
 {
-    public void ClearLeakTest()
+    private CancellationTokenSource? _leakRun;
+
+    internal void InvalidateLeakTest()
     {
+        var previous = Interlocked.Exchange(ref _leakRun, null);
+        previous?.Cancel();
         LeakTestPath = [];
         LeakTestSummary = "Sızdırmazlık testi henüz çalıştırılmadı.";
+    }
+
+    public void ClearLeakTest()
+    {
+        InvalidateLeakTest();
         StatusMessage = "Işın yolu temizlendi.";
     }
 
@@ -32,10 +41,23 @@ public partial class MainWindowViewModel
         }
 
         StatusMessage = "Sızdırmazlık testi çalışıyor...";
-        var result = await _leakTestService.RunAsync(project);
-        LeakTestSummary = result.Message;
-        LeakTestPath = result.Path.Select(x => x.Position).ToArray();
-        StatusMessage = result.Message;
+        using var run = new CancellationTokenSource();
+        Interlocked.Exchange(ref _leakRun, run)?.Cancel();
+        try
+        {
+            var result = await _leakTestService.RunAsync(project, cancellationToken: run.Token);
+            if (!ReferenceEquals(_leakRun, run)) return;
+            LeakTestSummary = result.Message;
+            LeakTestPath = result.Path.Select(x => x.Position).ToArray();
+            StatusMessage = result.Message;
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(_leakRun, run))
+                StatusMessage = $"Sızdırmazlık testi tamamlanamadı. {ex.Message}";
+        }
+        finally { Interlocked.CompareExchange(ref _leakRun, null, run); }
     }
 
     public void ConvertProjectUnits()
@@ -82,6 +104,15 @@ public partial class MainWindowViewModel
         }
     }
 
+    internal void ConfirmReviewVolume(double volume)
+    {
+        if (_currentProject is null || !double.IsFinite(volume) || volume <= 0) return;
+        if (_currentProject.RoomVolume == volume && _currentProject.VolumeOrigin == RoomVolumeOrigin.UserProvided) return;
+        _currentProject = _currentProject with { RoomVolume = volume, VolumeOrigin = RoomVolumeOrigin.UserProvided };
+        InvalidateStoredSimulationResult("Hava hacmi onaylandı.");
+        MarkDirty();
+    }
+
     public void ApplyCustomScale()
     {
         if (_currentProject is null || ProjectSurfaces.Count == 0)
@@ -96,7 +127,8 @@ public partial class MainWindowViewModel
             return;
         }
 
-        if (!double.TryParse(CustomScaleFactor, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var factor) ||
+        var scaleText = CustomScaleFactor?.Trim().Replace(',', '.');
+        if (!double.TryParse(scaleText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var factor) ||
             !ProjectScalingService.IsSupportedScaleFactor(factor))
         {
             StatusMessage = "Ölçek katsayısı 1e-12 ile 1e12 arasında sonlu ve pozitif bir sayı olmalı.";

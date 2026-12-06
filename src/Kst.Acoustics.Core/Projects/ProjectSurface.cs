@@ -7,4 +7,7 @@ public sealed record ProjectSurface(
     string Name,
     string Category,
     IReadOnlyList<Point3D> Vertices,
-    string? OwnerId = null);
+    string? OwnerId = null)
+{
+    public Guid? GeneratedPanelId { get; init; }
+}

@@ -16,6 +16,7 @@ using Avalonia.Controls;
 using System;
 using Kst.Acoustics.App.BuildingAcoustics.Views;
 using AciklikOnayar = Kst.Acoustics.Core.BuildingAcoustics.Models.AciklikOnayar;
+using BpcAciklikTipi = Kst.Acoustics.Core.Electric.BasitProjeCiz.Models.BpcAciklikTipi;
 
 namespace Kst.Acoustics.App.BuildingAcoustics.ViewModels;
 
@@ -46,7 +47,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
 
     /// Kapı/pencere açıklıkları — viewport'ta kalın kırmızı çizgilerle çizilir.
     [ObservableProperty]
-    private IReadOnlyList<(Kst.Acoustics.Core.Geometry.Point3D Bas, Kst.Acoustics.Core.Geometry.Point3D Bit, bool Iptal)>? _renderAcikliklar;
+    private IReadOnlyList<(Kst.Acoustics.Core.Geometry.Point3D Bas, Kst.Acoustics.Core.Geometry.Point3D Bit, bool Iptal, BpcAciklikTipi Tip)>? _renderAcikliklar;
 
     [ObservableProperty]
     private BolmeAcikligi? _seciliAciklikPaneli;
@@ -189,17 +190,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         if (SeciliSonucSatiri == null) return;
         // Her sonuç türünde kararlı kimlik kullanılır; tesisat/RT satırlarında Bolme yoktur.
         var sonucId = SeciliSonucSatiri.SonucId;
-        var eslesen = sonucId != System.Guid.Empty
-            ? RaporDahilSatirlar.FirstOrDefault(r => r.SonucId == sonucId)
-            : null;
-        eslesen ??= RaporDahilSatirlar.FirstOrDefault(r =>
-            r.Mekan == SeciliSonucSatiri.Mekan &&
-            r.Bolme == SeciliSonucSatiri.Bolme &&
-            r.HesapTuru == SeciliSonucSatiri.HesapTuru);
-        eslesen ??= SeciliSonucSatiri.HesapTuru == "Cephe"
-            ? RaporDahilSatirlar.FirstOrDefault(r =>
-                r.Mekan == SeciliSonucSatiri.Mekan && r.HesapTuru == "Cephe")
-            : null;
+        var eslesen = RaporDahilSatirlar.FirstOrDefault(r => r.SonucId == sonucId);
         if (eslesen != null)
         {
             eslesen.DahilMi = !eslesen.DahilMi;
@@ -215,7 +206,10 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(RaporDahilSonucSayisi));
     }
 
-    public void RefreshRaporDahilSatirlar()
+    public void RefreshRaporDahilSatirlar() =>
+        RaporSeciminiYenile(new BinaAkustikRaporServisi().TabloVerisiOlustur(Proje));
+
+    private void RaporSeciminiYenile(IEnumerable<RaporSatiri> satirlar)
     {
         var oncekiSecimler = RaporDahilSatirlar
             .Where(r => r.SonucId != Guid.Empty)
@@ -225,7 +219,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         // Seçim kapsamı, dışa aktarımların kullandığı aynı kanonik satırlardan gelir.
         // Böylece oda özetinde görünmeyen fiziksel duvarlar ile VeriEksik/HVAC/RT
         // satırları da kullanıcı tarafından tek tek dahil/haric edilebilir.
-        foreach (var s in new BinaAkustikRaporServisi().TabloVerisiOlustur(Proje))
+        foreach (var s in satirlar)
         {
             var satir = RaporSatiriViewModel.FromRapor(s, Proje);
             if (oncekiSecimler.TryGetValue(satir.SonucId, out var dahilMi)) satir.DahilMi = dahilMi;
@@ -241,7 +235,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
 
     // UX — Senaryo karşılaştırma: mevcut Deger'leri anlık görüntü olarak sakla,
     // sonra hesap tekrarlanınca her satırda Δ (mevcut − baseline) görüntülenir.
-    private readonly Dictionary<string, (double Deger, double Marj)> _baselineDegerleri = new();
+    private readonly Dictionary<Guid, (double Deger, double Marj)> _baselineDegerleri = new();
     [ObservableProperty] private string? _baselineEtiketi;
     public bool BaselineAktif => _baselineDegerleri.Count > 0;
     partial void OnBaselineEtiketiChanged(string? value) => OnPropertyChanged(nameof(BaselineAktif));
@@ -251,10 +245,9 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
     private void SenaryoAnlikGoruntuAl()
     {
         _baselineDegerleri.Clear();
-        foreach (var s in SonucSatirlari)
+        foreach (var s in SonucSatirlari.Where(s => s.SonucId != Guid.Empty && double.IsFinite(s.MarjDb)))
         {
-            var key = SenaryoKey(s);
-            _baselineDegerleri[key] = (s.Deger, s.MarjDb);
+            _baselineDegerleri[s.SonucId] = (s.Deger, s.MarjDb);
         }
         BaselineEtiketi = _baselineDegerleri.Count > 0
             ? $"Anlık görüntü ({_baselineDegerleri.Count} bölme) — sonraki hesapta Δ gösterilir."
@@ -273,9 +266,6 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(BaselineAktif));
     }
 
-    private static string SenaryoKey(SonucSatiriViewModel s)
-        => $"{s.Kat}|{s.Mekan}|{s.Bolme}|{s.Birim}";
-
     /// Her hesap sonrası çağrılır: baseline değer set edilmişse her satıra Baseline + Delta yansıtılır.
     public void UygulaBaselineDegerleri()
     {
@@ -286,7 +276,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         }
         foreach (var s in SonucSatirlari)
         {
-            if (_baselineDegerleri.TryGetValue(SenaryoKey(s), out var b))
+            if (_baselineDegerleri.TryGetValue(s.SonucId, out var b))
             {
                 s.BaselineDeger = b.Deger;
                 s.BaselineMarj = b.Marj;
@@ -367,6 +357,10 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
                 OktavBantGorunumleri.Add(b);
         }
         OnPropertyChanged(nameof(OktavDetayGorunur));
+        OnPropertyChanged(nameof(OktavKaynakEtiketi));
+        OnPropertyChanged(nameof(SeciliCepheMi));
+        OnPropertyChanged(nameof(SeciliCepheYalitimOzeti));
+        OnPropertyChanged(nameof(SeciliCepheIcGurultuOzeti));
 
         // En Büyük 3 Yol hesabı (yalnızca hava sesi bölmelerinde)
         EnBuyukUcYol.Clear();
@@ -410,8 +404,8 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             C                  = orjinal.C,
             Ctr                = orjinal.Ctr,
             Lnw                = orjinal.Lnw,
-            DeltaLw            = orjinal.DeltaLw + oneri.ArtisDb,
-            DeltaRDb           = orjinal.DeltaRDb + oneri.ArtisDb,
+            DeltaLw            = orjinal.DeltaLw + (bolme.DarbeYolu ? oneri.ArtisDb : 0),
+            DeltaRDb           = orjinal.DeltaRDb + (bolme.DarbeYolu ? 0 : oneri.ArtisDb),
             BaglantiTipi       = orjinal.BaglantiTipi,
             FlankingDuzeltmesiDb = orjinal.FlankingDuzeltmesiDb,
             Hafiflik           = orjinal.Hafiflik,
@@ -420,7 +414,8 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             R63 = orjinal.R63, R125 = orjinal.R125, R250 = orjinal.R250, R500 = orjinal.R500,
             R1k = orjinal.R1k, R2k = orjinal.R2k, R4k = orjinal.R4k, R8k = orjinal.R8k,
             RThirdOctave = new List<double>(orjinal.RThirdOctave),
-            DeltaRThirdOctave = orjinal.DeltaRThirdOctave.Select(d => d + oneri.ArtisDb).ToList(),
+            RDusukFrekans = orjinal.RDusukFrekans.Select(r => r + (bolme.DarbeYolu ? 0 : oneri.ArtisDb)).ToList(),
+            DeltaRThirdOctave = orjinal.DeltaRThirdOctave.Select(d => d + (bolme.DarbeYolu ? 0 : oneri.ArtisDb)).ToList(),
             L63 = orjinal.L63, L125 = orjinal.L125, L250 = orjinal.L250, L500 = orjinal.L500,
             L1k = orjinal.L1k, L2k = orjinal.L2k, L4k = orjinal.L4k,
             HasRealOktavData = orjinal.HasRealOktavData,
@@ -429,28 +424,19 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             Katmanlar = orjinal.Katmanlar.ToList()
         };
 
-        // Eğer Darbe Sesi sonucu ise (veya döşeme/tavan yolu ise), IlgiliBolme geçici bir nesnedir
-        // (DarbeSesiSonucuEkle'de senteziklenir). Asıl mekanların Zemin/Tavan özelliklerini
-        // güncellemeliyiz.
         bool applied = false;
-        if (satir.HesapTuru == "Darbe" || bolme.Ad.StartsWith("Döşeme") || bolme.Ad.StartsWith("Tavan"))
+        if (bolme.DarbeYolu || bolme.YatayHavaYolu)
         {
-            // P1 düzeltmesi (Faz 3) — eskiden 4 rol (KaynakMekan.Zemin/Tavan, AliciMekan.Zemin/Tavan)
-            // nesne-referans eşitliğiyle taranıyordu. Eğer aynı katalog döşeme elemanı birden
-            // fazla odanın zemin/tavanında kullanılıyorsa (kütüphaneden paylaşılan tip — yaygın),
-            // bu döşemeyi iyileştirme önerisi KaynakMekan'ın KENDİ tavanını (bir üst kattan gelen,
-            // tamamen alakasız bir darbe yolu) veya AliciMekan'ın KENDİ zeminini (bir alt kata giden,
-            // yine alakasız bir yol) sessizce değiştirebiliyordu. Bu darbe yolu yalnız
-            // KaynakMekan'ın zemini ile AliciMekan'ın tavanını kapsar — fiziksel olarak AYNI
-            // döşeme plağıdır; yalnız bu ikisi güncellenir.
-            if (bolme.KaynakMekan != null && bolme.KaynakMekan.ZeminYapiElemani == orjinal)
+            var ust = bolme.YatayDosemeSahibi ?? bolme.KaynakMekan;
+            var alt = ReferenceEquals(ust, bolme.KaynakMekan) ? bolme.AliciMekan : bolme.KaynakMekan;
+            if (ust != null && ust.ZeminYapiElemani == orjinal)
             {
-                bolme.KaynakMekan.ZeminYapiElemani = klon;
+                ust.ZeminYapiElemani = klon;
                 applied = true;
             }
-            if (bolme.AliciMekan != null && bolme.AliciMekan.TavanYapiElemani == orjinal)
+            if (alt != null && alt.TavanYapiElemani == orjinal)
             {
-                bolme.AliciMekan.TavanYapiElemani = klon;
+                alt.TavanYapiElemani = klon;
                 applied = true;
             }
         }
@@ -507,10 +493,17 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
     /// Bekleyen satıra tıklanınca ilgili kata/odaya (ve mümkünse duvara) git.
     private void AtamaBekleyeneGit(AtamaBekleyenSatiri satir)
     {
-        var kat = Katlar.FirstOrDefault(k => k.KatNo == satir.KatNo);
-        if (kat != null) SeciliKat = kat;
-        if (satir.Mekan != null) SeciliMekan = satir.Mekan;
-        SeciliEksikBolme = satir.Bolme; // panel açılınca bu duvarı seçmek için
+        if (satir.Mekan != null)
+        {
+            SeciliKat = Katlar.FirstOrDefault(k => k.KatNo == satir.KatNo);
+            SeciliMekan = satir.Mekan;
+        }
+        SeciliKategori = satir.Mekan == null ? KategoriTipi.Proje : KategoriTipi.Mekanlar;
+        MekanDetayAcik = true;
+        SeciliEksikBolme = satir.Bolme;
+        SeciliBolmePaneli = satir.Bolme;
+        SeciliAciklikPaneli = satir.Aciklik;
+        KontrolHedefiSecildi?.Invoke(satir);
     }
 
     [ObservableProperty]
@@ -901,7 +894,11 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
     {
         _undoStack.Clear();
         _redoStack.Clear();
-        if (yeniBelgeOturumu) _belgeOturumId = Guid.NewGuid();
+        if (yeniBelgeOturumu)
+        {
+            _belgeOturumId = Guid.NewGuid();
+            SenaryoTemizle();
+        }
         BildirGeriAlYineleSayilari();
     }
 
@@ -919,6 +916,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
                 TavanAcik = u.TavanAcik,
                 DosemeAcik = u.DosemeAcik,
             }).ToList(),
+            M50denGeldi = b.M50denGeldi,
             GeriAlmaUstKatMekanlari = b.GeriAlmaUstKatMekanlari == null
                 ? null
                 : MekanKlonServisi.KlonlaListe(b.GeriAlmaUstKatMekanlari).ToList(),
@@ -954,6 +952,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             if (Proje.DisGurultuThirdOctave.Count != DisGurultuServisi.ExtendedThirdOctaveFreqler.Length)
                 Proje.DisGurultuSpektrumKaynagi = SpektrumVeriKaynagi.Varsayilan;
             Kirlet();
+            OnPropertyChanged(nameof(DisSpektrumOzeti));
             OnPropertyChanged();
             OnPropertyChanged(nameof(DisGurultuDogrulandi));
             GuncelleDogrulamaUyarisi();
@@ -1051,61 +1050,22 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
 
     public string DisGurultuSpektrumMetni
     {
-        get => Proje.DisGurultuThirdOctave.Count == 0
-            ? ""
-            : string.Join("; ", Proje.DisGurultuThirdOctave.Select(v =>
-                v.ToString("0.#", System.Globalization.CultureInfo.CurrentCulture)));
+        get => string.Join("; ", Proje.DisGurultuThirdOctave.Select(v => v.ToString("G", System.Globalization.CultureInfo.CurrentCulture)));
         set
         {
-            // Virgül Türkçe ondalık ayırıcıdır; bant ayırıcı olarak yalnız noktalı virgül
-            // ve beyaz alan kullanılır. Böylece "65,5; 64,2" iki doğru değer olarak kalır.
-            var tokens = (value ?? "").Split([';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries);
-            var parsed = new List<double>();
-            var tumDegerlerGecerli = true;
-            foreach (var token in tokens)
+            if (string.IsNullOrWhiteSpace(value))
             {
-                var ok = double.TryParse(token,
-                    System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.CurrentCulture,
-                    out var d);
-                if (!ok)
-                    ok = double.TryParse(token.Replace(',', '.'),
-                        System.Globalization.NumberStyles.Float,
-                        System.Globalization.CultureInfo.InvariantCulture,
-                        out d);
-                if (ok && !double.IsNaN(d) && !double.IsInfinity(d))
-                    parsed.Add(d);
-                else
-                    tumDegerlerGecerli = false;
+                SpektrumUygula([], SpektrumVeriKaynagi.Varsayilan, DisSpektrumAgirligi.A, DisSpektrumDonemi.Lgag);
+                return;
             }
-
-            var spektrumGecerli = tumDegerlerGecerli &&
-                parsed.Count == DisGurultuServisi.ExtendedThirdOctaveFreqler.Length;
-            Proje.DisGurultuThirdOctave = spektrumGecerli
-                ? parsed
-                : new List<double>();
-            if (spektrumGecerli)
+            if (!DisSpektrumTaslagi.MetniOku(value, out var bantlar, out var hata))
             {
-                Proje.DisGurultuKullaniciTarafindanDogrulandi = true;
-                // Yapıştırılan sayılar tek başına ölçüm olduklarını kanıtlamaz. Kullanıcı
-                // kökeni ayrı alandan seçer; önceki varsayılan kaynak özel veri için artık
-                // geçerli olmadığından Belirsiz'e düşürülür.
-                if (Proje.DisGurultuSpektrumKaynagi is SpektrumVeriKaynagi.Varsayilan)
-                    Proje.DisGurultuSpektrumKaynagi = SpektrumVeriKaynagi.Belirsiz;
+                DxfUyariMesaji = hata;
+                return;
             }
-            else
-            {
-                Proje.DisGurultuSpektrumKaynagi = SpektrumVeriKaynagi.Varsayilan;
-                if (!string.IsNullOrWhiteSpace(value))
-                    Proje.DisGurultuKullaniciTarafindanDogrulandi = false;
-            }
-            if (!string.IsNullOrWhiteSpace(value) && !spektrumGecerli)
-                DxfUyariMesaji = $"Dış gürültü spektrumu {DisGurultuServisi.ExtendedThirdOctaveFreqler.Length} bant içermelidir; değerler noktalı virgülle ayrılmalıdır.";
-            Kirlet();
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(SeciliDisGurultuSpektrumKaynagi));
-            OnPropertyChanged(nameof(DisGurultuDogrulandi));
-            GuncelleDogrulamaUyarisi();
+            var kaynak = Proje.DisGurultuSpektrumKaynagi == SpektrumVeriKaynagi.Varsayilan
+                ? SpektrumVeriKaynagi.Belirsiz : Proje.DisGurultuSpektrumKaynagi;
+            SpektrumUygula(bantlar, kaynak, Proje.DisGurultuAgirligi, Proje.DisGurultuDonemi);
         }
     }
 
@@ -1289,10 +1249,11 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
     {
         // Dış .e4bina henüz projeye içe aktarılmadı; belge içeriği kirli değildir,
         // fakat mevcut sonuçların eski geometriye ait olduğu açıkça işaretlenmelidir.
+        BagliGeometriGuncellemesiVar = true;
         _modelRevizyonu++;
         BildirSonucDurumu();
         DxfUyariMesaji = $"Bağlı M50 geometrisi Rev. {yeniRevizyon} olarak değişti. " +
-                         "Sonuçlar bayat; 'Bina Geometrisi Yükle' ile güncelleyin ve yeniden hesaplayın.";
+                         "Bağlı dosyadan güncelledikten sonra yeniden hesaplayın.";
     }
 
     /// IsDirty ise kullanıcıya Kaydet / Kaydetmeden Devam Et / İptal sorar.
@@ -1971,6 +1932,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         var sp = parentWindow.StorageProvider;
         if (sp == null) return;
 
+        var oturum = _belgeOturumId;
         var file = await sp.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
         {
             Title             = "Projeyi Farklı Kaydet",
@@ -1978,15 +1940,20 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             DefaultExtension  = "e4p08",
             FileTypeChoices   = [ new Avalonia.Platform.Storage.FilePickerFileType("EYE4PRO M08 Bina Akustik") { Patterns = ["*.e4p08"] } ]
         });
-        if (file == null) return;
+        if (file == null || oturum != _belgeOturumId) return;
         var yeniYol = file.Path.LocalPath;
-        if (await KaydetYola(yeniYol, anaKayit: true))
+        if (await KaydetYola(yeniYol, anaKayit: true) && oturum == _belgeOturumId)
             _sonKaydedilenYol = yeniYol;
     }
 
+    private readonly System.Threading.SemaphoreSlim _yazmaKilidi = new(1, 1);
+
     private async Task<bool> KaydetYola(string yol, bool anaKayit, bool sessiz = false)
     {
+        var oturum = _belgeOturumId;
+        var revizyon = _modelRevizyonu;
         string? tmpYol = null;
+        bool kilitAlindi = false;
         try
         {
             Proje.BagimsizBolumler = BagimsizBolumler.ToList();
@@ -2005,23 +1972,30 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
 
             // Atomik yazım: önce .tmp'ye yaz, sonra hedefe taşı. Yazım sırasında kesinti/çökme
             // olursa mevcut dosya bozulmaz — yarım yazılmış .tmp devreye hiç girmez.
-            tmpYol = yol + ".tmp";
+            int dxfSegmentToplam = Proje.Katlar.Sum(k => k.RawDxfSegments.Count);
+            await _yazmaKilidi.WaitAsync();
+            kilitAlindi = true;
+            tmpYol = $"{yol}.{Guid.NewGuid():N}.tmp";
             await System.IO.File.WriteAllTextAsync(tmpYol, json);
             System.IO.File.Move(tmpYol, yol, overwrite: true);
 
-            int dxfSegmentToplam = Proje.Katlar.Sum(k => k.RawDxfSegments.Count);
+            if (oturum != _belgeOturumId) return true;
             if (!sessiz)
                 DxfUyariMesaji = $"Kaydedildi: {System.IO.Path.GetFileName(yol)} — {komsuToplam} komşu duvar, {dxfSegmentToplam} DXF çizgisi saklandı.";
             // Otomatik yedek ayrı bir dosyadır; kullanıcının kaydedilmemiş durumunu değiştirmez.
-            if (anaKayit) TemizIsaretle();
+            if (anaKayit && revizyon == _modelRevizyonu) TemizIsaretle();
             return true;
         }
         catch (Exception ex)
         {
             if (tmpYol != null)
                 try { System.IO.File.Delete(tmpYol); } catch { /* en iyi çaba */ }
-            if (!sessiz) DxfUyariMesaji = $"Kaydetme hatası: {ex.Message}";
+            if (!sessiz && oturum == _belgeOturumId) DxfUyariMesaji = $"Kaydetme hatası: {ex.Message}";
             return false;
+        }
+        finally
+        {
+            if (kilitAlindi) _yazmaKilidi.Release();
         }
     }
 
@@ -2044,10 +2018,26 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         var file = files.FirstOrDefault();
         if (file == null) return;
 
+        await ProjeDosyasiniAc(file.Path.LocalPath, () =>
+        {
+            var diyalog = new OnayDiyaloguWindow(
+                "Patlatılmış Döşeme Var",
+                "Bu projede geri alınmamış döşeme/tavan patlatması var.\n\n" +
+                "Proje KİLİTLİ olarak açılır (görüntülenebilir, düzenlenemez). Düzenlemek için " +
+                "patlatmayı geri alıp açabilir ya da uygulamada 'Patlatmayı Geri Al' ile sonradan çözebilirsiniz.",
+                tamamYazi: "Kilitli Aç", tamamSonuc: OnaySonucu.Tamam,
+                iptalYazi: "İptal",
+                ekstraYazi: "Patlatmayı geri al ve aç", ekstraSonuc: OnaySonucu.GeriAlVeAc);
+            return diyalog.ShowDialog<OnaySonucu>(parentWindow);
+        });
+    }
+
+    internal async Task ProjeDosyasiniAc(string yol, Func<Task<OnaySonucu>> patlatmaSecimi)
+    {
         try
         {
-            var json = await System.IO.File.ReadAllTextAsync(file.Path.LocalPath);
-            if (!BinaProjeMigrator.DosyaKimliginiDogrula(json, file.Path.LocalPath, out var kimlikHatasi))
+            var json = await System.IO.File.ReadAllTextAsync(yol);
+            if (!BinaProjeMigrator.DosyaKimliginiDogrula(json, yol, out var kimlikHatasi))
             {
                 DxfUyariMesaji = $"Proje açılmadı: {kimlikHatasi}";
                 return;
@@ -2066,17 +2056,10 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
 
             // Açış kapısı: patlatılmış döşeme/tavan içeren proje KİLİTLİ olarak açılır.
             // İstenirse patlatma geri alınıp düzenlenebilir halde açılabilir.
+            bool patlatmaGeriAlindi = false;
             if (yuklenen.PatlatilmisDosemeVar)
             {
-                var diyalog = new OnayDiyaloguWindow(
-                    "Patlatılmış Döşeme Var",
-                    "Bu projede geri alınmamış döşeme/tavan patlatması var.\n\n" +
-                    "Proje KİLİTLİ olarak açılır (görüntülenebilir, düzenlenemez). Düzenlemek için " +
-                    "patlatmayı geri alıp açabilir ya da uygulamada 'Patlatmayı Geri Al' ile sonradan çözebilirsiniz.",
-                    tamamYazi: "Kilitli Aç", tamamSonuc: OnaySonucu.Tamam,
-                    iptalYazi: "İptal",
-                    ekstraYazi: "Patlatmayı geri al ve aç", ekstraSonuc: OnaySonucu.GeriAlVeAc);
-                var karar = await diyalog.ShowDialog<OnaySonucu>(parentWindow);
+                var karar = await patlatmaSecimi();
                 if (karar == OnaySonucu.Iptal)
                 {
                     DxfUyariMesaji = "Proje açılmadı.";
@@ -2086,6 +2069,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
                 {
                     DuseyMekanBirlesimServisi.TumPatlatmalariGeriAl(yuklenen);
                     yuklenen.ProjeKilitli = false;
+                    patlatmaGeriAlindi = true;
                 }
                 else
                 {
@@ -2152,7 +2136,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
                 _degisiklikTakibiAskida = false;
             }
 
-            _sonKaydedilenYol = file.Path.LocalPath;
+            _sonKaydedilenYol = yol;
             GecmisiTemizle(yeniBelgeOturumu: true);
             OnPropertyChanged(nameof(DisGurultuDb));
             OnPropertyChanged(nameof(DisGurultuCepheMaruziyeti));
@@ -2167,8 +2151,8 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(SeciliMekanBagimsizBolum));
             OnPropertyChanged(nameof(SeciliMekanBagimsizBolumAdi));
             DxfUyariMesaji = eksikDxfKatlari.Count == 0
-                ? $"Proje açıldı: {file.Name} — {dxfSegmentToplam} DXF çizgisi yüklendi."
-                : $"Proje açıldı: {file.Name}; DXF arka planı eksik katlar: {string.Join(", ", eksikDxfKatlari.Distinct())}. Projeyi yeniden kaydederseniz yeni format DXF çizgilerini saklar.";
+                ? $"Proje açıldı: {System.IO.Path.GetFileName(yol)} — {dxfSegmentToplam} DXF çizgisi yüklendi."
+                : $"Proje açıldı: {System.IO.Path.GetFileName(yol)}; DXF arka planı eksik katlar: {string.Join(", ", eksikDxfKatlari.Distinct())}. Projeyi yeniden kaydederseniz yeni format DXF çizgilerini saklar.";
 
             // 4.3 — Eski (M50 bağlantısız) projenin geometrisi otomatik .e4bina'ya aktarılır.
             var geometriMigrasyonuYapildi = false;
@@ -2189,18 +2173,24 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             // Bağlı .e4bina revizyon denetimi: geometri güncellenmişse uyar.
             if (Kst.Acoustics.Core.BuildingAcoustics.Geometry
                     .BinaGeometriM08ExportServisi.GuncellikUyarisi(Proje) is { } geoUyari)
+            {
+                BagliGeometriGuncellemesiVar = System.IO.File.Exists(Proje.BinaGeometriYolu);
                 DxfUyariMesaji += $"  ⚠ {geoUyari}";
+            }
+            OnPropertyChanged(nameof(BagliGeometriVar));
 
             Guncelle3DGorunum();
             // Açılan projede henüz hesap yapılmadı; SonucSatirlari zaten boşaltıldı (satır ~1725).
             _modelRevizyonu = 0;
             _hesapRevizyonu = -1;
-            if (geometriMigrasyonuYapildi)
+            if (geometriMigrasyonuYapildi || patlatmaGeriAlindi)
             {
                 // Yeni M50 bağlantısı/kopyası yalnız bellekte kalmamalı; kapanışta kaydet
                 // uyarısı vererek migrasyonu M08 belgesine kalıcılaştır.
                 Kirlet();
-                DxfUyariMesaji += "  · M50 bağlantısını kalıcılaştırmak için projeyi kaydedin.";
+                DxfUyariMesaji += patlatmaGeriAlindi
+                    ? "  · Geri alınan döşeme birleşimini kaydetmek için projeyi kaydedin."
+                    : "  · M50 bağlantısını kalıcılaştırmak için projeyi kaydedin.";
             }
             else
             {
@@ -2230,18 +2220,33 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         {
             Title = "Bina Geometrisi Yükle (.e4bina)",
             AllowMultiple = false,
-            FileTypeFilter = [ new Avalonia.Platform.Storage.FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina.json)")
-                { Patterns = ["*.e4bina.json"] } ]
+            FileTypeFilter = [ new Avalonia.Platform.Storage.FilePickerFileType("EYE4PRO Bina Geometrisi (.e4bina)")
+                { Patterns = ["*.e4bina", "*.e4bina.json"] } ]
         });
         var path = files.FirstOrDefault()?.Path.LocalPath;
-        if (string.IsNullOrWhiteSpace(path)) return;
+        if (!string.IsNullOrWhiteSpace(path))
+            await GeometriyiOnizleVeYukle(parentWindow, path);
+    }
 
+    [RelayCommand]
+    private async Task BagliGeometriGuncelle(Window? parentWindow)
+    {
+        if (parentWindow == null || ProjeKilitli) return;
+        if (Proje.BinaGeometriYolu is not { Length: > 0 } path || !System.IO.File.Exists(path))
+        {
+            DxfUyariMesaji = "Bağlı geometri dosyası bulunamadı. Bina Geometrisi Yükle ile yeni konumunu seçin.";
+            return;
+        }
+        await GeometriyiOnizleVeYukle(parentWindow, path);
+    }
+
+    private async Task GeometriyiOnizleVeYukle(Window parentWindow, string path)
+    {
         try
         {
             var geo = Kst.Acoustics.Core.Bina.Services.BinaGeometriServisi.Ac(path);
             // Adapter mevcut projeyi yerinde değiştirir. İşlemi derin bir aday kopyada
             // tamamlayıp yalnız başarıdan sonra atomik olarak UI/proje modeline geçir.
-            Proje.BagimsizBolumler = BagimsizBolumler.ToList();
             var adayProje = ProjeyiDerinKlonla(Proje);
             var sonuc = Kst.Acoustics.Core.BuildingAcoustics.Geometry
                 .BinaGeometriMekanAdapteri.Uygula(adayProje, geo, path);
@@ -2251,24 +2256,21 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
                 .SelectMany(k => k.Mekanlar.Select(m => (Kat: k, Mekan: m)))
                 .Where(x => !adayMekanIdleri.Contains(x.Mekan.Id) && MekandaM08AkustikVerisiVar(x.Mekan))
                 .ToList();
+            var oncekiOdaIdleri = Proje.Katlar.SelectMany(k => k.Mekanlar).Select(m => m.Id).ToHashSet();
+            var ozetMetni = $"{System.IO.Path.GetFileName(path)} · Rev. {Proje.BinaGeometriRevizyon?.ToString() ?? "—"} → {geo.GeometriRevizyon}\n" +
+                $"Katlar: {sonuc.YeniKat} yeni, {sonuc.GuncellenenKat} güncellenen, {sonuc.KorunanEskiKat} korunan.\n" +
+                $"Mekanlar: {adayMekanIdleri.Except(oncekiOdaIdleri).Count()} eklenen, {oncekiOdaIdleri.Except(adayMekanIdleri).Count()} çıkarılan.\n" +
+                $"Akustik atamalı mekanlar: {sonuc.KorunanAtamaliMekan} korunan, {sonuc.SilinenAtamaliMekan} silinen.\n" +
+                $"Açıklık atamaları: {sonuc.AtananAciklik} aktarılan, {sonuc.EslesmeyenAciklik} eşleşmeyen.";
             if (akustikVeriyleSilinecek.Count > 0)
-            {
-                var ornekler = string.Join("\n", akustikVeriyleSilinecek.Take(8)
-                    .Select(x => $"• {x.Kat.Ad} / {x.Mekan.Ad}"));
-                if (akustikVeriyleSilinecek.Count > 8)
-                    ornekler += $"\n• … ve {akustikVeriyleSilinecek.Count - 8} mekan daha";
-                var onay = new OnayDiyaloguWindow(
-                    "M50 Mekanları Silmiş",
-                    $"Yeni geometri, M08 akustik ataması taşıyan {akustikVeriyleSilinecek.Count} mekanı artık içermiyor:\n\n" +
-                    $"{ornekler}\n\nDevam edilirse bu mekanların malzeme, sınıf, tesisat ve emilim verileri projeden kaldırılır.",
-                    tamamYazi: "Silerek Yükle", tamamSonuc: OnaySonucu.Tamam,
-                    iptalYazi: "İptal");
-                if (await onay.ShowDialog<OnaySonucu>(parentWindow) != OnaySonucu.Tamam)
-                {
-                    DxfUyariMesaji = "Bina geometrisi yüklenmedi; mevcut M08 akustik verileri korundu.";
-                    return;
-                }
-            }
+                ozetMetni += "\n\nAtamaları kaldırılacak mekanlar: " + string.Join(", ",
+                    akustikVeriyleSilinecek.Take(8).Select(x => $"{x.Kat.Ad} / {x.Mekan.Ad}")) +
+                    (akustikVeriyleSilinecek.Count > 8 ? $" (+{akustikVeriyleSilinecek.Count - 8})" : "");
+            if (sonuc.Uyarilar.Count > 0)
+                ozetMetni += "\n\n" + string.Join("\n", sonuc.Uyarilar.Take(4));
+            var onay = new OnayDiyaloguWindow("Geometri güncellemesini önizle", ozetMetni,
+                tamamYazi: "Güncellemeyi uygula", iptalYazi: "Vazgeç");
+            if (await onay.ShowDialog<OnaySonucu>(parentWindow) != OnaySonucu.Tamam) return;
 
             _degisiklikTakibiAskida = true;
             try
@@ -2373,353 +2375,45 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var havaServisi = new HavaSesiHesapServisi();
-        var darbeServisi = new DarbeSesiHesapServisi();
-        var darbeYoluServisi = new KatlarArasiDarbeYoluServisi();
-        var disGurultuServisi = new DisGurultuServisi();
-        var uyumServisi = new YonetmelikUyumServisi();
-        var guvenServisi = new HesapGuvenilirlikServisi();
+        var hava = new HavaSesiHesapServisi();
+        var darbe = new DarbeSesiHesapServisi();
+        foreach (var bolme in Proje.Katlar.SelectMany(k => k.Mekanlar).SelectMany(m => m.Bolmeler))
+        {
+            bolme.ApparentRw = bolme.Dntw = bolme.ApparentLnw = bolme.ApparentLnTw = 0;
+            bolme.OktavHavaSesiSonucu = null;
+            bolme.OktavDarbeSesiSonucu = null;
+            bolme.UcuncuOktavHavaSesiSonucu = null;
+            bolme.DisCepheSpektralSonuc = null;
+            if (HesapDisiBolme(bolme)) continue;
+            if (bolme.DarbeYolu)
+            {
+                darbe.HesaplaApparentLnw(bolme);
+                darbe.HesaplaApparentLnTw(bolme);
+                darbe.HesaplaOktavApparentLn(bolme);
+            }
+            else
+            {
+                hava.HesaplaUcuncuOktavApparentR(bolme);
+                if (!bolme.IsDisCephe) hava.HesaplaDntw(bolme);
+                hava.HesaplaOktavApparentR(bolme);
+            }
+        }
 
+        var satirlar = new BinaAkustikRaporServisi().TabloVerisiOlustur(Proje);
+        var yerler = Proje.Katlar.SelectMany(k => k.Mekanlar.Select(m => (Oda: m, Kat: k)))
+            .ToDictionary(x => x.Oda.Id);
         SonucSatirlari.Clear();
-
-        // Önbellekteki eski hesap sonuçlarını temizle, aksi halde malzeme değişse bile eski sonuç kullanılır
-        foreach (var k in Proje.Katlar)
+        foreach (var grup in satirlar.GroupBy(s => (s.MekanId, s.SonucTuru, Yatay: s.IlgiliBolme?.YatayHavaYolu == true)))
         {
-            foreach (var m in k.Mekanlar)
-            {
-                foreach (var b in m.Bolmeler)
-                {
-                    b.ApparentRw = 0;
-                    b.ApparentLnw = 0;
-                    b.ApparentLnTw = 0;
-                    b.Dntw = 0;
-                    b.OktavHavaSesiSonucu = null;
-                    b.OktavDarbeSesiSonucu = null;
-                    b.UcuncuOktavHavaSesiSonucu = null;
-                    b.DisCepheSpektralSonuc = null;
-                }
-            }
-        }
-
-        // Önce tüm bölmeleri tek tek hesapla, sonra oda başına en zayıf arayüzü seç
-        var perBolme = new System.Collections.Generic.List<SonucSatiriViewModel>();
-
-        foreach (var kat in Proje.Katlar)
-        {
-            foreach (var mekan in kat.Mekanlar)
-            {
-                if (HesapDisiMekan(mekan))
-                    continue;
-
-                var disCepheler = mekan.Bolmeler.Where(b => b.IsDisCephe).ToList();
-                if (disCepheler.Count > 0)
-                    disGurultuServisi.UygulaDisCepheYalitimi(mekan, disCepheler, Proje.DisGurultuCepheMaruziyeti);
-
-                foreach (var bolme in mekan.Bolmeler)
-                {
-                    if (HesapDisiBolme(bolme))
-                        continue;
-
-                    double deger;
-                    string birim;
-
-                    OktavBantSonucu? oktavHava = null;
-                    OktavDarbeSonucu? oktavDarbe = null;
-
-                    if (bolme.YapiElemani?.Tip == YapiElemaniTipi.Doseme)
-                    {
-                        darbeServisi.HesaplaApparentLnw(bolme);
-                        // Yönetmelik Madde 10(3): döşeme değerlendirmesi L'nT,w ile yapılır.
-                        deger = darbeServisi.HesaplaApparentLnTw(bolme);
-                        birim = "dB L'nT,w";
-                        oktavDarbe = darbeServisi.HesaplaOktavApparentLn(bolme);
-                    }
-                    else
-                    {
-                        havaServisi.HesaplaUcuncuOktavApparentR(bolme);
-                        if (!bolme.IsDisCephe)
-                            havaServisi.HesaplaDntw(bolme);
-
-                        birim = bolme.IsDisCephe ? "dB DnT,A,tr" : "dB DnT,A";
-                        oktavHava = havaServisi.HesaplaOktavApparentR(bolme);
-                        deger = 0;
-                    }
-
-                    var (uyum, limit) = uyumServisi.KontrolEtDetayli(
-                        Proje.BinaSinifi,
-                        Proje.AkustikPerformansSinifi,
-                        bolme,
-                        Proje.DisGurultuDb);
-                    DisCepheSpektralSonuc? disSpektral = null;
-                    // Resmî cephe değerlendirmesinde eşleşmeyen kullanım tipi sabit 35 dBA'ya
-                    // düşmez; açıkça VeriEksik olur.
-                    double? icHedefDb = bolme.IsDisCephe
-                        ? EK4IcGurultuServisi.IcGurultuHedefiBul(Proje, bolme.KaynakMekan ?? mekan)
-                        : null;
-                    if (bolme.IsDisCephe && Proje.DisGurultuDb > 0)
-                    {
-                        disSpektral = disGurultuServisi.HesaplaSpektralDisCephe(Proje, bolme);
-                        if (disSpektral != null)
-                            deger = disSpektral.DnTATr;
-                        if (icHedefDb is not { } icHedef)
-                        {
-                            uyum = UyumDurumu.VeriEksik;
-                            limit.HedefDeger = 0;
-                            limit.Aciklama = "EK-4 Tablo 4.1 için mekan kullanım tipi eşleşmedi; iç gürültü hedefi belirlenemedi.";
-                        }
-                        else
-                        {
-                            var hedef = Math.Max(limit.HedefDeger, Proje.DisGurultuDb - icHedef);
-                            limit.HedefDeger = hedef;
-                            limit.Aciklama = $"Dış gürültü Lgag {Proje.DisGurultuDb:F0} dBA; iç hedef {icHedef:F0} dBA (EK-4 Tablo 4.1); DnT,A,tr ≥ {hedef:F0} dB; D2m,nT,50 raporlanır";
-                            if (disSpektral == null)
-                            {
-                                uyum = UyumDurumu.VeriEksik;
-                                limit.Aciklama += "; cephe bileşenlerinin geçerli spektral verisi eksik";
-                            }
-                            else
-                            {
-                                uyum = deger > 0 && deger >= hedef && disSpektral.IcToplam <= icHedef
-                                    ? UyumDurumu.Gecti
-                                    : UyumDurumu.Kaldi;
-                            }
-                        }
-                    }
-                    bool isDoseme = bolme.YapiElemani?.Tip == YapiElemaniTipi.Doseme;
-                    if (!isDoseme && !bolme.IsDisCephe && deger <= 0)
-                        deger = uyumServisi.HesaplaOlcumDegeri(bolme, limit);
-
-                    // Margin: pozitif → geçti, negatif → kaldı
-                    double marjDb = uyum == UyumDurumu.VeriEksik
-                        ? double.NaN
-                        : isDoseme
-                            ? limit.HedefDeger - deger   // L'n,w: düşük = iyi
-                            : deger - limit.HedefDeger;  // R'w / DnT,w: yüksek = iyi
-                    if (disSpektral != null && icHedefDb is { } hedefIc)
-                        marjDb = Math.Min(marjDb, hedefIc - disSpektral.IcToplam);
-
-                    var (durumText, durumColor) = uyum switch
-                    {
-                        UyumDurumu.VeriEksik => ("VERİ EKSİK", "#F1C40F"),
-                        _ => (marjDb >= 3   ? ("GEÇTİ (+{0:F0})", "#27AE60") :
-                              marjDb >= 1   ? ("GEÇTİ (+{0:F0})", "#2ECC71") :
-                              marjDb >= -1  ? ("SINIRDA",         "#F39C12") :
-                              marjDb >= -3  ? ("KALDI ({0:F0})",  "#E67E22") :
-                                             ("KALDI ({0:F0})",  "#E74C3C"))
-                    };
-
-                    if (uyum != UyumDurumu.VeriEksik && durumText.Contains("{0"))
-                        durumText = string.Format(durumText, Math.Abs(marjDb));
-
-                    const double sigma = HavaSesiHesapServisi.HesapBelirsizligi;
-                    var guven = guvenServisi.Degerlendir(Proje, bolme);
-                    var spektrumKaynak = bolme.IsDisCephe
-                        ? disSpektral?.Kaynak ?? BinaAkustikRaporServisi.KaynakEtiketi(Proje.DisGurultuSpektrumKaynagi.ToString())
-                        : isDoseme
-                            ? BinaAkustikRaporServisi.KaynakEtiketi(
-                                oktavDarbe?.Kaynak ?? bolme.YapiElemani?.DarbeSpektrumKaynagi.ToString())
-                            : BinaAkustikRaporServisi.KaynakEtiketi(
-                                bolme.UcuncuOktavHavaSesiSonucu?.Kaynak ?? oktavHava?.Kaynak ??
-                                bolme.YapiElemani?.SpektrumKaynagi.ToString());
-
-                    perBolme.Add(new SonucSatiriViewModel
-                    {
-                        SonucId           = bolme.Id,
-                        Kat               = kat.KatNo.ToString(),
-                        KatAdi            = string.IsNullOrWhiteSpace(kat.Ad) ? $"Kat {kat.KatNo}" : kat.Ad,
-                        Mekan             = mekan.Ad,
-                        Bolme             = bolme.Ad,
-                        IlgiliBolme       = bolme,
-                        BagimsizBolum     = BolmeBagimsizBolumEtiketi(bolme),
-                        KomsulukTipi      = bolme.KomsulukTipiEtiketi,
-                        DisGurultuDb      = bolme.IsDisCephe ? Proje.DisGurultuDb : null,
-                        IcGurultuDb       = disSpektral?.IcToplam ?? (bolme.IsDisCephe && deger > 0 ? disGurultuServisi.HesaplaIcGurultu(Proje.DisGurultuDb, deger) : null),
-                        IcHedefDb         = bolme.IsDisCephe ? icHedefDb : null,
-                        D2mNt50Db         = disSpektral?.D2mNt50,
-                        SpektrumKaynak    = spektrumKaynak,
-                        GuvenPuani        = guven.Puan,
-                        GuvenSeviyesi     = guven.Seviye,
-                        GuvenRengi        = guven.Renk,
-                        GuvenOzeti        = guven.Ozet,
-                        Deger             = deger,
-                        Birim             = birim,
-                        HesapTuru         = birim.Contains("L'n") ? "Darbe" : bolme.IsDisCephe ? "Cephe" : "Hava",
-                        Limit             = limit.HedefDeger,
-                        Belirsizlik       = sigma,
-                        MarjDb            = marjDb,
-                        Durum             = durumText,
-                        DurumColor        = durumColor,
-                        OktavBantlari     = OktavBantGorunumu.OlusturListesi(oktavHava, oktavDarbe),
-                        VeriEksik         = uyum == UyumDurumu.VeriEksik,
-                        Uyum              = uyum,
-                        RezonansAciklama  = bolme.YapiElemani?.RezonansAciklama ?? "",
-                        YonetmelikRef     = limit.Aciklama ?? ""
-                    });
-                }
-
-                // P1 düzeltmesi (Faz 3) — bir üst oda birden fazla alt odaya taşıyorsa (gerçek
-                // poligon kesişimiyle tespit edilir) TÜMÜ işlenir; eskiden yalnız en fazla
-                // örtüşen tek alt mekan alınıyordu, ikinci/üçüncü alıcı atlanıyordu.
-                foreach (var darbeYolu in darbeYoluServisi.BulAltMekanlar(Proje.Katlar, kat, mekan))
-                {
-                    if (!DuseyMekanBirlesimServisi.AyniBirlesimdeAcik(
-                            Proje,
-                            darbeYolu.AliciKat.KatNo,
-                            darbeYolu.AliciMekan.Id,
-                            darbeYolu.KaynakKat.KatNo,
-                            darbeYolu.KaynakMekan.Id))
-                    {
-                        DarbeSesiSonucuEkle(darbeYolu, darbeServisi, uyumServisi, guvenServisi, perBolme);
-                    }
-                }
-            }
-        }
-
-        // Oda başına en zayıf arayüzü seç: hava sesi için minimum marj, darbe sesi için minimum marj
-        // Tüm bölmeler arasında en kötüsü yönetmelikle kıyaslanan tek değer.
-        var katsiraDict = Proje.Katlar.ToDictionary(k => k.KatNo.ToString(), k => k.KatNo);
-        var gruplar = perBolme.GroupBy(r => (r.Kat, r.Mekan));
-        foreach (var grup in gruplar.OrderBy(g => katsiraDict.TryGetValue(g.Key.Kat, out var n) ? n : 0)
-                                    .ThenBy(g => g.Key.Mekan))
-        {
-            // İç hava ve dış cephe farklı yönetmelik yollarıdır; aynı "Hava" havuzunda
-            // birleştirmek birinin oda özetinden kaybolmasına yol açıyordu.
-            var havaIcin = grup.Where(r => r.HesapTuru == "Hava" && !r.VeriEksik).ToList();
-            var cepheIcin = grup.Where(r => r.HesapTuru == "Cephe" && !r.VeriEksik).ToList();
-            OzetSonucEkle(havaIcin, "Hava");
-            OzetSonucEkle(cepheIcin, "Cephe");
-
-            // Darbe sesi (L'n,w) — en zayıf = minimum marj
-            var darbeIcin = grup.Where(r => r.Birim.Contains("L'n") && !r.VeriEksik).ToList();
-            if (darbeIcin.Count > 0)
-            {
-                var enZayif = darbeIcin.OrderBy(r => r.MarjDb).First();
-                SonucSatirlari.Add(new SonucSatiriViewModel
-                {
-                    SonucId          = enZayif.SonucId,
-                    Kat              = enZayif.Kat,
-                    KatAdi           = enZayif.KatAdi,
-                    HesapTuru        = "Darbe",
-                    Mekan            = enZayif.Mekan,
-                    Bolme            = darbeIcin.Count == 1
-                        ? enZayif.Bolme
-                        : $"{enZayif.Bolme}  (en zayıf / {darbeIcin.Count})",
-                    // P1 düzeltmesi (Faz 3) — eskiden burada set edilmiyordu; darbe sonuç
-                    // satırlarında "Uygula" ve flanking-yol gösterimi IlgiliBolme'ye ihtiyaç
-                    // duyduğundan (bkz. codex8.md §12) tamamen sessizce çalışmıyordu.
-                    IlgiliBolme      = enZayif.IlgiliBolme,
-                    Deger            = enZayif.Deger,
-                    Birim            = enZayif.Birim,
-                    Limit            = enZayif.Limit,
-                    Belirsizlik      = enZayif.Belirsizlik,
-                    MarjDb           = enZayif.MarjDb,
-                    Durum            = enZayif.Durum,
-                    DurumColor       = enZayif.DurumColor,
-                    VeriEksik        = false,
-                    Uyum             = enZayif.Uyum,
-                    RezonansAciklama = enZayif.RezonansAciklama,
-                    YonetmelikRef    = enZayif.YonetmelikRef,
-                    OktavBantlari    = enZayif.OktavBantlari,
-                    BagimsizBolum    = enZayif.BagimsizBolum,
-                    KomsulukTipi     = enZayif.KomsulukTipi,
-                    DisGurultuDb     = enZayif.DisGurultuDb,
-                    IcGurultuDb      = enZayif.IcGurultuDb,
-                    IcHedefDb        = enZayif.IcHedefDb,
-                    D2mNt50Db        = enZayif.D2mNt50Db,
-                    SpektrumKaynak   = enZayif.SpektrumKaynak,
-                    GuvenPuani       = enZayif.GuvenPuani,
-                    GuvenSeviyesi    = enZayif.GuvenSeviyesi,
-                    GuvenRengi       = enZayif.GuvenRengi,
-                    GuvenOzeti       = enZayif.GuvenOzeti
-                });
-            }
-
-            // Geçerli sonucu olmayan her yönetmelik yolunu ayrı VeriEksik satırıyla
-            // görünür tut; iç hava eksikliği cepheyi (veya tersi) saklamasın.
-            if (havaIcin.Count == 0 && grup.FirstOrDefault(r => r.HesapTuru == "Hava") is { } eksikHava)
-                SonucSatirlari.Add(eksikHava);
-            if (cepheIcin.Count == 0 && grup.FirstOrDefault(r => r.HesapTuru == "Cephe") is { } eksikCephe)
-                SonucSatirlari.Add(eksikCephe);
-            if (darbeIcin.Count == 0 && grup.FirstOrDefault(r => r.HesapTuru == "Darbe") is { } eksikDarbe)
-                SonucSatirlari.Add(eksikDarbe);
-        }
-
-        // ── EK-5 tesisat + EK-6 reverberasyon satırları (mekan bazlı, gruplama dışı) ──
-        foreach (var kat in Proje.Katlar)
-        {
-            foreach (var mekan in kat.Mekanlar)
-            {
-                if (HesapDisiMekan(mekan)) continue;
-                var katAdi = string.IsNullOrWhiteSpace(kat.Ad) ? $"Kat {kat.KatNo}" : kat.Ad;
-
-                var (surekli, kesikli) = EK5TesisatServisi.Degerlendir(Proje, mekan);
-                foreach (var (tur, ts) in new[] { ("sürekli", surekli), ("kesikli", kesikli) })
-                {
-                    if (ts == null) continue;
-                    var (dText, dColor) = ts.Durum switch
-                    {
-                        UyumDurumu.VeriEksik => ("VERİ EKSİK", "#F1C40F"),
-                        UyumDurumu.Gecti => ($"GEÇTİ (+{Math.Abs(ts.MarjDb):F0})", "#2ECC71"),
-                        _ => ($"KALDI ({Math.Abs(ts.MarjDb):F0})", "#E74C3C"),
-                    };
-                    SonucSatirlari.Add(new SonucSatiriViewModel
-                    {
-                        SonucId = RaporSonucIdleri.Tesisat(mekan.Id, kesikli: tur == "kesikli"),
-                        Kat = kat.KatNo.ToString(), KatAdi = katAdi, Mekan = mekan.Ad,
-                        HesapTuru = "Tesisat",
-                        Bolme = $"Servis ekipmanı ({tur})",
-                        Deger = ts.GirilenDb, Birim = ts.Birim,
-                        Limit = ts.LimitDb, MarjDb = ts.MarjDb,
-                        Durum = dText, DurumColor = dColor,
-                        VeriEksik = ts.Durum == UyumDurumu.VeriEksik,
-                        Uyum = ts.Durum,
-                        YonetmelikRef = ts.SatirAdi,
-                        SpektrumKaynak = "Kullanıcı beyanı",
-                        GuvenPuani = 85,
-                        GuvenSeviyesi = "Beyan",
-                        GuvenRengi = "#2E8B57",
-                        GuvenOzeti = "Tesisat düzeyi kullanıcı tarafından beyan edilmiştir.",
-                    });
-                }
-
-                var rt = EK6ReverberasyonServisi.Degerlendir(Proje, mekan);
-                if (rt != null)
-                {
-                    var marj = rt.MarjSn ?? 0;
-                    var varsayilanRt = mekan.EmilimAlani <= 0;
-                    var (dText, dColor) = rt.Durum switch
-                    {
-                        UyumDurumu.VeriEksik => ("VERİ EKSİK", "#F1C40F"),
-                        UyumDurumu.Gecti => ($"GEÇTİ (+{Math.Abs(marj):F1}s)", "#2ECC71"),
-                        _ => ($"KALDI ({Math.Abs(marj):F1}s)", "#E74C3C"),
-                    };
-                    SonucSatirlari.Add(new SonucSatiriViewModel
-                    {
-                        SonucId = RaporSonucIdleri.Reverberasyon(mekan.Id),
-                        Kat = kat.KatNo.ToString(), KatAdi = katAdi, Mekan = mekan.Ad,
-                        HesapTuru = "Çınlama",
-                        Bolme = rt.OzelTasarim
-                            ? "Reverberasyon — özel tasarım / uzman kararı"
-                            : "Reverberasyon (Sabine ön tahmin)",
-                        Deger = rt.TahminiTSn, Birim = "s",
-                        Limit = rt.TMaxSn ?? 0, MarjDb = marj,
-                        Durum = dText, DurumColor = dColor,
-                        VeriEksik = rt.Durum == UyumDurumu.VeriEksik,
-                        Uyum = rt.Durum,
-                        YonetmelikRef = $"Tablo 6.1: {rt.SatirAdi}" +
-                                        (rt.OzelTasarim
-                                            ? " — özel tasarım: uzman kararı gerekli"
-                                            : rt.UzmanKarariGerekir ? " — C-D dışı sınıf: uzman kararı" : ""),
-                        SpektrumKaynak = mekan.EmilimAlani > 0 ? "Kullanıcı beyanı" : "Varsayılan/tahmin",
-                        GuvenPuani = varsayilanRt ? 30 : 75,
-                        GuvenSeviyesi = varsayilanRt ? "Düşük" : "Orta",
-                        GuvenRengi = varsayilanRt ? "#A66B00" : "#28708A",
-                        GuvenOzeti = varsayilanRt
-                            ? "Emilim alanı beyan edilmedi; bu satır yalnız ön tahmindir."
-                            : "Sabine ön tahmini, kullanıcı emilim alanına dayanır.",
-                    });
-                }
-            }
+            var yer = yerler[grup.Key.MekanId];
+            var sirali = grup.OrderBy(s => s.Durum == nameof(UyumDurumu.VeriEksik))
+                .ThenBy(s => s.MarjDb).ToList();
+            var enZayif = sirali[0];
+            SonucSatirlari.Add(GorunumSatiri(enZayif, yer.Kat, yer.Oda, sirali.Count));
+            // Hesaplanabilen bir arayüz diğer arayüzlerdeki eksik veriyi gizlememeli.
+            if (enZayif.Durum != nameof(UyumDurumu.VeriEksik) &&
+                sirali.FirstOrDefault(s => s.Durum == nameof(UyumDurumu.VeriEksik)) is { } eksik)
+                SonucSatirlari.Add(GorunumSatiri(eksik, yer.Kat, yer.Oda, 1));
         }
 
         // Top-3 en kötü oda (en düşük marj) — Çınlama satırları hariç: marjı saniye
@@ -2736,7 +2430,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         GuncelleDogrulamaUyarisi();
         UygulaBaselineDegerleri();
         SonuclariGoster = true;
-        RefreshRaporDahilSatirlar();
+        RaporSeciminiYenile(satirlar);
         Guncelle3DGorunum();
 
         // P0 — sonuçlar artık bu model revizyonuna kadar günceldir; sonraki her Kirlet()
@@ -2745,117 +2439,42 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         BildirSonucDurumu();
     }
 
-    private void OzetSonucEkle(IReadOnlyList<SonucSatiriViewModel> adaylar, string hesapTuru)
+    private SonucSatiriViewModel GorunumSatiri(RaporSatiri s, Kat kat, Mekan oda, int adet)
     {
-        if (adaylar.Count == 0) return;
-        var enZayif = adaylar.OrderBy(r => r.MarjDb).First();
-        SonucSatirlari.Add(new SonucSatiriViewModel
+        var bolme = s.IlgiliBolme;
+        var durum = Enum.Parse<UyumDurumu>(s.Durum);
+        var (etiket, renk) = durum switch
         {
-            SonucId = enZayif.SonucId,
-            Kat = enZayif.Kat,
-            KatAdi = enZayif.KatAdi,
-            HesapTuru = hesapTuru,
-            Mekan = enZayif.Mekan,
-            Bolme = adaylar.Count == 1 ? enZayif.Bolme : $"{enZayif.Bolme}  (en zayıf / {adaylar.Count})",
-            IlgiliBolme = enZayif.IlgiliBolme,
-            Deger = enZayif.Deger,
-            Birim = enZayif.Birim,
-            Limit = enZayif.Limit,
-            Belirsizlik = enZayif.Belirsizlik,
-            MarjDb = enZayif.MarjDb,
-            Durum = enZayif.Durum,
-            DurumColor = enZayif.DurumColor,
-            VeriEksik = enZayif.VeriEksik,
-            RezonansAciklama = enZayif.RezonansAciklama,
-            YonetmelikRef = enZayif.YonetmelikRef,
-            OktavBantlari = enZayif.OktavBantlari,
-            BagimsizBolum = enZayif.BagimsizBolum,
-            KomsulukTipi = enZayif.KomsulukTipi,
-            DisGurultuDb = enZayif.DisGurultuDb,
-            IcGurultuDb = enZayif.IcGurultuDb,
-            IcHedefDb = enZayif.IcHedefDb,
-            D2mNt50Db = enZayif.D2mNt50Db,
-            SpektrumKaynak = enZayif.SpektrumKaynak,
-            GuvenPuani = enZayif.GuvenPuani,
-            GuvenSeviyesi = enZayif.GuvenSeviyesi,
-            GuvenRengi = enZayif.GuvenRengi,
-            GuvenOzeti = enZayif.GuvenOzeti,
-            Uyum = enZayif.Uyum,
-        });
-    }
-
-    private void DarbeSesiSonucuEkle(
-        KatlarArasiDarbeYolu yol,
-        DarbeSesiHesapServisi darbeServisi,
-        YonetmelikUyumServisi uyumServisi,
-        HesapGuvenilirlikServisi guvenServisi,
-        System.Collections.Generic.List<SonucSatiriViewModel> hedefListe)
-    {
-        var dosemeBolmesi = new Bolme
-        {
-            // Deterministik Id — "Rapora Dahil" filtresi ve HTML rapor yeniden üretimi
-            // arasında aynı darbe yolunun aynı kimliği taşıması için (rastgele değil).
-            Id = KatlarArasiDarbeYoluServisi.DarbeYoluId(yol.KaynakMekan.Id, yol.AliciMekan.Id),
-            Ad = $"Döşeme ({yol.KaynakMekan.Ad} → {yol.AliciMekan.Ad})",
-            Alan = Math.Max(yol.OrtusenAlan, 0.01),
-            YapiElemani = yol.Doseme,
-            KaynakMekan = yol.KaynakMekan,
-            AliciMekan = yol.AliciMekan
+            UyumDurumu.VeriEksik => ("VERİ EKSİK", "#B17B00"),
+            UyumDurumu.Gecti => ("GEÇTİ", "#237754"),
+            _ => ("KALDI", "#BF4135"),
         };
-
-        dosemeBolmesi.ApparentLnw = darbeServisi.HesaplaApparentLnw(dosemeBolmesi);
-        // Yönetmelik Madde 10(3): döşeme değerlendirmesi L'nT,w ile yapılır.
-        var deger = darbeServisi.HesaplaApparentLnTw(dosemeBolmesi);
-        var oktavDarbe = darbeServisi.HesaplaOktavApparentLn(dosemeBolmesi);
-        var (uyum, limit) = uyumServisi.KontrolEtDetayli(
-            Proje.BinaSinifi,
-            Proje.AkustikPerformansSinifi,
-            dosemeBolmesi);
-
-        var marjDb = limit.HedefDeger - deger;
-        var (durumText, durumColor) = uyum switch
+        return new SonucSatiriViewModel
         {
-            UyumDurumu.VeriEksik => ("VERİ EKSİK", "#F1C40F"),
-            _ => (marjDb >= 3   ? ("GEÇTİ (+{0:F0})", "#27AE60") :
-                  marjDb >= 1   ? ("GEÇTİ (+{0:F0})", "#2ECC71") :
-                  marjDb >= -1  ? ("SINIRDA",         "#F39C12") :
-                  marjDb >= -3  ? ("KALDI ({0:F0})",  "#E67E22") :
-                                 ("KALDI ({0:F0})",  "#E74C3C"))
+            SonucId = s.SonucId, Kat = s.Kat, Mekan = oda.Ad,
+            KatAdi = string.IsNullOrWhiteSpace(kat.Ad) ? $"Kat {kat.KatNo}" : kat.Ad,
+            HesapTuru = s.SonucTuru switch
+            {
+                AkustikRaporSonucTuru.HavaSesi => "Hava",
+                AkustikRaporSonucTuru.DisCephe => "Cephe",
+                AkustikRaporSonucTuru.DarbeSesi => "Darbe",
+                AkustikRaporSonucTuru.Reverberasyon => "Çınlama",
+                _ => "Tesisat",
+            },
+            Bolme = adet > 1 ? $"{s.Bolme}  (en zayıf / {adet})" : s.Bolme,
+            IlgiliBolme = bolme, KomsulukTipi = bolme?.KomsulukTipiEtiketi ?? "",
+            BagimsizBolum = bolme != null ? BolmeBagimsizBolumEtiketi(bolme) : BagimsizBolumAdi(oda),
+            Deger = s.Deger, Birim = s.Birim, Limit = s.LimitDeger, Belirsizlik = s.Belirsizlik,
+            MarjDb = s.MarjDb, Uyum = durum, VeriEksik = durum == UyumDurumu.VeriEksik,
+            Durum = etiket, DurumColor = renk, YonetmelikRef = s.YonetmelikEk,
+            SpektrumKaynak = string.IsNullOrEmpty(s.SpektrumKaynak) ? s.VeriKaynagi : s.SpektrumKaynak,
+            DisGurultuDb = s.DisGurultuDb, IcGurultuDb = s.IcGurultuDb, IcHedefDb = s.IcHedefDb,
+            IcGurultuKarariVerilebilir = s.IcGurultuKarariVerilebilir, IcGurultuKosullari = s.IcGurultuKosullari,
+            D2mNt50Db = s.D2mNt50Db, GuvenPuani = s.GuvenPuani, GuvenRengi = s.GuvenRengi,
+            GuvenSeviyesi = s.GuvenSeviyesi, GuvenOzeti = s.GuvenOzeti,
+            OktavBantlari = OktavBantGorunumu.OlusturListesi(bolme?.OktavHavaSesiSonucu, bolme?.OktavDarbeSesiSonucu),
+            RezonansAciklama = bolme?.YapiElemani?.RezonansAciklama ?? "",
         };
-
-        if (uyum != UyumDurumu.VeriEksik && durumText.Contains("{0"))
-            durumText = string.Format(durumText, Math.Abs(marjDb));
-
-        var guven = guvenServisi.Degerlendir(Proje, dosemeBolmesi);
-        hedefListe.Add(new SonucSatiriViewModel
-        {
-            SonucId = dosemeBolmesi.Id,
-            Kat = yol.AliciKat.KatNo.ToString(),
-            KatAdi = string.IsNullOrWhiteSpace(yol.AliciKat.Ad) ? $"Kat {yol.AliciKat.KatNo}" : yol.AliciKat.Ad,
-            Mekan = yol.AliciMekan.Ad,
-            Bolme = $"Döşeme üstü: {yol.KaynakKat.KatNo}. kat / {yol.KaynakMekan.Ad}",
-            BagimsizBolum = BolmeBagimsizBolumEtiketi(dosemeBolmesi),
-            KomsulukTipi = dosemeBolmesi.KomsulukTipiEtiketi,
-            Deger = deger,
-            IlgiliBolme = dosemeBolmesi,
-            Birim = "dB L'nT,w",
-            HesapTuru = "Darbe",
-            Limit = limit.HedefDeger,
-            Belirsizlik = DarbeSesiHesapServisi.HesapBelirsizligi,
-            MarjDb = marjDb,
-            Durum = durumText,
-            DurumColor = durumColor,
-            VeriEksik = uyum == UyumDurumu.VeriEksik,
-            Uyum = uyum,
-            RezonansAciklama = yol.Doseme?.RezonansAciklama ?? "",
-            GuvenPuani = guven.Puan,
-            GuvenSeviyesi = guven.Seviye,
-            GuvenRengi = guven.Renk,
-            GuvenOzeti = guven.Ozet,
-            SpektrumKaynak = BinaAkustikRaporServisi.KaynakEtiketi(
-                oktavDarbe?.Kaynak ?? yol.Doseme?.DarbeSpektrumKaynagi.ToString()),
-            OktavBantlari = OktavBantGorunumu.OlusturListesi(null, oktavDarbe)
-        });
     }
 
     public ObservableCollection<DogrulamaSatiri> DogrulamaSatirlari { get; } = new();
@@ -2870,65 +2489,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
     /// Public — UI panellerinden de tetiklenebilir (örn. BolmeMalzemePanel "tümüne ata" sonrası).
     public void GuncelleDogrulamaUyarisi()
     {
-        var aktifMekanlar = Proje.Katlar.SelectMany(k => k.Mekanlar).Where(m => !HesapDisiMekan(m)).ToList();
-        var aktifBolmeler = aktifMekanlar
-            .SelectMany(m => m.Bolmeler)
-            .Where(b => !HesapDisiBolme(b))
-            .ToList();
-        int atanmamis = aktifBolmeler.Count(b => b.YapiElemani == null);
-        int yanlisBolmeTipi = aktifBolmeler.Count(b => b.YapiElemani is { Tip: not YapiElemaniTipi.Duvar });
-        int aciklikMalzemesiz = aktifBolmeler.Sum(b => b.Acikliklar.Count(a => a.YapiElemani == null));
-        int yanlisAciklikTipi = aktifBolmeler.Sum(b => b.Acikliklar.Count(a =>
-            a.YapiElemani != null &&
-            ((a.Tip == BolmeAcikligiTipi.Pencere && a.YapiElemani.Tip != YapiElemaniTipi.Pencere) ||
-             (a.Tip == BolmeAcikligiTipi.Kapi && a.YapiElemani.Tip != YapiElemaniTipi.Kapi))));
-        int bolmesiz = aktifMekanlar.Count(m => !m.Bolmeler.Any(b => !HesapDisiBolme(b)));
-        int dosemesiz = aktifMekanlar.Count(m => m.ZeminYapiElemani?.Tip != YapiElemaniTipi.Doseme);
-        int tavansiz = aktifMekanlar.Count(m => m.TavanYapiElemani?.Tip != YapiElemaniTipi.Tavan);
-        int bagimsizBolumsuz = aktifMekanlar.Count(m => m.BagimsizBolumId == null);
-        int kullanimsiz = aktifMekanlar.Count(m => string.IsNullOrWhiteSpace(m.KullanimTipi));
-        int hacimsiz = aktifMekanlar.Count(m => m.Alan <= 0 || m.Yukseklik <= 0 || m.Hacim <= 0);
-        int siniflandirmasiz = aktifBolmeler.Count(b => b.IsDisCephe
-            ? string.IsNullOrWhiteSpace(b.KaynakMekan?.AliciSinifi)
-            : string.IsNullOrWhiteSpace(b.KaynakMekan?.KaynakDerecesi) ||
-              string.IsNullOrWhiteSpace(b.AliciMekan?.AliciSinifi));
-
-        DogrulamaSatirlari.Clear();
-        if (Proje.Katlar.Count == 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🏢", "#E74C3C", "Kat/geometri bulunmuyor", 1, kritikMi: true));
-        else if (aktifMekanlar.Count == 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("▱", "#E74C3C", "Hesaba dahil mekan bulunmuyor", 1, kritikMi: true));
-        if (bolmesiz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("▱", "#E74C3C", "Duvar topolojisi bulunmayan mekan", bolmesiz, kritikMi: true));
-        if (atanmamis > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🧱", "#E74C3C", "Yapı elemanı atanmamış bölme", atanmamis, kritikMi: true));
-        if (yanlisBolmeTipi > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🧱", "#E74C3C", "Duvara uyumsuz yapı elemanı atanmış", yanlisBolmeTipi, kritikMi: true));
-        if (aciklikMalzemesiz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("▯", "#E74C3C", "Malzemesi atanmamış kapı/pencere", aciklikMalzemesiz, kritikMi: true));
-        if (yanlisAciklikTipi > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("▯", "#E74C3C", "Kapı/pencere tipine uyumsuz eleman atanmış", yanlisAciklikTipi, kritikMi: true));
-        if (dosemesiz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🔻", "#E74C3C", "Döşeme atanmamış mekan", dosemesiz, kritikMi: true));
-        if (tavansiz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🔺", "#E74C3C", "Tavan atanmamış mekan", tavansiz, kritikMi: true));
-        if (bagimsizBolumsuz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🏷", "#E74C3C", "Bağımsız bölüme atanmamış mekan", bagimsizBolumsuz, kritikMi: true));
-        if (kullanimsiz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("❔", "#E74C3C", "Kullanım tipi belirsiz mekan", kullanimsiz, kritikMi: true));
-        if (hacimsiz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("◫", "#E74C3C", "Alan/yükseklik/hacim bilgisi geçersiz mekan", hacimsiz, kritikMi: true));
-        if (siniflandirmasiz > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("⚖", "#E74C3C", "Kaynak/Alıcı sınıfı atanmamış", siniflandirmasiz, kritikMi: true));
-        if (Proje.BinaIslevi == BinaIslevi.Tanimsiz)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🏛", "#E74C3C", "Bina işlevi seçilmemiş", 1, kritikMi: true));
-
-        // Varsayımlar sonucu bloklamaz, ancak resmi değerlendirmede görünür kalır.
-        if (aktifBolmeler.Any(b => b.IsDisCephe) && !Proje.DisGurultuKullaniciTarafindanDogrulandi)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("🔊", "#E74C3C", "Dış gürültü varsayılan 65 dBA; kullanıcı doğrulaması yok", 1, kritikMi: true));
-        int emilimVarsayimli = aktifMekanlar.Count(m => m.EmilimAlani <= 0);
-        if (emilimVarsayimli > 0)
-            DogrulamaSatirlari.Add(new DogrulamaSatiri("≈", "#F1C40F", "Reverberasyon emilim verisi yerine varsayım kullanılan mekan", emilimVarsayimli));
+        KontrolHedefleriniDoldur();
 
         OnPropertyChanged(nameof(DogrulamaSatirlariVarMi));
         OnPropertyChanged(nameof(OnKontrolKritikHataVarMi));
@@ -2948,53 +2509,6 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
             ? $"{OnKontrolOzeti} {string.Join(" · ", uyarilar)}"
             : null;
 
-        RefreshAtamaBekleyenler(aktifMekanlar);
-    }
-
-    /// UX — "Atama Bekleyenler" sekmesi için iş listesini doldurur.
-    private void RefreshAtamaBekleyenler(List<Mekan> aktifMekanlar)
-    {
-        AtamaBekleyenler.Clear();
-
-        // 1) Atanmamış duvarlar (her kat / oda)
-        foreach (var kat in Proje.Katlar)
-            foreach (var m in kat.Mekanlar)
-                foreach (var b in m.Bolmeler.Where(b => b.YapiElemani == null))
-                    AtamaBekleyenler.Add(new AtamaBekleyenSatiri(
-                        "🧱", "#E67E22", "Duvar", kat.KatNo, m, b,
-                        $"{m.Ad} — {(string.IsNullOrWhiteSpace(b.Ad) ? "Duvar" : b.Ad)} · {b.Alan:F1} m²",
-                        $"Kat {kat.KatNo} · {(b.IsDisCephe ? "dış cephe" : "iç/komşu")}"));
-
-        // 2) Döşeme / tavan atanmamış mekanlar
-        foreach (var kat in Proje.Katlar)
-            foreach (var m in kat.Mekanlar.Where(aktifMekanlar.Contains))
-            {
-                if (m.ZeminYapiElemani?.Tip != YapiElemaniTipi.Doseme)
-                    AtamaBekleyenler.Add(new AtamaBekleyenSatiri(
-                        "🔻", "#E67E22", "Döşeme", kat.KatNo, m, null,
-                        $"{m.Ad} — döşeme atanmamış", $"Kat {kat.KatNo}"));
-                if (m.TavanYapiElemani == null)
-                    AtamaBekleyenler.Add(new AtamaBekleyenSatiri(
-                        "🔺", "#E67E22", "Tavan", kat.KatNo, m, null,
-                        $"{m.Ad} — tavan atanmamış", $"Kat {kat.KatNo}"));
-            }
-
-        // 3) Bağımsız bölüme atanmamış mekanlar
-        foreach (var kat in Proje.Katlar)
-            foreach (var m in kat.Mekanlar.Where(x => aktifMekanlar.Contains(x) && x.BagimsizBolumId == null))
-                AtamaBekleyenler.Add(new AtamaBekleyenSatiri(
-                    "🏷", "#F39C12", "Bağımsız Bölüm", kat.KatNo, m, null,
-                    $"{m.Ad} — bağımsız bölüm yok", $"Kat {kat.KatNo}"));
-
-        // 4) Kaynak/Alıcı sınıfı atanmamış mekanlar
-        foreach (var kat in Proje.Katlar)
-            foreach (var m in kat.Mekanlar.Where(x => aktifMekanlar.Contains(x) &&
-                         string.IsNullOrWhiteSpace(x.KaynakDerecesi) && string.IsNullOrWhiteSpace(x.AliciSinifi)))
-                AtamaBekleyenler.Add(new AtamaBekleyenSatiri(
-                    "⚖", "#F1C40F", "Sınıf", kat.KatNo, m, null,
-                    $"{m.Ad} — kaynak/alıcı sınıfı yok", $"Kat {kat.KatNo}"));
-
-        OnPropertyChanged(nameof(AtamaBekleyenVarMi));
     }
 
     [RelayCommand]
@@ -3138,10 +2652,10 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         foreach (var k in Proje.Katlar)
         {
             if (!k.BloklariGoster) continue;
-            double z = KatTabanZ(k);
             var off = k.OriginOffset;
             foreach (var m in k.Mekanlar)
             {
+                double z = m.TabanKotuOverrideM ?? KatTabanZ(k);
                 foreach (var b in m.Bolmeler)
                 {
                     double uz = Math.Sqrt(
@@ -3535,19 +3049,18 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         }
         RenderBackgroundSegments = bgSegs.Count > 0 ? bgSegs : null;
 
-        var aciklikSegs = new System.Collections.Generic.List<(Kst.Acoustics.Core.Geometry.Point3D, Kst.Acoustics.Core.Geometry.Point3D, bool)>();
+        var aciklikSegs = new List<(Kst.Acoustics.Core.Geometry.Point3D, Kst.Acoustics.Core.Geometry.Point3D, bool, BpcAciklikTipi)>();
         foreach (var kat in Katlar.Where(k => k.BloklariGoster))
         {
-            double z = KatTabanZ(kat);
             var off = kat.OriginOffset;
-            foreach (var aciklik in kat.Mekanlar
-                         .SelectMany(m => m.Bolmeler)
-                         .SelectMany(b => b.Acikliklar))
+            foreach (var oda in kat.Mekanlar)
+            foreach (var aciklik in oda.Bolmeler.SelectMany(b => b.Acikliklar))
             {
+                double z = (oda.TabanKotuOverrideM ?? KatTabanZ(kat)) + aciklik.EtkinEsikYuksekligiM;
                 aciklikSegs.Add((
                     new Kst.Acoustics.Core.Geometry.Point3D(aciklik.Baslangic.X + off.X, aciklik.Baslangic.Y + off.Y, z),
                     new Kst.Acoustics.Core.Geometry.Point3D(aciklik.Bitis.X + off.X, aciklik.Bitis.Y + off.Y, z),
-                    false));
+                    false, aciklik.Tip == BolmeAcikligiTipi.Kapi ? BpcAciklikTipi.Kapı : BpcAciklikTipi.Pencere));
             }
         }
         RenderAcikliklar = aciklikSegs.Count > 0 ? aciklikSegs : null;
@@ -3572,7 +3085,6 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         foreach (var mekan in kat.Mekanlar)
         {
             mekan.ZeminYapiElemani = doseme;
-            mekan.TavanYapiElemani = doseme;
         }
 
         GuncelleDogrulamaUyarisi();
@@ -3619,21 +3131,22 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
 
     public (Kst.Acoustics.Core.Geometry.Point3D Bas, Kst.Acoustics.Core.Geometry.Point3D Bit)? SeciliAciklikSegment =>
         SeciliAciklikPaneli != null && SeciliBolmePaneli != null
-            ? (ToWorldPoint(SeciliAciklikPaneli.Baslangic, SeciliBolmePaneli),
-               ToWorldPoint(SeciliAciklikPaneli.Bitis, SeciliBolmePaneli))
+            ? (ToWorldPoint(SeciliAciklikPaneli.Baslangic, SeciliBolmePaneli, SeciliAciklikPaneli.EtkinEsikYuksekligiM),
+               ToWorldPoint(SeciliAciklikPaneli.Bitis, SeciliBolmePaneli, SeciliAciklikPaneli.EtkinEsikYuksekligiM))
             : null;
 
-    private Kst.Acoustics.Core.Geometry.Point3D ToWorldPoint(Point2D p, Bolme bolme)
+    private Kst.Acoustics.Core.Geometry.Point3D ToWorldPoint(Point2D p, Bolme bolme, double esik = 0)
     {
         var kat = KatForBolme(bolme);
         var off = kat?.OriginOffset ?? new Point2D(0, 0);
-        var z = KatTabanZ(kat);
-        return new Kst.Acoustics.Core.Geometry.Point3D(p.X + off.X, p.Y + off.Y, z);
+        var z = bolme.KaynakMekan?.TabanKotuOverrideM ?? KatTabanZ(kat);
+        return new Kst.Acoustics.Core.Geometry.Point3D(p.X + off.X, p.Y + off.Y, z + esik);
     }
 
     private double KatTabanZ(Kat? hedef)
     {
         if (hedef == null) return 0;
+        if (hedef.TabanKotuM is double kot) return kot;
 
         double z = 0;
         foreach (var kat in Katlar.AsEnumerable().Reverse())
@@ -3810,6 +3323,8 @@ public sealed class AtamaBekleyenSatiri
     public Bolme? Bolme { get; }
     public string Baslik { get; }
     public string Ozet { get; }
+    public BolmeAcikligi? Aciklik { get; init; }
+    public KontrolHedefi Hedef { get; init; }
 
     public AtamaBekleyenSatiri(string ikon, string renk, string tur, int katNo,
         Mekan? mekan, Bolme? bolme, string baslik, string ozet)
@@ -3855,6 +3370,25 @@ public class SonucSatiriViewModel
     public double? DisGurultuDb { get; set; }
     public double? IcGurultuDb { get; set; }
     public double? IcHedefDb { get; set; }
+    public bool IcGurultuKarariVerilebilir { get; set; }
+    public string IcGurultuKosullari { get; set; } = "";
+    public string KaynakAliciEtiketi => HesapTuru == "Cephe" ? $"Dış ortam → {Mekan}"
+        : IlgiliBolme?.KaynakMekan is { } kaynak && IlgiliBolme.AliciMekan is { } alici
+            ? $"{kaynak.Ad} → {alici.Ad}" : Mekan;
+    public string OlcutEtiketi => HesapTuru == "Çınlama" ? "T" :
+        Birim.Replace("dBA", "").Replace("dB", "").Trim();
+    private string SonucBirimi => HesapTuru == "Çınlama" ? "s" : HesapTuru == "Tesisat" ? "dBA" : "dB";
+    public string LimitEtiketi => double.IsFinite(Limit) && Limit > 0
+        ? $"{(HesapTuru is "Çınlama" or "Darbe" or "Tesisat" ? "≤" : "≥")} {Limit:0.##} {SonucBirimi}" : "—";
+    public string MarjEtiketi => !VeriEksik && double.IsFinite(MarjDb) ? $"{MarjDb:+0.##;-0.##;0} {SonucBirimi}" : "—";
+    public bool CepheMi => HesapTuru == "Cephe";
+    public string CepheYalitimOzeti => Deger > 0 && Limit > 0
+        ? $"Yalıtım {Deger:0.#} dB · sınır ≥ {Limit:0.#} dB · marj {Deger - Limit:+0.#;-0.#;0} dB"
+        : "Yalıtım marjı belirlenemedi";
+    public string CepheIcGurultuOzeti => IcGurultuDb is { } ic && IcHedefDb is { } hedef
+        ? $"İç düzey {ic:0.#} dBA · hedef ≤ {hedef:0.#} dBA · " + (IcGurultuKarariVerilebilir
+            ? $"marj {hedef - ic:+0.#;-0.#;0} dB" : $"karar verilemiyor. {IcGurultuKosullari}")
+        : $"İç gürültü marjı belirlenemedi. {IcGurultuKosullari}";
     public double? D2mNt50Db { get; set; }
     public string SpektrumKaynak { get; set; } = "";
     public int GuvenPuani { get; set; }
@@ -3892,7 +3426,8 @@ public class SonucSatiriViewModel
     private double DeltaEsigi => HesapTuru == "Çınlama" ? 0.05 : 0.5;
 
     // "42.3 ± 2.0" formatı
-    public string DegerBelirsizlik => $"{Deger:F1} ± {Belirsizlik:F1}";
+    public string DegerBelirsizlik => !double.IsFinite(Deger) || (VeriEksik && Deger == 0)
+        ? "—" : Belirsizlik > 0 ? $"{Deger:0.##} ± {Belirsizlik:0.#} {SonucBirimi}" : $"{Deger:0.##} {SonucBirimi}";
     public string DisGurultuEtiketi => DisGurultuDb is { } d ? $"{d:F0} dBA" : "";
     public string IcGurultuEtiketi => IcGurultuDb is { } ic && IcHedefDb is { } hedef
         ? $"{ic:F1} / {hedef:F0} dBA"
@@ -4130,7 +3665,8 @@ public class RaporSatiriViewModel : CommunityToolkit.Mvvm.ComponentModel.Observa
             AkustikRaporSonucTuru.HavaSesi => "Hava",
             AkustikRaporSonucTuru.DisCephe => "Cephe",
             AkustikRaporSonucTuru.DarbeSesi => "Darbe",
-            AkustikRaporSonucTuru.TesisatSurekli or AkustikRaporSonucTuru.TesisatKesikli => "Tesisat",
+            AkustikRaporSonucTuru.TesisatSurekli => "Sürekli tesisat",
+            AkustikRaporSonucTuru.TesisatKesikli => "Kesikli tesisat",
             AkustikRaporSonucTuru.Reverberasyon => "Çınlama",
             _ => s.SonucTuruEtiketi,
         };
@@ -4197,6 +3733,7 @@ public class DogrulamaSatiri
     public int Sayi { get; }
     public bool KritikMi { get; }
     public string Seviye => KritikMi ? "Kritik" : "Uyarı";
+    public AtamaBekleyenSatiri? Hedef { get; init; }
     public string Etiket => $"{Sayi}";
 
     public DogrulamaSatiri(string ikon, string renk, string aciklama, int sayi, bool kritikMi = false)
@@ -4252,7 +3789,7 @@ public class EtkiliYolGorunumu
             double tau = Math.Pow(10, -p.Rij / 10.0);
             yield return new EtkiliYolGorunumu
             {
-                YolEtiketi = $"{p.YolTipi}-{p.Kenar}",
+                YolEtiketi = $"{p.YolTipi}-{p.KenarEtiketi}",
                 Rij        = p.Rij,
                 Kij        = p.Kij,
                 KaynakRw   = p.KaynakRw,

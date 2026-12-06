@@ -443,6 +443,7 @@ public sealed partial class ProjectWindowViewModel
             return;
         }
 
+        RememberGeometryChange();
         var tumTipler = mevcutPaneller.Concat(yeniPaneller)
             .Select(p => p.Tip)
             .Distinct()
@@ -525,67 +526,63 @@ public sealed partial class ProjectWindowViewModel
 
     public void PanelleriTemizle()
     {
+        if (PanelKonfigurasyon is null && !_workingSurfaces.Any(IsGeneratedPanelSurface)) return;
+        RememberGeometryChange();
         PanelKonfigurasyon = null;
         PanelListesi.Clear();
         SenkronizeYuzeyler();
     }
 
-    public void SeciliPanelleriGuncelle()
+    public void SeciliPanelleriGuncelle() => EditSelectedPanels(preview: false);
+
+    public void PreviewPanelEdit() => EditSelectedPanels(preview: true);
+
+    private void EditSelectedPanels(bool preview)
     {
-        var secililer = PanelListesi.Where(p => p.IsSelected).ToList();
-        if (!secililer.Any()) return;
-
-        bool degisiklikVar = false;
-        var aciDelta = SeciliPanellerAciDegeri;
-        var hedefler = GetPanelUpdateTargets(secililer);
-        foreach (var panel in hedefler)
+        var selected = PanelListesi.Where(p => p.IsSelected).ToList();
+        if (selected.Count == 0 || PanelKonfigurasyon is null) return;
+        var targetIds = GetPanelUpdateTargets(selected).Select(p => p.Id).ToHashSet();
+        var config = preview ? ClonePanelConfiguration(PanelKonfigurasyon)! : PanelKonfigurasyon;
+        var targets = config.Paneller.Where(p => targetIds.Contains(p.Id)).ToList();
+        if (targets.All(p => Math.Abs(SeciliPanellerAciDegeri) <= 0.001 &&
+            Math.Abs(p.SarkmaCikmaM - SeciliPanellerSarkmaDegeri) <= 0.001)) return;
+        if (!preview) RememberGeometryChange();
+        foreach (var panel in targets)
         {
-            var nextAngle = panel.Tip switch
-            {
-                PanelTipi.DuvarSol => panel.AciDerece - aciDelta,
-                PanelTipi.DuvarSag => panel.AciDerece + aciDelta,
-                _ => panel.AciDerece + aciDelta
-            };
-
-            if (Math.Abs(panel.AciDerece - nextAngle) > 0.001 ||
-                Math.Abs(panel.SarkmaCikmaM - SeciliPanellerSarkmaDegeri) > 0.001)
-            {
-                panel.AciDerece = nextAngle;
-                ApplyPanelSarkmaDelta(panel, SeciliPanellerSarkmaDegeri - panel.SarkmaCikmaM);
-                panel.SarkmaCikmaM = SeciliPanellerSarkmaDegeri;
-                PanelListesi.FirstOrDefault(r => r.Panel == panel)?.UpdateDisplay();
-                degisiklikVar = true;
-            }
+            panel.AciDerece += panel.Tip == PanelTipi.DuvarSol ? -SeciliPanellerAciDegeri : SeciliPanellerAciDegeri;
+            ApplyPanelSarkmaDelta(panel, SeciliPanellerSarkmaDegeri - panel.SarkmaCikmaM);
+            panel.SarkmaCikmaM = SeciliPanellerSarkmaDegeri;
+            if (!preview) PanelListesi.FirstOrDefault(r => r.Panel == panel)?.UpdateDisplay();
         }
-
-        if (degisiklikVar)
+        if (preview)
         {
-            SenkronizeYuzeyler();
+            var bounds = PanelYerlesimServisi.BoyutlariHesapla(GetPanelHostSurfaces(), config.SahneOnuYuzeyId, _project.Unit);
+            var modified = PanelYerlesimServisi.PanelleriYuzeyeAktar(targets, 1, bounds)
+                .ToDictionary(s => s.GeneratedPanelId!.Value);
+            ShowGeometryPreview(_workingSurfaces.Select(s => s.GeneratedPanelId is { } id && modified.TryGetValue(id, out var m)
+                ? m with { Id = s.Id } : s).ToArray());
         }
+        else SenkronizeYuzeyler();
     }
 
     private void SenkronizeYuzeyler()
     {
-        // 1. Önce _workingSurfaces içinden eski panelleri temizle
-        var panelLayerNames = new[] { "TAVAN-PANEL", "DUVAR-PANEL-SOL", "DUVAR-PANEL-SAG" };
-        _workingSurfaces.RemoveAll(s => panelLayerNames.Contains(s.Category.ToUpperInvariant()));
-
-        // Kategoriler değişeceği için CategoryNodes vs güncellenmeli.
-        // Ancak biz NotifySurfacesChanged dediğimizde bu otomatik güncellenmiyor olabilir. ProjectWindowViewModel içinde
-        // CategoryNodes sadece constructor'da oluşturulmuş. 
-        // Eğer kategori ağacını da güncellemek istiyorsak, CategoryNodes'i yeniden oluşturmalıyız.
-
-        // 2. Yeni panelleri ekle
-        if (PanelKonfigurasyon != null && PanelKonfigurasyon.Paneller.Any())
+        var previousIds = _workingSurfaces.Where(IsGeneratedPanelSurface)
+            .ToDictionary(s => s.GeneratedPanelId!.Value, s => s.Id);
+        var nextId = _workingSurfaces.Select(s => s.Id).DefaultIfEmpty(0).Max() + 1;
+        _workingSurfaces.RemoveAll(s => IsGeneratedPanelSurface(s));
+        if (PanelKonfigurasyon is { Paneller.Count: > 0 } config)
         {
-            var boyutlar = PanelYerlesimServisi.BoyutlariHesapla(
-                GetPanelHostSurfaces(), PanelKonfigurasyon.SahneOnuYuzeyId, _project.Unit);
-            int maxId = _workingSurfaces.Any() ? _workingSurfaces.Max(s => s.Id) : 0;
-            var yeniYuzeyler = PanelYerlesimServisi.PanelleriYuzeyeAktar(PanelKonfigurasyon.Paneller, maxId + 1, boyutlar);
-            _workingSurfaces.AddRange(yeniYuzeyler);
+            var bounds = PanelYerlesimServisi.BoyutlariHesapla(_workingSurfaces, config.SahneOnuYuzeyId, _project.Unit);
+            foreach (var surface in PanelYerlesimServisi.PanelleriYuzeyeAktar(config.Paneller, 1, bounds))
+            {
+                var id = previousIds.TryGetValue(surface.GeneratedPanelId!.Value, out var previous) ? previous : nextId++;
+                _workingSurfaces.Add(surface with { Id = id });
+            }
         }
 
         RebuildCategoryNodes();
+        RebuildSurfaceMaterialRows();
         RefreshLightTracingOptions();
         MarkDirty();
         NotifySurfacesChanged();
@@ -609,8 +606,11 @@ public sealed partial class ProjectWindowViewModel
         panel.Vertices = panel.Vertices.Select(v => new Point3D(v.X + dx, v.Y, v.Z + dz)).ToList();
     }
 
+    private readonly Dictionary<Guid, (IReadOnlyList<Point3D> Vertices, double DropMeters)> _initialPanelVertices = new();
+
     private void AddPanelRow(AcousticPanel panel)
     {
+        _initialPanelVertices.TryAdd(panel.Id, (panel.Vertices.ToArray(), panel.SarkmaCikmaM));
         var row = new PanelSatirViewModel(panel);
         row.PropertyChanged += PanelRow_PropertyChanged;
         PanelListesi.Add(row);
@@ -643,9 +643,7 @@ public sealed partial class ProjectWindowViewModel
 
     private int? GetPanelSurfaceId(PanelSatirViewModel row)
     {
-        return _workingSurfaces.FirstOrDefault(s =>
-            s.Category.Equals(row.LayerName, StringComparison.OrdinalIgnoreCase) &&
-            s.Name.Equals(row.Etiket, StringComparison.OrdinalIgnoreCase))?.Id;
+        return _workingSurfaces.FirstOrDefault(s => s.GeneratedPanelId == row.Panel.Id)?.Id;
     }
 
     private void SyncPanelRowsFromSelectedSurfaceIds(IReadOnlyList<int> selectedIds)
@@ -717,24 +715,12 @@ public sealed partial class ProjectWindowViewModel
             .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // Sadece yeni kategori düğümlerini ekle, varolanların referansını koru
-        var currentNodes = CategoryNodes.ToList();
+        var currentNodes = CategoryNodes.ToDictionary(n => n.Name, StringComparer.OrdinalIgnoreCase);
         var newNodes = new List<CategoryNodeViewModel>();
-
         foreach (var g in grouped)
         {
             var surfaces = g.Select(s => new SurfaceNodeViewModel(s.Id, s.Name, SelectSurfaceById));
-            var existingNode = currentNodes.FirstOrDefault(n => string.Equals(n.Name, g.Key, StringComparison.OrdinalIgnoreCase));
-            
-            if (existingNode != null)
-            {
-                // Aslında mevcut node'un Surfaces listesi immutable. Eğer değiştiremeyeceksek yeni node yaratmalıyız.
-                // Property'si CategoryNodes read-only.
-                // Değiştirebilmek için CategoryNodes'u ObservableCollection yapmalıyız.
-                // Ancak ProjectWindowViewModel içinde CategoryNodes IReadOnlyList.
-                // O yüzden bunu yapabilmek için IReadOnlyList referansını yenileyebiliriz.
-            }
-            
+            currentNodes.TryGetValue(g.Key, out var existingNode);
             var node = new CategoryNodeViewModel(g.Key, surfaces);
             if (existingNode != null)
             {
@@ -753,27 +739,23 @@ public sealed partial class ProjectWindowViewModel
         CategoryNodes = newNodes;
         OnPropertyChanged(nameof(CategoryNodes));
 
-        // Material rows'u güncelle
-        // Eksik kategoriler için yeni CategoryMaterialViewModel ekle, fazlaları sil
-        var existingMatCategories = CategoryMaterialRows.Select(r => r.Category).ToList();
-        var newCategories = newNodes.Select(n => n.Name).ToList();
-
-        foreach (var toRemove in existingMatCategories.Except(newCategories).ToList())
+        var counts = newNodes.ToDictionary(n => n.Name, n => n.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var row in CategoryMaterialRows.ToArray())
         {
-            var row = CategoryMaterialRows.First(r => r.Category == toRemove);
-            CategoryMaterialRows.Remove(row);
+            if (counts.TryGetValue(row.Category, out var count)) row.SurfCount = count;
+            else CategoryMaterialRows.Remove(row);
         }
-
-        foreach (var toAdd in newCategories.Except(existingMatCategories).ToList())
+        var known = CategoryMaterialRows.Select(r => r.Category).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in newNodes.Where(n => !known.Contains(n.Name)))
         {
-            var node = newNodes.First(n => n.Name == toAdd);
             _project.CategoryMaterials.TryGetValue(node.Name, out var matId);
             var resolved = matId is not null ? MaterialDatabase.Instance.FindById(matId) : null;
             var material = resolved ?? MaterialLibrary.Default;
             var row = new CategoryMaterialViewModel(
                 node.Name, node.Count, material,
-                unresolvedMaterialId: matId is not null && resolved is null ? matId : null);
-            row.PropertyChanged += (_, _) => RefreshMaterialStatus();
+                unresolvedMaterialId: matId is not null && resolved is null ? matId : null,
+                explicitAssignment: matId is not null);
+            row.PropertyChanged += CategoryMaterialChanged;
             CategoryMaterialRows.Add(row);
         }
     }

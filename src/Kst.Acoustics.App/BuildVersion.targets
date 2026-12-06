@@ -1,0 +1,76 @@
+<Project>
+  <PropertyGroup>
+    <!-- Keep the counter across clean, rebuild, and changes to the output path. -->
+    <Eye4ProBuildVersionFile Condition="'$(Eye4ProBuildVersionFile)' == ''">$(MSBuildProjectDirectory)/.eye4pro-build-version</Eye4ProBuildVersionFile>
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+
+  <UsingTask TaskName="AdvanceEye4ProBuildVersion"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <CounterFile ParameterType="System.String" Required="true" />
+      <ProductVersion ParameterType="System.String" Output="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.Diagnostics" />
+      <Using Namespace="System.Globalization" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Threading" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var counterPath = Path.GetFullPath(CounterFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(counterPath));
+
+        // A separate lock file stays in place while the counter is replaced atomically.
+        var wait = Stopwatch.StartNew();
+        FileStream counterLock;
+        while (true)
+        {
+            try
+            {
+                counterLock = new FileStream(counterPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                break;
+            }
+            catch (IOException) when (wait.Elapsed < TimeSpan.FromSeconds(30))
+            {
+                Thread.Sleep(50);
+            }
+        }
+
+        using (counterLock)
+        {
+            const int initialVersion = 100;
+            var previousVersion = initialVersion;
+            var hasCounter = File.Exists(counterPath);
+            if (hasCounter &&
+                (!int.TryParse(File.ReadAllText(counterPath).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out previousVersion) ||
+                 previousVersion < initialVersion))
+            {
+                Log.LogError("Invalid EYE4Pro build version counter: {0}", counterPath);
+                return false;
+            }
+
+            var nextVersion = checked(previousVersion + 1);
+            ProductVersion = (nextVersion / 100m).ToString("0.00", CultureInfo.InvariantCulture);
+            var pendingFile = counterPath + ".tmp";
+            File.WriteAllText(pendingFile, nextVersion.ToString(CultureInfo.InvariantCulture));
+            if (hasCounter)
+                File.Replace(pendingFile, counterPath, null);
+            else
+                File.Move(pendingFile, counterPath);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="SetEye4ProBuildVersion" BeforeTargets="GetAssemblyVersion"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(SkipCompilerExecution)' != 'true' and '$(GenerateAssemblyInfo)' == 'true'">
+    <AdvanceEye4ProBuildVersion CounterFile="$(Eye4ProBuildVersionFile)">
+      <Output TaskParameter="ProductVersion" PropertyName="InformationalVersion" />
+    </AdvanceEye4ProBuildVersion>
+    <PropertyGroup>
+      <FileVersion>$(InformationalVersion).0.0</FileVersion>
+    </PropertyGroup>
+  </Target>
+</Project>

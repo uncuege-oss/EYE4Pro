@@ -63,7 +63,7 @@ public class HesapGuvenilirlikServisi
             }
         }
 
-        if (bolme.YapiElemani.Tip != YapiElemaniTipi.Doseme)
+        if (!bolme.DarbeYolu)
             DegerlendirHavaSesiDetaylari(bolme, ref puan, uyarilar);
         else
             DegerlendirDarbeSesiDetaylari(bolme.YapiElemani, ref puan, uyarilar);

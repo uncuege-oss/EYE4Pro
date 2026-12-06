@@ -21,7 +21,7 @@ public record PerforationOpening(
 /// </summary>
 public class PerforatedLayer : AcousticLayer
 {
-    public const double MinOpenAreaRatio = 0.0001;
+    public const double MinOpenAreaRatio = 0.0;
     public const double MaxOpenAreaRatio = 0.99;
 
     /// <summary>
@@ -41,7 +41,28 @@ public class PerforatedLayer : AcousticLayer
 
     public HolePattern HolePattern { get; set; } = HolePattern.Square;
 
-    public IReadOnlyList<PerforationOpening>? CustomOpenings { get; set; }
+    private sealed record OpeningGeometry(IReadOnlyList<PerforationOpening> Source,
+        PerforationOpening[] Groups, double AreaRatio);
+    private volatile OpeningGeometry? _geometry;
+
+    public IReadOnlyList<PerforationOpening>? CustomOpenings
+    {
+        get => _geometry?.Source;
+        set
+        {
+            var source = value?.ToArray();
+            if (source is null)
+            {
+                _geometry = null;
+                return;
+            }
+            var groups = source.Where(o => o.AreaRatio > 0 && o.HydraulicDiameter > 0)
+                .GroupBy(o => (o.HydraulicDiameter, o.Circularity, o.AspectRatio))
+                .Select(g => g.First() with { AreaRatio = g.Sum(o => o.AreaRatio) })
+                .ToArray();
+            _geometry = new(Array.AsReadOnly(source), groups, groups.Sum(o => o.AreaRatio));
+        }
+    }
 
     public override TransferMatrix GetTransferMatrix(double frequency)
     {
@@ -50,9 +71,9 @@ public class PerforatedLayer : AcousticLayer
             return RigidSheet();
         }
 
-        if (CustomOpenings is { Count: > 0 })
+        if (_geometry is { Source.Count: > 0 } geometry)
         {
-            return GetCustomOpeningTransferMatrix(frequency);
+            return GetCustomOpeningTransferMatrix(frequency, geometry);
         }
 
         if (HoleDiameter <= 0 || OpenAreaRatio <= 0)
@@ -98,23 +119,18 @@ public class PerforatedLayer : AcousticLayer
         return frequency;
     }
 
-    private TransferMatrix GetCustomOpeningTransferMatrix(double frequency)
+    private TransferMatrix GetCustomOpeningTransferMatrix(double frequency, OpeningGeometry geometry)
     {
-        var openings = CustomOpenings?
-            .Where(o => o.AreaRatio > 0 && o.HydraulicDiameter > 0)
-            .ToArray() ?? [];
-        if (openings.Length == 0) return RigidSheet();
+        if (geometry.Groups.Length == 0) return RigidSheet();
 
         Complex admittance = Complex.Zero;
-        double totalSigma = ClampOpenAreaRatio(openings.Sum(o => o.AreaRatio));
-        foreach (var opening in openings)
+        foreach (var opening in geometry.Groups)
         {
-            double sigma = ClampOpenAreaRatio(opening.AreaRatio);
             double diameter = Math.Max(opening.HydraulicDiameter, 1e-6);
             var zi = CalculateOpeningImpedance(
                 frequency,
-                sigma,
-                totalSigma,
+                opening.AreaRatio,
+                geometry.AreaRatio,
                 diameter,
                 opening.Circularity,
                 opening.AspectRatio);
@@ -124,7 +140,7 @@ public class PerforatedLayer : AcousticLayer
             }
         }
 
-        if (!IsFinite(admittance) || admittance.Magnitude <= 1e-12)
+        if (!IsFinite(admittance) || admittance == Complex.Zero)
             return RigidSheet();
 
         var zp = Complex.One / admittance;
@@ -133,32 +149,26 @@ public class PerforatedLayer : AcousticLayer
 
     private (double OpenAreaRatio, double EffectiveLength)? EstimateEquivalentNeck(double frequency)
     {
-        if (CustomOpenings is { Count: > 0 })
+        if (_geometry is { Source.Count: > 0 } geometry)
         {
-            var openings = CustomOpenings
-                .Where(o => o.AreaRatio > 0 && o.HydraulicDiameter > 0)
-                .ToArray();
-            if (openings.Length == 0) return null;
-
-            double totalSigma = ClampOpenAreaRatio(openings.Sum(o => o.AreaRatio));
+            if (geometry.Groups.Length == 0) return null;
             double admittanceMassTerm = 0.0;
-            foreach (var opening in openings)
+            foreach (var opening in geometry.Groups)
             {
-                double openingSigma = ClampOpenAreaRatio(opening.AreaRatio);
                 double effectiveLength = EstimateOpeningEffectiveLength(
                     frequency,
-                    totalSigma,
+                    geometry.AreaRatio,
                     Math.Max(opening.HydraulicDiameter, 1e-6),
                     opening.Circularity,
                     opening.AspectRatio);
                 if (effectiveLength > 0 && double.IsFinite(effectiveLength))
                 {
-                    admittanceMassTerm += openingSigma / effectiveLength;
+                    admittanceMassTerm += opening.AreaRatio / effectiveLength;
                 }
             }
 
             if (admittanceMassTerm <= 0) return null;
-            return (totalSigma, totalSigma / admittanceMassTerm);
+            return (geometry.AreaRatio, geometry.AreaRatio / admittanceMassTerm);
         }
 
         if (HoleDiameter <= 0 || OpenAreaRatio <= 0)

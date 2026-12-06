@@ -903,7 +903,7 @@ public class YapiElemaniKutuphanesi
         {
             if (!OktavBantElemanServisi.TamOktavDarbeVerisiVar(eleman))
             {
-                double[] lnf = OktavBantElemanServisi.GetLnDizisi(eleman);
+                double[] lnf = OktavBantElemanServisi.CiplakDarbeDizisi(eleman);
                 eleman.L63  = Math.Round(lnf[0], 1);
                 eleman.L125 = Math.Round(lnf[1], 1);
                 eleman.L250 = Math.Round(lnf[2], 1);

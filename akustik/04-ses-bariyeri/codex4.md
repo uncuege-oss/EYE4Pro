@@ -25,14 +25,14 @@ Aktif kapsam:
 - Bina ön cephesinde otomatik alıcı grid
 - Noktasal, çok noktalı, çizgisel ve trafik kaynakları
 - Tek veya çoklu düz bariyer senaryosu
-- Bariyer yüksekliği, uzunluğu, kalınlığı, mesafesi, X kaydırması ve etkinlik durumu
+- Bariyer yüksekliği, uzunluğu, alt kotu, cephe mesafesi, merkez X ve etkinlik durumu. Kalınlık malzeme kaydında tutulur.
 - Bariyer malzeme kütüphanesi ve manuel/Excel malzeme girişi
 - 8 oktav bant hesabı: `63, 125, 250, 500, 1000, 2000, 4000, 8000 Hz`
 - Bariyersiz, bariyerli ve insertion loss sonuçları
 - `dB(A)` geniş bant sonuç
 - Cephe renk haritası, alıcı sonuç tablosu ve frekans tablosu
 - Orbit kamera, pan ve zoom destekli yazılım tabanlı 3B/izometrik önizleme
-- Basit PDF raporu ve Excel/CSV benzeri malzeme veri akışları
+- Çok sayfalı PDF, alıcı ve oktav CSV çıktısı, Excel malzeme tablosu ve ölçülmüş kaynak spektrumu aktarımı
 
 Kapsam dışı / ileri faz:
 - Resmi sertifikasyon veya ÇED hesabı
@@ -40,7 +40,6 @@ Kapsam dışı / ileri faz:
 - BEM/FEM veya tam dalga çözücü
 - Topografya, meteoroloji sınıfları, rüzgar ve sıcaklık gradyanı
 - Çok cepheli kentsel kanyon için tam ray tracing
-- Eski tek-bariyerli `.kstnb` dosyaları için otomatik migration
 
 ---
 
@@ -49,10 +48,8 @@ Kapsam dışı / ileri faz:
 - `X`: bina cephesi boyunca yatay eksen
 - `Y`: bina önünden kaynak yönüne mesafe ekseni
 - `Z`: yükseklik ekseni
-- Bina ön cephesi `Y = 0` düzlemindedir.
-- Bariyer bina önünde negatif `Y` tarafındadır.
-- Gürültü kaynakları bariyerin daha önünde, negatif `Y` tarafında yer alır.
-- Alıcılar bina ön cephesinde küçük cephe ofsetiyle konumlanır.
+- Ön cephe Y koordinatı `Building.CenterY` değeridir. Bariyerin dünya Y koordinatı `CenterY - DistanceFromBuilding`, alıcınınki `CenterY - FacadeReceiverOffset` olur.
+- Nokta ve çizgi kaynaklarının koordinatları dünyaya göredir. İki perde arasındaki kaynak yalnız alıcı yönünde kalan perdelerle etkileşir.
 - Alıcı grid tek satır/sütun durumunda merkezlenmelidir.
 - Kaynak, bariyer ve bina sıralaması doğrulanmalı; hatalı geometri uyarı üretmelidir.
 
@@ -66,7 +63,7 @@ Temel seviye yaklaşımı:
 
 Aktif bileşenler:
 - Geometrik yayılım
-- Atmosferik absorpsiyon
+- Standart basınçta ISO 9613-1 bant merkezi katsayılarıyla atmosferik absorpsiyon
 - Basitleştirilmiş zemin etkisi / ayar bağlı düzeltme
 - Bariyer kırınımı
 - Bariyer malzeme iletim yolu
@@ -74,7 +71,7 @@ Aktif bileşenler:
 - Sınırlı cephe-bariyer yansıma cezası
 
 Genel kurallar:
-- Spektrum tüm oktav bantlarda hesapta kullanılmalıdır.
+- Verilen ve desteklenen oktavlar hedef güce normalize edilir. Eksik bantlar boş kalır. Boş spektrumda toplam güç sekiz banda eşit enerjiyle dağılır.
 - `OverallLw`, kaynak spektrumunu enerji bazlı hedef toplam seviyeye normalize eder.
 - Çoklu kaynaklar aritmetik değil enerji toplamıyla birleşir.
 - A-ağırlıklama bant sonuçlarından enerji toplamıyla üretilir.
@@ -85,7 +82,7 @@ Genel kurallar:
 
 ## 5. Bariyer Kırınım ve İletim Kuralları
 
-- Kırınım hesabı üst, sol ve sağ kenar yollarını değerlendirir.
+- Kırınım üst, sol ve sağ kenarları ve yerden yüksek perdede alt kenarı değerlendirir. Her sonlu kenarın en kısa geçiş noktası hesaplanır.
 - Yol farkı:
   `delta = d1 + d2 - d0`
 - Fresnel sayısı:
@@ -100,20 +97,16 @@ Genel kurallar:
 
 ## 6. Çoklu Bariyer Kuralları
 
-- Projede `List<BarrierModel> Barriers` kullanılır; tekil `Barrier` artık aktif model değildir.
-- Her bariyerin adı, etkinlik durumu ve malzemesi vardır.
-- Son bariyer silinemez.
-- Her aktif bariyer bağımsız hesaplanır.
-- Alıcı/frekans bazında birincil bariyer, en yüksek `Abar` veren bariyerdir.
-- Çoklu bariyer kombinasyonu güncel olarak `Math.Max` ile yapılır.
-- Bu yaklaşım paralel/seri bariyerlerde tutucu mühendislik önizlemesidir; ISO 9613-2 toplam-delta seri kombinasyonu ayrı geliştirme konusudur.
-- Önizleme şimdilik örnek kırınım yolunu kaynağa en yakın bariyer üzerinden çizer.
+- Proje bir bariyer listesi içerir. Boş liste bariyersiz referans hesabına izin verir.
+- Ardışık perdelerin üst yolu görünür kenarlar üzerinden hesaplanır. Yan ve alt kaçaklarda etkili tek perde yaklaşımı kullanılır.
+- Malzeme iletimi bant bazındadır. Eksik TL verisinde kullanılan Rw tahmini uyarılarda gösterilir.
+- Seçili alıcı için çizilen yol, motorun o hesapta sakladığı temsilî kırınım yoludur. Hesaplanmamış alıcılar ayrı gösterilir.
 
 ---
 
 ## 7. Trafik ve Çizgisel Kaynak Kuralları
 
-- Çizgisel kaynaklar segmentlere bölünür; her segment katkısı enerji toplamıyla birleştirilir.
+- Çizgi gücü segmentlere paylaştırılır. Trafik emisyonu metre başına güç olarak uygulanır. Her segmentte geometrik yayılım analitik olarak bütünleştirilir. Sıfır debi ses katkısı üretmez.
 - Trafik kaynakları debi, ortalama hız ve ağır taşıt oranından oktav spektrumu üretir.
 - Trafik için seçilebilir önizleme profilleri:
   - CNOSSOS-EU benzeri
@@ -121,7 +114,7 @@ Genel kurallar:
   - NMPB Routes benzeri
 - Bu profiller resmi standart tabloları değildir; davranış trendi veren mühendislik önizleme modelleridir.
 - Trafik kaynağı seçiliyken manuel `OverallLw` alanı kullanıcı beklentisini bozmasın diye gizlenir; motor trafik parametrelerini esas alır.
-- Varsayılan trafik seviye ölçeği line-source motoruyla uyumlu olacak şekilde kalibre edilmiştir.
+- Hafif ve ağır taşıtların spektral ağırlıkları farklıdır. Profilin hız ve ağır taşıt oranına tepkisi mühendislik tahminidir.
 
 ---
 
@@ -143,7 +136,8 @@ Kurallar:
 - Yerleşik malzemelerde kaynak ve güven alanları dolu olmalıdır.
 - Kütüphane okuma/yazma hataları sessiz yutulmamalı; `LastError` veya durum mesajıyla görünür olmalıdır.
 - Excel şablonu 8 oktav `TL` ve `Alpha` değerleriyle round-trip yapabilmelidir.
-- Manuel malzeme eklemede tek `TL/Rw` değeri tüm bantlara uygulanabilir; ayrıntılı spektrum Excel ile girilebilir.
+- Genel Rw/NRC ve ayrıntılı bant girişi seçilebilir. Excel aktarımı başlıkları ve fiziksel sınırları denetler. Hatalı satır ve hücreler belirtilir.
+- Atanan malzemeler proje dosyasında saklanır. Eski tek bariyerli dosyalar açılışta dönüştürülür. Sürüm ve içerik kontrolleri tamamlanınca etkin proje değiştirilir.
 - Kullanıcı `.dwg` gibi yanlış çıktı uzantısı verirse sahte format üretilmemelidir.
 
 ---
@@ -158,7 +152,10 @@ Kurallar:
 - `NoiseSource.Type` değişimi `IsLineLike`, `IsTraffic`, `ShowManualLw` görünürlüklerini tetiklemelidir.
 - Numeric ve seçim değişiklikleri binding modele yazıldıktan sonra hesaplanmalıdır.
 - Aynı `Project` nesnesinin iç değeri değiştiğinde önizleme `SimulationRevision` ile yeniden çizilmelidir.
-- Geri düğmesi uygulamayı kapatmamalı; güvenli şekilde `LauncherWindow`'a dönmelidir.
+- Geri düğmesi modülü açan ekrana döner. Yeni, aç, geri ve kapat akışlarında kaydedilmemiş girdi korunur.
+- Plan araçları kaynakları, çizgi uçlarını ve bariyerleri taşır. Hızlı önizleme en çok 8 × 6 fiziksel alıcı kullanır. Tam hesap arka planda seçilen ızgarayı işler.
+- Tam çözümde çizgi adımı 2 m’den başlanarak gerektiğinde 1 ve 0,5 m’ye indirilir. Alıcıların bant, dB(A) ve iyileştirme sonuçları için yakınsama eşiği 0,2 dB’dir. Ek çalışma sınırına ulaşılırsa sonuç uyarıyla yayımlanır.
+- Beş hazır senaryo, geri al/yinele ve oturum içinde bariyer alternatiflerini karşılaştırma komutları vardır.
 - Görünür tüm metinler Türkçe olmalıdır.
 
 ---
@@ -167,10 +164,9 @@ Kurallar:
 
 - Önizleme harici 3B paket gerektirmez; Avalonia çizim primitifleri ve yazılım projeksiyonu kullanır.
 - Orbit, pan ve zoom desteklenir.
-- Trafik kaynağı nokta gibi değil, kalın yol bandı ve merkez/kenar çizgileriyle çizilir.
-- Çoklu bariyerler farklı renk paletiyle çizilir; devre dışı bariyerler gri tonlamada gösterilir.
+- Trafik ve çizgisel kaynaklar iki uçlarıyla gösterilir. Seçili eleman vurgulanır. Devre dışı elemanlar gri görünür.
 - Cephe alıcı hücreleri sonuç seviyesine göre renklendirilir.
-- Kaynak-alıcı görüş çizgisi ve örnek üst kenar kırınım yolu çizilebilir.
+- Harita ve lejant aynı ölçeği kullanır. Önce/sonra seviyeleri 30–80 dB(A), iyileştirme 0–15 dB aralığında renklendirilir. İyileştirmesi 2, 5 veya 10 dB altında kalan alıcılar işaretlenebilir.
 - Önizleme tam fiziksel ray tracing değildir; hesap geometrisini okunur kılan mühendislik görselidir.
 
 ---
@@ -190,7 +186,7 @@ Rapor içeriği:
 - Model sınırlamaları ve güvenilirlik uyarıları
 
 Mevcut PDF:
-- Ek bağımlılık gerektirmeyen minimal PDF üreticisidir.
+- Uygulamadaki SkiaSharp ile üretilen Türkçe çok sayfalı rapor, atanan malzemeleri, kaynak emisyonunu, çevre ayarlarını, tüm alıcıları ve oktav sonuçlarını taşır. PDF ve CSV güncel tam hesaptan üretilir.
 - Grafik ve cephe haritası içeren gelişmiş rapor şablonu ayrı geliştirme konusudur.
 
 ---
@@ -203,7 +199,7 @@ Mevcut PDF:
 - Düşük `TL` malzeme, kırınım hesabı iyi görünse bile toplam performansı sınırlamalıdır.
 - Trafik modeli resmi CNOSSOS/FHWA/NMPB değildir; raporda önizleme modeli olduğu belirtilmelidir.
 - Absorpsiyon katsayıları tam cephe yansıma/akustik ışın modeli yerine sınırlı ceza/bonus olarak kullanılır.
-- Eski tek-bariyerli proje dosyaları kırıcı model değişikliği nedeniyle otomatik açılmayabilir.
+- Proje ve kütüphane kayıtları atomik ve yedeklidir. Bilinmeyen şema sürümü proje açılışını durdurur.
 
 ---
 

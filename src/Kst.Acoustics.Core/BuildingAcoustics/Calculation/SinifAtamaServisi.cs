@@ -63,10 +63,18 @@ public class SinifAtamaServisi
     /// Yönetmelik limitleri sınıf parametreli olduğundan her sınıf için KontrolEt çalıştırılır.
     public ElemanSinifi SaglananSinif(BinaSinifi binaSinifi, Bolme bolme, double disGurultuLgag = 0)
     {
+        return EnIyiSinif(sinif => _uyum.KontrolEt(binaSinifi, sinif, bolme, disGurultuLgag));
+    }
+
+    private ElemanSinifi SaglananSinif(BinaProje proje, Bolme bolme) =>
+        EnIyiSinif(sinif => _uyum.KontrolEt(proje, bolme, performans: sinif));
+
+    private static ElemanSinifi EnIyiSinif(Func<AkustikPerformansSinifi, UyumDurumu> degerlendir)
+    {
         bool herhangiVeriVar = false;
         foreach (var sinif in Enum.GetValues<AkustikPerformansSinifi>())
         {
-            var durum = _uyum.KontrolEt(binaSinifi, sinif, bolme, disGurultuLgag);
+            var durum = degerlendir(sinif);
             if (durum == UyumDurumu.Gecti)
                 return new ElemanSinifi(sinif, SinifDisi: false, Belirlenemedi: false);
             if (durum == UyumDurumu.Kaldi)
@@ -119,12 +127,12 @@ public class SinifAtamaServisi
                     gruplar[AkustikOzellik.DisCepheHavaSesi].Add(
                         eksikCephe || birlesikSonucEksik
                             ? BelirlenemediSonucu()
-                            : SaglananSinif(proje.BinaSinifi, temsilci, proje.DisGurultuDb));
+                            : SaglananSinif(proje, temsilci));
                 }
 
                 foreach (var bolme in mekan.Bolmeler)
                 {
-                    if (haricTutulanBolmeIdleri?.Contains(bolme.Id) == true)
+                    if (bolme.AliciMekan?.Sinif == MekanSinifi.HesapDisi || haricTutulanBolmeIdleri?.Contains(bolme.Id) == true)
                         continue;
                     if (bolme.IsDisCephe)
                         continue; // oda-birleşik cephe yukarıda bir kez işlendi
@@ -135,7 +143,7 @@ public class SinifAtamaServisi
                         continue;
                     }
 
-                    var ozellik = bolme.YapiElemani.Tip == YapiElemaniTipi.Doseme
+                    var ozellik = bolme.DarbeYolu
                         ? AkustikOzellik.DarbeSesi
                         : AkustikOzellik.BolmeHavaSesi;
 
@@ -145,7 +153,7 @@ public class SinifAtamaServisi
                         continue;
                     }
 
-                    gruplar[ozellik].Add(SaglananSinif(proje.BinaSinifi, bolme, proje.DisGurultuDb));
+                    gruplar[ozellik].Add(SaglananSinif(proje, bolme));
                 }
             }
         }
@@ -153,11 +161,14 @@ public class SinifAtamaServisi
         // Darbe sesi: katlar arası darbe yolları geçici bölmelerle değerlendirilir (mekan.
         // Bolmeler'de yaşamazlar) — hesaplanmış sentetik döşeme bölmeleri paylaşılan Core
         // boru hattından üretilir (deterministik Id sayesinde hariç-tutma filtresi çalışır).
-        foreach (var dosemeBolmesi in new KatlarArasiDarbeYoluServisi().DegerlendirilmisDarbeBolmeleri(proje))
+        var katlarArasi = new KatlarArasiDarbeYoluServisi();
+        foreach (var dosemeBolmesi in katlarArasi.DegerlendirilmisDarbeBolmeleri(proje)
+            .Concat(katlarArasi.DegerlendirilmisHavaBolmeleri(proje)))
         {
             if (haricTutulanBolmeIdleri?.Contains(dosemeBolmesi.Id) == true)
                 continue;
-            gruplar[AkustikOzellik.DarbeSesi].Add(SaglananSinif(proje.BinaSinifi, dosemeBolmesi, proje.DisGurultuDb));
+            var ozellik = dosemeBolmesi.DarbeYolu ? AkustikOzellik.DarbeSesi : AkustikOzellik.BolmeHavaSesi;
+            gruplar[ozellik].Add(SaglananSinif(proje, dosemeBolmesi));
         }
 
         // Tesisat gürültüsü (EK-10 10.1/5-ç): beyan edilen düzey EK-5 sınırlarına karşı

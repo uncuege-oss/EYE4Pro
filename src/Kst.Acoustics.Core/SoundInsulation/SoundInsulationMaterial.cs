@@ -59,6 +59,8 @@ public class SoundInsulationMaterial
 
     public double GetSurfaceMass(double thickness) => Density * thickness;
 
+    public SoundInsulationMaterial Copy() => (SoundInsulationMaterial)MemberwiseClone();
+
     public double EstimateCriticalFrequency(double thickness)
     {
         if (thickness <= 0 || YoungModulus <= 0 || Density <= 0) return 0;

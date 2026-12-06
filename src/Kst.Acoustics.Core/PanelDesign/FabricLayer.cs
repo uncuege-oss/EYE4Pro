@@ -3,6 +3,8 @@ using System.Numerics;
 
 namespace Kst.Acoustics.Core.PanelDesign;
 
+public enum FabricMounting { Fixed, FreelySuspended }
+
 /// <summary>
 /// Represents a thin acoustically transparent backing fabric as a resistive sheet.
 /// </summary>
@@ -17,6 +19,8 @@ public class FabricLayer : AcousticLayer
     /// Surface density in kg/m². Used for the small mass reactance of thin fabrics.
     /// </summary>
     public double SurfaceDensity { get; set; } = 0.06;
+
+    public FabricMounting Mounting { get; set; } = FabricMounting.Fixed;
 
     public static void ApplySoundTex65(FabricLayer layer)
     {
@@ -46,7 +50,14 @@ public class FabricLayer : AcousticLayer
         double omega = 2 * Math.PI * frequency;
         double resistance = Math.Clamp(SpecificFlowResistance, 0.0, 100_000.0);
         double surfaceDensity = Math.Clamp(SurfaceDensity, 0.0, 5.0);
-        Complex impedance = resistance + Complex.ImaginaryOne * omega * surfaceDensity;
+        // A fixed backing dissipates by through-flow. In a freely suspended
+        // textile through-flow and motion of the fabric are parallel paths (Pieren, 2012).
+        Complex impedance = resistance;
+        if (Mounting == FabricMounting.FreelySuspended)
+        {
+            var mass = Complex.ImaginaryOne * omega * surfaceDensity;
+            impedance = resistance > 0 ? resistance * mass / (resistance + mass) : Complex.Zero;
+        }
 
         return new TransferMatrix(1, impedance, 0, 1);
     }

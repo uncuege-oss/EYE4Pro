@@ -131,7 +131,10 @@
                     <Button Classes="primaryAction" Click="SalonYukleButton_OnClick" Content="Salon Yükle"
                             ToolTip.Tip="M51 Salon Tasarla çıktısını (.e4salon.json) yükle"/>
                 </StackPanel>
-                <Button Grid.Column="3" Classes="primaryAction" Click="OpenProjectButton_OnClick" Content="Proje Aç"/>
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="3">
+                    <Button Classes="primaryAction" Click="OpenProjectButton_OnClick" Content="Proje Aç"/>
+                    <Button Classes="primaryAction" Click="RecentProjects_OnClick" Content="Son projeler"/>
+                </StackPanel>
                 <Button Grid.Column="4" Classes="primaryAction" Click="SaveProjectButton_OnClick" Content="Kaydet"/>
                 <Button Grid.Column="5" Click="StartProjectButton_OnClick"
                         IsEnabled="{Binding CanStartProject}"
@@ -223,6 +226,7 @@
                 </Border>
                 <!-- Sızdırmazlık -->
                 <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button Classes="primaryAction" Content="Model kontrolü" Click="ReviewModel_OnClick" IsEnabled="{Binding CanStartProject}"/>
                     <Button Classes="primaryAction" Click="RunLeakTestButton_OnClick"
                             Background="#A96200" Foreground="White"
                             Content="Sızdırmazlık&#x0a;Testi"/>

@@ -30,10 +30,7 @@ public sealed class KatlarArasiDarbeYoluServisi
             kaynakMekan.ZeminYapiElemani?.Tip != YapiElemaniTipi.Doseme || kaynakMekan.Poligon.Count < 3)
             return Array.Empty<KatlarArasiDarbeYolu>();
 
-        var aliciKat = katlar
-            .Where(k => k.KatNo < kaynakKat.KatNo)
-            .OrderByDescending(k => k.KatNo)
-            .FirstOrDefault();
+        var aliciKat = KomsuKat(katlar, kaynakKat, asagi: true);
 
         if (aliciKat == null)
             return Array.Empty<KatlarArasiDarbeYolu>();
@@ -68,6 +65,16 @@ public sealed class KatlarArasiDarbeYoluServisi
         double minimumOrtakAlanM2 = 0.5)
         => BulAltMekanlar(katlar, kaynakKat, kaynakMekan, minimumOrtakAlanM2).FirstOrDefault();
 
+    internal static Kat? KomsuKat(IReadOnlyList<Kat> katlar, Kat kaynak, bool asagi)
+    {
+        // Eski ve henüz M50'ye bağlanmamış belgelerde KatNo aşağıdan yukarı artar.
+        if (kaynak.TabanKotuM is not { } z)
+            return katlar.Where(k => k.TabanKotuM == null && (asagi ? k.KatNo < kaynak.KatNo : k.KatNo > kaynak.KatNo))
+                .OrderBy(k => Math.Abs((long)k.KatNo - kaynak.KatNo)).FirstOrDefault();
+        return katlar.Where(k => k.TabanKotuM is { } h && (asagi ? h < z : h > z))
+            .OrderBy(k => Math.Abs(k.TabanKotuM!.Value - z)).FirstOrDefault();
+    }
+
     /// Darbe yolu için DETERMİNİSTİK sentetik bölme kimliği. Darbe değerlendirmesi geçici
     /// (mekan.Bolmeler'de yaşamayan) Bolme nesneleri üzerinden yapılır; "Rapora Dahil"
     /// filtresi ve rapor yeniden üretimi arasında aynı yolun aynı Id'yi alması için Id
@@ -92,39 +99,61 @@ public sealed class KatlarArasiDarbeYoluServisi
         var darbeServisi = new DarbeSesiHesapServisi();
         var sonuclar = new List<Bolme>();
 
-        foreach (var kat in proje.Katlar)
+        foreach (var yol in KapaliDosemeYollari(proje))
         {
-            foreach (var mekan in kat.Mekanlar)
-            {
-                if (mekan.Sinif == MekanSinifi.HesapDisi)
-                    continue;
-
-                foreach (var yol in BulAltMekanlar(proje.Katlar, kat, mekan))
-                {
-                    if (DuseyMekanBirlesimServisi.AyniBirlesimdeAcik(
-                            proje,
-                            yol.AliciKat.KatNo, yol.AliciMekan.Id,
-                            yol.KaynakKat.KatNo, yol.KaynakMekan.Id))
-                        continue;
-
-                    var dosemeBolmesi = new Bolme
-                    {
-                        Id = DarbeYoluId(yol.KaynakMekan.Id, yol.AliciMekan.Id),
-                        Ad = $"Döşeme ({yol.KaynakMekan.Ad} → {yol.AliciMekan.Ad})",
-                        Alan = Math.Max(yol.OrtusenAlan, 0.01),
-                        YapiElemani = yol.Doseme,
-                        KaynakMekan = yol.KaynakMekan,
-                        AliciMekan = yol.AliciMekan
-                    };
-                    dosemeBolmesi.ApparentLnw = darbeServisi.HesaplaApparentLnw(dosemeBolmesi);
-                    dosemeBolmesi.ApparentLnTw = darbeServisi.HesaplaApparentLnTw(dosemeBolmesi);
-                    sonuclar.Add(dosemeBolmesi);
-                }
-            }
+            var bolme = DosemeBolmesi(yol, hava: false, ters: false);
+            bolme.ApparentLnw = darbeServisi.HesaplaApparentLnw(bolme);
+            bolme.ApparentLnTw = darbeServisi.HesaplaApparentLnTw(bolme);
+            darbeServisi.HesaplaOktavApparentLn(bolme);
+            sonuclar.Add(bolme);
         }
-
         return sonuclar;
     }
+
+    /// Ara döşemede hava iki yönde geçer. Her yönün alıcı hacmi, sınıfı ve sonucu ayrıdır.
+    public IReadOnlyList<Bolme> DegerlendirilmisHavaBolmeleri(BinaProje proje)
+    {
+        var hava = new HavaSesiHesapServisi();
+        var sonuclar = new List<Bolme>();
+        foreach (var yol in KapaliDosemeYollari(proje))
+        foreach (bool ters in new[] { false, true })
+        {
+            var bolme = DosemeBolmesi(yol, hava: true, ters);
+            hava.HesaplaUcuncuOktavApparentR(bolme);
+            hava.HesaplaDntw(bolme);
+            hava.HesaplaOktavApparentR(bolme);
+            sonuclar.Add(bolme);
+        }
+        return sonuclar;
+    }
+
+    private IEnumerable<KatlarArasiDarbeYolu> KapaliDosemeYollari(BinaProje proje)
+    {
+        foreach (var kat in proje.Katlar)
+        foreach (var mekan in kat.Mekanlar)
+        foreach (var yol in BulAltMekanlar(proje.Katlar, kat, mekan))
+            if (!DuseyMekanBirlesimServisi.AyniBirlesimdeAcik(proje,
+                    yol.AliciKat.KatNo, yol.AliciMekan.Id, yol.KaynakKat.KatNo, yol.KaynakMekan.Id))
+                yield return yol;
+    }
+
+    private static Bolme DosemeBolmesi(KatlarArasiDarbeYolu yol, bool hava, bool ters)
+    {
+        var kaynak = ters ? yol.AliciMekan : yol.KaynakMekan;
+        var alici = ters ? yol.KaynakMekan : yol.AliciMekan;
+        var id = DarbeYoluId(kaynak.Id, alici.Id);
+        if (hava) id = DarbeYoluId(id, YatayHavaKimlikAlani);
+        return new Bolme
+        {
+            Id = id, Ad = $"Döşeme ({kaynak.Ad} → {alici.Ad})", Alan = yol.OrtusenAlan,
+            YapiElemani = yol.Doseme, KaynakMekan = kaynak, AliciMekan = alici,
+            YatayHavaYolu = hava, YatayDosemeSahibi = yol.KaynakMekan,
+            KaynakKatOfset = (ters ? yol.AliciKat : yol.KaynakKat).OriginOffset,
+            AliciKatOfset = (ters ? yol.KaynakKat : yol.AliciKat).OriginOffset
+        };
+    }
+
+    private static readonly Guid YatayHavaKimlikAlani = new("b312479f-73f5-4aad-88ef-846bb778c172");
 
     private static List<Point2D> OffsetPoligon(List<Point2D> poligon, Point2D offset) =>
         poligon.Select(p => new Point2D(p.X + offset.X, p.Y + offset.Y)).ToList();

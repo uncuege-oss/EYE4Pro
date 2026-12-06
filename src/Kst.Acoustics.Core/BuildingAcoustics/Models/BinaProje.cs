@@ -59,6 +59,8 @@ public class BinaProje
     /// Boş bırakılırsa Lgag/Lden değerinden normalize trafik spektrumu üretilir.
     /// </summary>
     public List<double> DisGurultuThirdOctave { get; set; } = new();
+    public DisSpektrumDonemi DisGurultuDonemi { get; set; } = DisSpektrumDonemi.Lgag;
+    public DisSpektrumAgirligi DisGurultuAgirligi { get; set; } = DisSpektrumAgirligi.A;
     /// Dış gürültü spektrumunun izlenebilir kökeni. Eski projelerde Belirsiz kalır;
     /// bu durum ölçüm kadar güvenilir kabul edilmez.
     public SpektrumVeriKaynagi DisGurultuSpektrumKaynagi { get; set; } = SpektrumVeriKaynagi.Belirsiz;

@@ -7,6 +7,15 @@
              x:Class="Kst.Acoustics.App.BuildingAcoustics.Views.SonuclarPanel"
              x:DataType="vm:BinaProjesiViewModel">
 
+    <UserControl.Styles>
+        <Style Selector="DataGridColumnHeader">
+            <Setter Property="Foreground" Value="#DCF0FF"/>
+            <Setter Property="Background" Value="#203244"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="6,3"/>
+        </Style>
+    </UserControl.Styles>
     <Grid RowDefinitions="Auto, Auto, Auto, Auto, *">
 
         <!-- Doğrulama uyarı bandı — atanmamış bölme varsa göster -->
@@ -150,7 +159,7 @@
                 </ControlTemplate>
             </GridSplitter.Template>
         </GridSplitter>
-        <DataGrid x:Name="SonucDataGrid" Grid.Column="0" MinHeight="130"
+        <DataGrid x:Name="SonucDataGrid" HeadersVisibility="Column" ColumnHeaderHeight="29" Grid.Column="0" MinHeight="130"
                   SelectedItem="{Binding SeciliSonucSatiri}"
                   AutoGenerateColumns="False"
                   CanUserResizeColumns="True"
@@ -159,7 +168,9 @@
                   Background="Transparent" IsReadOnly="True">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Kat"   Binding="{ReflectionBinding KatAdi}" Width="90"/>
-                <DataGridTextColumn Header="Mekan" Binding="{ReflectionBinding Mekan}" Width="120"/>
+                <DataGridTextColumn Header="Kaynak → alıcı / mekan" Binding="{ReflectionBinding KaynakAliciEtiketi}" Width="175"/>
+                <DataGridTextColumn Header="Bağımsız bölüm" Binding="{ReflectionBinding BagimsizBolum}" Width="125"/>
+                <DataGridTextColumn Header="Ölçüt" Binding="{ReflectionBinding OlcutEtiketi}" Width="95"/>
                 <DataGridTemplateColumn Header="Tür" Width="64">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="vm:SonucSatiriViewModel">
@@ -181,8 +192,8 @@
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="Hesaplanan ± σ" Binding="{ReflectionBinding DegerBelirsizlik}" Width="108"/>
-                <DataGridTextColumn Header="Limit (dB)" Binding="{ReflectionBinding Limit, StringFormat='\{0:F0\}'}" Width="72"/>
-                <DataGridTextColumn Header="Marj (dB)" Binding="{ReflectionBinding MarjDb, StringFormat='\{0:+0.0;-0.0\}'}" Width="72"/>
+                <DataGridTextColumn Header="Sınır" Binding="{ReflectionBinding LimitEtiketi}" Width="95"/>
+                <DataGridTextColumn Header="Marj" Binding="{ReflectionBinding MarjEtiketi}" Width="85"/>
                 <DataGridTemplateColumn Header="Güven" Width="84">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="vm:SonucSatiriViewModel">
@@ -210,8 +221,6 @@
                 <!-- UX (Faz 5) — aşağıdaki teknik/ayrıntı sütunları yalnız "Tüm Sütunlar" açıkken
                      görünür; seçili satırın tam ayrıntısı zaten sağdaki panelde her zaman gösterilir. -->
                 <DataGridTextColumn Header="Komşuluk" Binding="{ReflectionBinding KomsulukTipi}" Width="130"
-                                    IsVisible="{Binding SonucTablosuGenisGorunum}"/>
-                <DataGridTextColumn Header="Bağımsız Bölüm" Binding="{ReflectionBinding BagimsizBolum}" Width="140"
                                     IsVisible="{Binding SonucTablosuGenisGorunum}"/>
                 <DataGridTextColumn Header="Dış Lgag" Binding="{ReflectionBinding DisGurultuEtiketi}" Width="80"
                                     IsVisible="{Binding SonucTablosuGenisGorunum}"/>
@@ -264,7 +273,13 @@
                       HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="0">
         <!-- Oktav bant detay paneli — seçili satırda bant verisi varsa görünür -->
-        <Border
+        <Border IsVisible="{Binding SeciliCepheMi}" Padding="8" Background="#132637">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="{Binding SeciliCepheYalitimOzeti}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding SeciliCepheIcGurultuOzeti}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+            <Border
                 IsVisible="{Binding OktavDetayGorunur}"
                 Background="#0E1A26" BorderBrush="#1E3A50" BorderThickness="0,1"
                 Padding="10,8" Margin="0,2,0,0">
@@ -275,7 +290,7 @@
                                FontSize="11" FontWeight="Bold" VerticalAlignment="Center"/>
                     <TextBlock Text="{Binding SeciliSonucSatiri.Birim}"
                                Foreground="#7894A8" FontSize="11" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding OktavBantGorunumleri[0].Kaynak, StringFormat='({0})'}"
+                    <TextBlock Text="{Binding OktavKaynakEtiketi}"
                                Foreground="#566678" FontSize="10" VerticalAlignment="Center"/>
                     <!-- Gösterge: referans çizgisi -->
                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -493,7 +508,7 @@
                 </Border>
 
                 <!-- Liste -->
-                <DataGrid Grid.Row="1" ItemsSource="{Binding RaporDahilSatirlar}"
+                <DataGrid Grid.Row="1" HeadersVisibility="Column" ColumnHeaderHeight="29" ItemsSource="{Binding RaporDahilSatirlar}"
                           AutoGenerateColumns="False" IsReadOnly="False"
                           CanUserResizeColumns="True" Background="Transparent">
                     <DataGrid.Columns>
@@ -505,8 +520,10 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Mekan"    Binding="{Binding Mekan}"        Width="100"/>
-                        <DataGridTextColumn Header="Tür"      Binding="{Binding HesapTuru}"    Width="44"/>
+                        <DataGridTextColumn Header="Kat" Binding="{Binding KatAdi}" Width="88"/>
+                        <DataGridTextColumn Header="Mekan" Binding="{Binding Mekan}" Width="110"/>
+                        <DataGridTextColumn Header="Eleman / kriter" Binding="{Binding Bolme}" Width="145"/>
+                        <DataGridTextColumn Header="Tür" Binding="{Binding HesapTuru}" Width="105"/>
                         <DataGridTextColumn Header="Komşuluk" Binding="{Binding KomsulukTipi}" Width="100"/>
                         <DataGridTextColumn Header="Durum"    Binding="{Binding Durum}"        Width="*"/>
                     </DataGrid.Columns>

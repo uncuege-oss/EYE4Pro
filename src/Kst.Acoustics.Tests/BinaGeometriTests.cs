@@ -493,7 +493,7 @@ public static class BinaGeometriTests
             if (not is null)
                 throw new InvalidOperationException("Eski projede migrasyon çalışmalıydı.");
 
-            var beklenenYol = Path.Combine(dizin, "EskiProje.e4bina.json");
+            var beklenenYol = Path.Combine(dizin, "EskiProje.e4bina");
             if (!File.Exists(beklenenYol))
                 throw new InvalidOperationException(".e4bina dosyası oluşturulmadı.");
             if (proje.BinaGeometriYolu != beklenenYol)
@@ -1056,7 +1056,7 @@ public static class BinaGeometriTests
             if (not is null)
                 throw new InvalidOperationException("Eski M08 projesinde migrasyon çalışmalıydı.");
 
-            var beklenenYol = Path.Combine(dizin, "AkustikProje.e4bina.json");
+            var beklenenYol = Path.Combine(dizin, "AkustikProje.e4bina");
             if (!File.Exists(beklenenYol))
                 throw new InvalidOperationException(".e4bina dosyası oluşturulmadı.");
             if (proje.BinaGeometriYolu != beklenenYol || proje.BinaGeometriRevizyon is null || proje.BinaGeometriKopya is null)

@@ -226,6 +226,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private void MarkDirty()
     {
         if (_suppressDirtyTracking) return;
+        if (_leakRun is not null || LeakTestPath.Count > 0) InvalidateLeakTest();
         _revision++;
         IsDirty = true;
     }
@@ -241,7 +242,8 @@ public partial class MainWindowViewModel : ViewModelBase
         if (_currentProject?.LastResult is not { } result) return;
         _currentProject = _currentProject with
         {
-            LastResult = CreateStaleSimulationResult(result, reason)
+            LastResult = CreateStaleSimulationResult(result, reason),
+            AlternateSimulationResult = _currentProject.AlternateSimulationResult is { } other ? CreateStaleSimulationResult(other, reason) : null
         };
     }
 
@@ -467,6 +469,7 @@ public partial class MainWindowViewModel : ViewModelBase
         string? savedProjectPath = null,
         bool recoveredFromBackup = false)
     {
+        InvalidateLeakTest();
         _suppressDirtyTracking = true;
         try
         {
@@ -530,6 +533,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void ClearPreview()
     {
+        InvalidateLeakTest();
         _suppressDirtyTracking = true;
         try
         {
@@ -654,7 +658,8 @@ public partial class MainWindowViewModel : ViewModelBase
                 scalePhysicalVolume),
             LastResult = snapshot.LastResult is { } result
                 ? CreateStaleSimulationResult(result, staleReason)
-                : null
+                : null,
+            AlternateSimulationResult = snapshot.AlternateSimulationResult is { } other ? CreateStaleSimulationResult(other, staleReason) : null
         };
         var validationIssues = AcousticsProjectValidator.Validate(candidate);
         var firstError = validationIssues.FirstOrDefault(

@@ -37,7 +37,7 @@ internal sealed class NativePreviewApp : Kst.Acoustics.App.App
                 var doc = await Task.Run(() => new DxfKatPlaniParser().KatmanliOku(path));
                 Console.WriteLine($"PARSED {doc.Katmanlar.Count} layers");
                 var dialog = new MimariKatmanSecimWindow(doc);
-                var dialogTask = dialog.ShowDialog<List<string>?>(owner);
+                var dialogTask = dialog.ShowDialog<Kst.Acoustics.Core.Bina.Models.BinaKat?>(owner);
                 Button Find(string text) => dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == text);
                 await Until(() => Find("Üret").IsEnabled);
                 Console.WriteLine("READY");

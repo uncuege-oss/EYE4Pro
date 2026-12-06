@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Input;
 using System;
 using System.Linq;
 using Kst.Acoustics.Core.SoundInsulation;
@@ -11,10 +12,15 @@ public sealed class SoundInsulationCrossSectionControl : Control
 {
     public static readonly StyledProperty<WallAssembly?> AssemblyProperty =
         AvaloniaProperty.Register<SoundInsulationCrossSectionControl, WallAssembly?>(nameof(Assembly));
+    public static readonly StyledProperty<int> SelectedNumberProperty =
+        AvaloniaProperty.Register<SoundInsulationCrossSectionControl, int>(nameof(SelectedNumber));
+    public int SelectedNumber { get => GetValue(SelectedNumberProperty); set => SetValue(SelectedNumberProperty, value); }
+    public event Action<int>? LayerPicked;
 
     static SoundInsulationCrossSectionControl()
     {
         AffectsRender<SoundInsulationCrossSectionControl>(AssemblyProperty);
+        AffectsRender<SoundInsulationCrossSectionControl>(SelectedNumberProperty);
     }
 
     public WallAssembly? Assembly
@@ -27,23 +33,27 @@ public sealed class SoundInsulationCrossSectionControl : Control
     {
         var w = Bounds.Width;
         var h = Bounds.Height;
-        if (w < 50 || h < 50) return;
+        if (w < 60 || h < 40) return;
 
         var assembly = Assembly;
         if (assembly == null || assembly.Layers.Count == 0) return;
 
         double totalThickness = assembly.TotalThickness;
-        if (totalThickness <= 0) return;
+        if (!double.IsFinite(totalThickness) || totalThickness <= 0 ||
+            assembly.Layers.Any(layer => !double.IsFinite(layer.Thickness) || layer.Thickness <= 0))
+            return;
 
         // Draw scale and padding
-        double padY = 40;
-        double padX = 40;
+        double padY = Math.Min(28, h / 3);
+        double padX = 10;
         double drawW = w - 2 * padX;
         double drawH = h - 2 * padY;
 
         double currentX = padX;
-        foreach (var layer in assembly.Layers)
+        int rowSlots = Math.Max(1, (int)(drawW / 22));
+        for (int i = 0; i < assembly.Layers.Count; i++)
         {
+            var layer = assembly.Layers[i];
             double layerW = (layer.Thickness / totalThickness) * drawW;
             var rect = new Rect(currentX, padY, Math.Max(2, layerW), drawH);
 
@@ -52,14 +62,33 @@ public sealed class SoundInsulationCrossSectionControl : Control
             ctx.FillRectangle(brush, rect);
             ctx.DrawRectangle(new Pen(Brushes.White, 0.5), rect);
 
-            // Label
-            if (layerW > 20)
+            if (i + 1 == SelectedNumber)
+                ctx.DrawRectangle(new Pen(Brushes.Cyan, 2), rect);
+            int row = i / rowSlots;
+            double textY = 2 + row * 11;
+            if (textY + 11 <= padY)
             {
-                DrawLabel(ctx, $"{layer.Thickness * 1000:F1}mm", currentX + layerW / 2, padY - 20, true);
-                DrawLabel(ctx, layer.Material.Name, currentX + layerW / 2, padY + drawH + 5, true);
+                int rowCount = Math.Min(rowSlots, assembly.Layers.Count - row * rowSlots);
+                double labelX = padX + ((i % rowSlots) + .5) * drawW / rowCount;
+                ctx.DrawLine(new Pen(Brushes.LightSlateGray, 0.6), new Point(labelX, textY + 11), new Point(currentX + layerW / 2, padY));
+                DrawLabel(ctx, (i + 1).ToString(), labelX, textY, true);
             }
 
             currentX += layerW;
+        }
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (Assembly is not { Layers.Count: > 0 } wall || Bounds.Width <= 20 || wall.TotalThickness <= 0) return;
+        var fraction = (e.GetPosition(this).X - 10) / (Bounds.Width - 20);
+        if (fraction < 0 || fraction > 1) return;
+        double remaining = fraction * wall.TotalThickness;
+        for (int i = 0; i < wall.Layers.Count; i++)
+        {
+            remaining -= wall.Layers[i].Thickness;
+            if (remaining <= 0) { LayerPicked?.Invoke(i); return; }
         }
     }
 
@@ -70,7 +99,7 @@ public sealed class SoundInsulationCrossSectionControl : Control
             return layer.HasPorousFill ? new SolidColorBrush(Color.Parse("#444422")) : Brushes.Transparent;
         }
 
-        return layer.Material.Category switch
+        return layer.Material?.Category switch
         {
             "Masif" => new SolidColorBrush(Color.Parse("#666666")),
             "Levha" => new SolidColorBrush(Color.Parse("#886644")),

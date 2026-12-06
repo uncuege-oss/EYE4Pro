@@ -65,54 +65,112 @@ public class HavaSesiHesapServisi
             : [];
     }
 
-    private static IEnumerable<double> GetOnUcYolFlankingRijleri(Bolme bolme, double ayiriciRw) =>
-        GetOnUcYolFlankingYollari(bolme, ayiriciRw).Select(y => y.Rij);
+    private sealed record YanalKenar(Junction Birlesim, YapiElemani? Kaynak, double KaynakAlan,
+        YapiElemani? Alici, double AliciAlan, string KenarAdi);
 
     private static IEnumerable<FlankingYoluSonucu> GetOnUcYolFlankingYollari(Bolme bolme, double ayiriciRw)
     {
-        if (bolme.KaynakMekan == null || bolme.AliciMekan == null || bolme.Alan <= 0)
-            yield break;
+        foreach (var kenar in YanalKenarlariBul(bolme))
+            foreach (var yol in YollariHesapla(bolme, kenar, ayiriciRw, null))
+                yield return yol;
+    }
 
-        // Kij artık Annex E rijit formülleri + bağlantı eklemesi üzerinden, yol tipine
-        // göre per-path hesaplanır (T'de Df/Fd = branch, Ff = in-line; X'te Df/Fd = perp,
-        // Ff = cross). A9: Direkt elemana in-situ T_s düzeltmesi uygulanmaz; 
-        // in-situ etki yanal iletim üzerinden ele alınır. Flanking elemanlarına da T_s,situ
-        // üzerinden Annex F düzeltmesi uygulanır.
-        double ss = bolme.Alan;
-        EnsureDefaultJunctions(bolme);
-        foreach (var junction in bolme.Junctions.OrderBy(j => j.Kenar))
+    private static IEnumerable<FlankingYoluSonucu> YollariHesapla(Bolme b, YanalKenar kenar, double ayirici, int? bant)
+    {
+        var (j, kaynak, sk, alici, sa, ad) = kenar;
+        double ss = b.Alan;
+        double f = bant.HasValue ? OktavBantElemanServisi.UcuncuOktavFreqler[bant.Value] : 500;
+        double? R(YapiElemani? e) => e?.EffectiveRw > 0
+            ? (bant.HasValue ? GetRThirdBand(e, bant.Value) : e.EffectiveRw) : null;
+        var rk = R(kaynak);
+        var ra = R(alici);
+        FlankingYoluSonucu Yol(string tip, double ri, double rj, double si, double sj)
         {
-            var (kaynakFlank, kaynakAlan) = GetFlankingElemani(bolme.KaynakMekan, bolme, junction.Kenar);
-            var (aliciFlank, aliciAlan) = GetFlankingElemani(bolme.AliciMekan, bolme, junction.Kenar);
-            // ISO 12354-1: flanking eleman R'leri laboratuvar değeridir; in-situ etki Dv,ij içindedir.
-            double rKaynak = kaynakFlank?.EffectiveRw ?? 0;
-            double rAlici  = aliciFlank?.EffectiveRw  ?? 0;
+            var dv = ComputeKijForPath(j, tip, b.YapiElemani, kaynak, alici, ss, sk, sa, f);
+            return new(j.Kenar, tip, (ri + rj) / 2 + dv + CouplingTerm(ss, si, sj), dv, ri, rj) { KenarEtiketi = ad };
+        }
+        if (ra.HasValue) yield return Yol("Df", ayirici, ra.Value, ss, sa);
+        if (rk.HasValue) yield return Yol("Fd", rk.Value, ayirici, sk, ss);
+        if (rk.HasValue && ra.HasValue) yield return Yol("Ff", rk.Value, ra.Value, sk, sa);
+    }
 
-            if (aliciFlank?.EffectiveRw > 0)
+    private static IEnumerable<YanalKenar> YanalKenarlariBul(Bolme b)
+    {
+        if (b.KaynakMekan == null || b.AliciMekan == null || b.Alan <= 0) yield break;
+        if (b.YatayHavaYolu)
+        {
+            foreach (var kenar in DosemeKenarlariniBul(b)) yield return kenar;
+            yield break;
+        }
+
+        EnsureDefaultJunctions(b);
+        foreach (var j in b.Junctions.OrderBy(j => j.Kenar))
+        {
+            var (k, sk) = GetFlankingElemani(b.KaynakMekan, b, j.Kenar);
+            var (a, sa) = GetFlankingElemani(b.AliciMekan, b, j.Kenar);
+            yield return new(j, k, sk, a, sa, j.Kenar.ToString());
+        }
+    }
+
+    private static IEnumerable<YanalKenar> DosemeKenarlariniBul(Bolme b)
+    {
+        static Point2D Kaydir(Point2D p, Point2D ofset) => new(p.X + ofset.X, p.Y + ofset.Y);
+        var kaynak = b.KaynakMekan!;
+        var alici = b.AliciMekan!;
+        var ortak = ClipperAdaptor.Kesisim([kaynak.Poligon.Select(p => Kaydir(p, b.KaynakKatOfset)).ToList()],
+            [alici.Poligon.Select(p => Kaydir(p, b.AliciKatOfset)).ToList()]);
+        foreach (var poligon in ortak)
+        for (int i = 0; i < poligon.Count; i++)
+        {
+            var p = poligon[i];
+            var q = poligon[(i + 1) % poligon.Count];
+            var uzunluk = Distance(p, q);
+            if (uzunluk <= 1e-6) continue;
+            double ux = (q.X - p.X) / uzunluk, uy = (q.Y - p.Y) / uzunluk;
+            // Bölme uçları ortak duvarlarda oda konturunun ortalama aksına taşınabildiğinden
+            // paralellik ve aks yakınlığı birlikte aranır. Bölünen duvarların gerçek uzunluğu korunur.
+            var adaylar = new List<(Bolme Duvar, bool Kaynak, double Bas, double Son, double Mesafe)>();
+            void DuvarlariEkle(Mekan oda, Point2D ofset, bool kaynakMi)
             {
-                var k = ComputeKijForPath(junction, "Df", bolme.YapiElemani, kaynakFlank, aliciFlank, ss, kaynakAlan, aliciAlan);
-                var rij = (ayiriciRw + rAlici) / 2.0 + k + CouplingTerm(ss, ss, aliciAlan);
-                yield return new FlankingYoluSonucu(junction.Kenar, "Df", rij, k, ayiriciRw, rAlici);
+                foreach (var d in oda.Bolmeler.Where(d => d.YapiElemani?.EffectiveRw > 0 &&
+                    d.YapiElemani.Tip is not (YapiElemaniTipi.Doseme or YapiElemaniTipi.Tavan) && d.Alan > 0))
+                {
+                    var dp = Kaydir(d.Baslangic, ofset);
+                    var dq = Kaydir(d.Bitis, ofset);
+                    var duvarBoyu = Distance(dp, dq);
+                    if (duvarBoyu < 1e-6 || Math.Abs(ux * (dq.Y - dp.Y) - uy * (dq.X - dp.X)) > duvarBoyu * 0.03) continue;
+                    double Dikey(Point2D v) => Math.Abs(ux * (v.Y - p.Y) - uy * (v.X - p.X));
+                    var uzaklik = Math.Max(Dikey(dp), Dikey(dq));
+                    if (uzaklik > 0.41) continue;
+                    double Izdusum(Point2D v) => (v.X - p.X) * ux + (v.Y - p.Y) * uy;
+                    double x = Izdusum(dp), y = Izdusum(dq);
+                    double bas = Math.Max(0, Math.Min(x, y)), son = Math.Min(uzunluk, Math.Max(x, y));
+                    if (son - bas > 1e-6) adaylar.Add((d, kaynakMi, bas, son, uzaklik));
+                }
             }
-
-            if (kaynakFlank?.EffectiveRw > 0)
+            DuvarlariEkle(kaynak, b.KaynakKatOfset, true);
+            DuvarlariEkle(alici, b.AliciKatOfset, false);
+            var uclar = adaylar.SelectMany(t => new[] { t.Bas, t.Son }).Distinct().Order().ToArray();
+            for (int n = 1; n < uclar.Length; n++)
             {
-                var k = ComputeKijForPath(junction, "Fd", bolme.YapiElemani, kaynakFlank, aliciFlank, ss, kaynakAlan, aliciAlan);
-                var rij = (rKaynak + ayiriciRw) / 2.0 + k + CouplingTerm(ss, kaynakAlan, ss);
-                yield return new FlankingYoluSonucu(junction.Kenar, "Fd", rij, k, rKaynak, ayiriciRw);
-            }
-
-            if (kaynakFlank?.EffectiveRw > 0 && aliciFlank?.EffectiveRw > 0)
-            {
-                var k = ComputeKijForPath(junction, "Ff", bolme.YapiElemani, kaynakFlank, aliciFlank, ss, kaynakAlan, aliciAlan);
-                var rij = (rKaynak + rAlici) / 2.0 + k + CouplingTerm(ss, kaynakAlan, aliciAlan);
-                yield return new FlankingYoluSonucu(junction.Kenar, "Ff", rij, k, rKaynak, rAlici);
+                var boy = uclar[n] - uclar[n - 1];
+                if (boy <= 1e-6) continue;
+                var orta = (uclar[n] + uclar[n - 1]) / 2;
+                var temas = adaylar.Where(t => t.Bas <= orta && orta <= t.Son).OrderBy(t => t.Mesafe);
+                var k = temas.FirstOrDefault(t => t.Kaynak).Duvar;
+                var a = temas.FirstOrDefault(t => !t.Kaynak).Duvar;
+                if (k == null && a == null) continue;
+                var j = new Junction { Uzunluk = boy, GeometriTipi = JunctionGeometriTipi.T,
+                    BaglantiTipi = b.YapiElemani!.BaglantiTipi };
+                yield return new(j, k?.YapiElemani, k?.Alan ?? 0, a?.YapiElemani, a?.Alan ?? 0,
+                    $"Döşeme kenarı {i + 1}, {boy:0.##} m");
             }
         }
     }
 
     public static void EnsureDefaultJunctions(Bolme bolme)
     {
+        if (bolme.YatayHavaYolu) return;
         var len = BolmeUzunlugu(bolme);
         if (len <= 0) len = Math.Sqrt(Math.Max(0.01, bolme.Alan));
         var height = bolme.KaynakMekan?.Yukseklik > 0 ? bolme.KaynakMekan.Yukseklik : Math.Sqrt(Math.Max(0.01, bolme.Alan));
@@ -158,7 +216,7 @@ public class HavaSesiHesapServisi
     {
         const double tol = 0.25;
         var hit = mekan.Bolmeler
-            .Where(b => !ReferenceEquals(b, ayiriciBolme) && b.YapiElemani?.Rw > 0)
+            .Where(b => !AyniAyirici(b, ayiriciBolme) && b.YapiElemani?.Rw > 0)
             .Select(b => new
             {
                 Bolme = b,
@@ -168,6 +226,16 @@ public class HavaSesiHesapServisi
             .OrderBy(x => x.Dist)
             .FirstOrDefault();
         return hit == null ? (null, 0) : (hit.Bolme.YapiElemani, hit.Bolme.Alan);
+    }
+
+    private static bool AyniAyirici(Bolme aday, Bolme ayirici)
+    {
+        if (ReferenceEquals(aday, ayirici) || aday.Id == ayirici.Id) return true;
+        if (aday.KaynakMekan?.Id != ayirici.AliciMekan?.Id ||
+            aday.AliciMekan?.Id != ayirici.KaynakMekan?.Id) return false;
+        const double esik = 0.02; // Karşılıklı ortak duvarların merkez çizgileri çakışır.
+        return (Distance(aday.Baslangic, ayirici.Bitis) <= esik && Distance(aday.Bitis, ayirici.Baslangic) <= esik) ||
+               (Distance(aday.Baslangic, ayirici.Baslangic) <= esik && Distance(aday.Bitis, ayirici.Bitis) <= esik);
     }
 
     /// EN 12354-1 Eq. 21 birleşim alanı terimi: 10·log10(Ss / √(Si·Sj)).
@@ -196,8 +264,6 @@ public class HavaSesiHesapServisi
         double fRcvArea,
         double f = 500.0)
     {
-        if (junction.KijOverrideDb > 0) return junction.KijOverrideDb;
-
         var pathTipi = MapPathToAnnexETip(junction.GeometriTipi, yolTipi);
         double mD = d?.ToplamYuzeyKutlesi ?? 0;
         double mF = fSrc?.ToplamYuzeyKutlesi ?? 0;
@@ -247,7 +313,8 @@ public class HavaSesiHesapServisi
         var baglantiEk = sinif == YapiElemaniHafifligi.Sandvic
             ? 0
             : AnnexEKijServisi.BaglantiEklemesi(junction.BaglantiTipi);
-        var kAnnex = AnnexEKijServisi.BaselineKij(junction.GeometriTipi, pathTipi, m, perpH, pathAH, pathBH, f)
+        var kAnnex = junction.KijOverrideDb > 0 ? junction.KijOverrideDb :
+                     AnnexEKijServisi.BaselineKij(junction.GeometriTipi, pathTipi, m, perpH, pathAH, pathBH, f)
                    + baglantiEk
                    + AnnexEKijServisi.StrukturelEklemesi(junction.StrukturelTipi);
 
@@ -391,13 +458,14 @@ public class HavaSesiHesapServisi
 
         if (bolme.KaynakMekan != null && bolme.AliciMekan != null)
         {
-            EnsureDefaultJunctions(bolme);
+            var kenarlar = YanalKenarlariBul(bolme).ToList();
             for (int i = 0; i < rDizi.Length; i++)
             {
-                double tauTotal = Math.Pow(10, -rDizi[i] / 10.0);
-                foreach (var rij in GetUcuncuOktavFlankingRijleri(bolme, i, solidR[i]))
-                    tauTotal += Math.Pow(10, -rij / 10.0);
-                rDizi[i] = tauTotal > 0 ? -10.0 * Math.Log10(tauTotal) : rDizi[i];
+                double tauTotal = Math.Pow(10, -rDizi[i] / 10);
+                foreach (var kenar in kenarlar)
+                    foreach (var yol in YollariHesapla(bolme, kenar, solidR[i], i))
+                        tauTotal += Math.Pow(10, -yol.Rij / 10);
+                rDizi[i] = -10 * Math.Log10(tauTotal);
             }
         }
 
@@ -449,49 +517,6 @@ public class HavaSesiHesapServisi
         return sonuc;
     }
 
-    private static IEnumerable<double> GetUcuncuOktavFlankingRijleri(Bolme bolme, int bandIndex, double ayiriciR)
-    {
-        if (bolme.KaynakMekan == null || bolme.AliciMekan == null)
-            yield break;
-
-        double ss = bolme.Alan;
-        // 1/3 oktav yolda Kij band merkezi frekansı ile değerlendirilir (a(f) ∝ √(f_ref/f)).
-        var freq = bandIndex >= 0 && bandIndex < OktavBantElemanServisi.UcuncuOktavFreqler.Length
-            ? OktavBantElemanServisi.UcuncuOktavFreqler[bandIndex]
-            : AnnexEKijServisi.VarsayilanFHz;
-
-        // A9 — Direkt elemana in-situ T_s düzeltmesi uygulanmaz; in-situ etki yanal
-        // iletim üzerinden ele alınır. Flanking elemanlarına da T_s,situ üzerinden 
-        // Annex F düzeltmesi uygulanır.
-        foreach (var junction in bolme.Junctions.OrderBy(j => j.Kenar))
-        {
-            var (kaynakFlank, kaynakAlan) = GetFlankingElemani(bolme.KaynakMekan, bolme, junction.Kenar);
-            var (aliciFlank, aliciAlan) = GetFlankingElemani(bolme.AliciMekan, bolme, junction.Kenar);
-            // ISO 12354-1: flanking eleman R(f)'leri laboratuvar değeridir; in-situ etki Dv,ij içindedir.
-
-            if (aliciFlank != null)
-            {
-                var aliciR = GetRThirdBand(aliciFlank, bandIndex);
-                var k = ComputeKijForPath(junction, "Df", bolme.YapiElemani, kaynakFlank, aliciFlank, ss, kaynakAlan, aliciAlan, freq);
-                yield return (ayiriciR + aliciR) / 2.0 + k + CouplingTerm(ss, ss, aliciAlan);
-            }
-
-            if (kaynakFlank != null)
-            {
-                var kaynakR = GetRThirdBand(kaynakFlank, bandIndex);
-                var k = ComputeKijForPath(junction, "Fd", bolme.YapiElemani, kaynakFlank, aliciFlank, ss, kaynakAlan, aliciAlan, freq);
-                yield return (kaynakR + ayiriciR) / 2.0 + k + CouplingTerm(ss, kaynakAlan, ss);
-            }
-
-            if (kaynakFlank != null && aliciFlank != null)
-            {
-                var kaynakR = GetRThirdBand(kaynakFlank, bandIndex);
-                var aliciR  = GetRThirdBand(aliciFlank, bandIndex);
-                var k = ComputeKijForPath(junction, "Ff", bolme.YapiElemani, kaynakFlank, aliciFlank, ss, kaynakAlan, aliciAlan, freq);
-                yield return (kaynakR + aliciR) / 2.0 + k + CouplingTerm(ss, kaynakAlan, aliciAlan);
-            }
-        }
-    }
 
     private static double GetRThirdBand(YapiElemani eleman, int bandIndex)
     {
@@ -662,4 +687,7 @@ public record FlankingYoluSonucu(
     double Rij,
     double Kij,
     double KaynakRw,
-    double AliciRw);
+    double AliciRw)
+{
+    public string KenarEtiketi { get; init; } = Kenar.ToString();
+}

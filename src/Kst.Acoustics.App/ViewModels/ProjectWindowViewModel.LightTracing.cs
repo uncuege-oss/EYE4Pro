@@ -1,3 +1,4 @@
+using CommunityToolkit.Mvvm.Input;
 using System.Collections.ObjectModel;
 using Kst.Acoustics.Core.Projects;
 using Kst.Acoustics.Core.Simulation;
@@ -90,47 +91,73 @@ public sealed partial class ProjectWindowViewModel
 
     // ── Komutlar ──────────────────────────────────────────────────────────────
 
+    private CancellationTokenSource? _lightCancellation;
+
+    [RelayCommand]
+    public void CancelLightTracing() => _lightCancellation?.Cancel();
+
     public async Task RunLightTracing()
     {
         if (!CanRunLight) return;
 
-        IsLightRunning  = true;
-        LightStatusText = "⏳ Hesaplanıyor...";
-        LightHitMap     = null;
-        LightRayPaths   = null;
-        LightMirrorIds  = null;
-        LightReceiverIds = null;
-        LightHitPoints  = null;
+        using var cancellation = new CancellationTokenSource();
+        _lightCancellation = cancellation;
+        try
+        {
+            IsLightRunning  = true;
+            LightStatusText = "⏳ Hesaplanıyor...";
+            LightHitMap     = null;
+            LightRayPaths   = null;
+            LightMirrorIds  = null;
+            LightReceiverIds = null;
+            LightHitPoints  = null;
 
-        var source      = SelectedLightSource!.Position;
-        var mirrorIds   = MirrorSurfaceOptions.Where(m => m.IsMirror)
-                              .Select(m => m.SurfaceId).ToHashSet();
-        var receiverIds = MirrorSurfaceOptions.Where(m => m.IsReceiver)
-                              .Select(m => m.SurfaceId).ToHashSet();
-        var surfaces    = (IReadOnlyList<Kst.Acoustics.Core.Projects.ProjectSurface>)_workingSurfaces;
-        var matMap      = BuildCategoryMaterialMap();
-        var rays        = LightRayCount;
-        var bounces     = LightMaxBounces;
+            var source      = SelectedLightSource!.Position;
+            var mirrorIds   = MirrorSurfaceOptions.Where(m => m.IsMirror)
+                                  .Select(m => m.SurfaceId).ToHashSet();
+            var receiverIds = MirrorSurfaceOptions.Where(m => m.IsReceiver)
+                                  .Select(m => m.SurfaceId).ToHashSet();
+            var surfaces    = _workingSurfaces.ToArray();
+            var overrides   = new Dictionary<string, string>(_surfaceMaterialOverrides);
+            var matMap      = BuildCategoryMaterialMap();
+            var rays        = LightRayCount;
+            var bounces     = LightMaxBounces;
 
-        var result = await Task.Run(() =>
-            LightTracingService.Run(source, mirrorIds, receiverIds, surfaces, matMap, rays, bounces));
+            var result = await Task.Run(() =>
+                LightTracingService.Run(source, mirrorIds, receiverIds, surfaces, matMap, rays, bounces,
+                    cancellationToken: cancellation.Token, surfaceMaterials: overrides), cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
 
-        LightHitMap    = result.SurfaceIntensity;
-        LightRayPaths  = result.RayPaths;
-        LightMirrorIds = mirrorIds.Count > 0 ? mirrorIds : null;
-        LightReceiverIds = receiverIds.Count > 0 ? receiverIds : null;
-        LightHitPoints = result.ReceiverHitPoints.Count > 0 ? result.ReceiverHitPoints : null;
+            LightHitMap    = result.SurfaceIntensity;
+            LightRayPaths  = result.RayPaths;
+            LightMirrorIds = mirrorIds.Count > 0 ? mirrorIds : null;
+            LightReceiverIds = receiverIds.Count > 0 ? receiverIds : null;
+            LightHitPoints = result.ReceiverHitPoints.Count > 0 ? result.ReceiverHitPoints : null;
 
-        var rcvCount = receiverIds.Count;
-        var rcvLabel = rcvCount == 0 ? "(tüm yüzeyler)" : $"{rcvCount} alıcı yüzey";
-        LightStatusText = result.TotalHits == 0
-            ? "Uyarı: Alıcıya ulaşan ışın bulunamadı. Ayna ve alıcı yüzey seçimlerini kontrol edin."
-            : $"{result.TotalHits} ışın → {rcvLabel}  |  {result.RayPaths.Count} yol gösteriliyor";
-        IsLightRunning  = false;
+            var rcvCount = receiverIds.Count;
+            var rcvLabel = rcvCount == 0 ? "(tüm yüzeyler)" : $"{rcvCount} alıcı yüzey";
+            LightStatusText = result.TotalHits == 0
+                ? "Uyarı: Alıcıya ulaşan ışın bulunamadı. Ayna ve alıcı yüzey seçimlerini kontrol edin."
+                : $"{result.TotalHits} ışın → {rcvLabel}  |  {result.RayPaths.Count} yol gösteriliyor";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            LightStatusText = "Ayna hesabı iptal edildi.";
+        }
+        catch (Exception ex)
+        {
+            LightStatusText = $"Ayna hesabı tamamlanamadı: {ex.Message}";
+        }
+        finally
+        {
+            _lightCancellation = null;
+            IsLightRunning = false;
+        }
     }
 
     public void ClearLightTracing()
     {
+        CancelLightTracing();
         LightHitMap     = null;
         LightRayPaths   = null;
         LightMirrorIds  = null;
@@ -145,6 +172,7 @@ public sealed partial class ProjectWindowViewModel
 
     internal void RefreshLightTracingOptions()
     {
+        CancelLightTracing();
         // Seçim durumlarını ID değil etiket ile sakla —
         // paneller yeniden üretilince ID değişir ama isim sabit kalır.
         var wasMirror   = MirrorSurfaceOptions.Where(m => m.IsMirror)  .Select(m => m.Label).ToHashSet();

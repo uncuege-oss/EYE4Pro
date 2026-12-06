@@ -12,6 +12,25 @@ public sealed partial class ProjectWindowViewModel
     private long _simulationInputRevision;
     private long _preflightCacheRevision = -1;
     private IReadOnlyList<string> _preflightBlockingIssues = [];
+    private ProjectSurface[]? _simulationGeometry;
+    private bool _closedSimulationShell;
+    private int _malformedSurfaceCount;
+    private IReadOnlyList<AcousticPoint>? _pointCheckSources, _pointCheckReceivers;
+    private int _outsideSourceCount, _outsideReceiverCount;
+
+    private ProjectSurface[] FrozenSimulationSurfaces
+    {
+        get
+        {
+            if (_simulationGeometry is not null) return _simulationGeometry;
+            var snapshot = _workingSurfaces.Select(s => s with { Vertices = s.Vertices.ToArray() }).ToArray();
+            _malformedSurfaceCount = snapshot.Count(s => s.Vertices.Count < 3 ||
+                s.Vertices.Any(v => !double.IsFinite(v.X) || !double.IsFinite(v.Y) || !double.IsFinite(v.Z)));
+            _closedSimulationShell = _malformedSurfaceCount == 0 && snapshot.Length > 0 &&
+                RoomVolumeCalculator.Estimate(snapshot, _project.Unit).Origin == RoomVolumeOrigin.ClosedMesh;
+            return _simulationGeometry = snapshot;
+        }
+    }
 
     /// <summary>Simülasyon başarıyla bitince Sonuçlar sekmesine geçmek için View tarafından dinlenir.</summary>
     public event Action? NavigateToResults;
@@ -241,13 +260,22 @@ public sealed partial class ProjectWindowViewModel
         private set
         {
             if (SetProperty(ref _isSimulating, value))
-                OnPropertyChanged(nameof(CanRunSimulation));
+                NotifyRunAvailability();
         }
     }
     private bool _isSimulating;
 
     public bool CanRunSimulation =>
         !IsSimulating && !IsConvergenceRunning && GetSimulationBlockingIssues().Count == 0;
+
+    public bool CanRunPreview =>
+        !IsSimulating && !IsConvergenceRunning && GetSimulationBlockingIssues(preview: true).Count == 0;
+
+    private void NotifyRunAvailability()
+    {
+        OnPropertyChanged(nameof(CanRunSimulation));
+        OnPropertyChanged(nameof(CanRunPreview));
+    }
 
     public bool HasSimulationBlockingIssues => GetSimulationBlockingIssues().Count > 0;
 
@@ -260,8 +288,8 @@ public sealed partial class ProjectWindowViewModel
                 return "Simülasyon hazır değil:\n• " + string.Join("\n• ", blockers);
 
             var warnings = new List<string>();
-            if (CategoryMaterialRows.Any(r => r.SelectedMaterial == MaterialLibrary.Default))
-                warnings.Add("Bazı kategoriler varsayılan materyali kullanıyor.");
+            if (!AllMaterialsAssigned)
+                warnings.Add(MaterialStatusText);
             if (RoomVolumeSourceText.Contains("tahmin", StringComparison.OrdinalIgnoreCase))
                 warnings.Add("Oda hacmi kapalı kabuk yerine tahmine dayanıyor.");
 
@@ -289,8 +317,8 @@ public sealed partial class ProjectWindowViewModel
         {
             if (!GridMapEnabled) return "Izgara haritası kapalı.";
             if (!TryGetGridDimensions(out var cols, out var rows)) return "Izgara maliyeti hesaplanamadı.";
-            var work = EstimateGridWork(cols, rows);
-            return $"{(long)cols * rows:N0} hücre • tahmini iş yükü {work:N0}" +
+            var segments = (long)RayCount * Math.Max(1, SourcePoints.Count) * (Math.Min(MaxOrder, TransitionOrder) + 1);
+            return $"{(long)cols * rows:N0} hücre • kaynak başına {RayCount:N0} ortak ışın • en çok {segments:N0} ışın parçası" +
                    (MaskGridOutsideRoom ? " • oda dışı maskeli" : string.Empty);
         }
     }
@@ -301,7 +329,7 @@ public sealed partial class ProjectWindowViewModel
         private set
         {
             if (SetProperty(ref _isConvergenceRunning, value))
-                OnPropertyChanged(nameof(CanRunSimulation));
+                NotifyRunAvailability();
         }
     }
     private bool _isConvergenceRunning;
@@ -314,6 +342,7 @@ public sealed partial class ProjectWindowViewModel
             if (SetProperty(ref _isSimulationResultStale, value))
             {
                 OnPropertyChanged(nameof(HasCurrentSimulationResult));
+                OnPropertyChanged(nameof(SelectedPairQualityText));
                 OnPropertyChanged(nameof(SimulationResultStateText));
                 OnPropertyChanged(nameof(CanAuralizeSelectedPair));
             }
@@ -326,6 +355,7 @@ public sealed partial class ProjectWindowViewModel
     public string SimulationResultStateText => LastResult switch
     {
         null => "Güncel simülasyon sonucu yok.",
+        _ when LastResult.Parameters.IsPreview => IsSimulationResultStale ? "Eski hızlı önizleme" : "Hızlı önizleme · Rapor için tam çözüm çalıştırın.",
         _ when IsSimulationResultStale => $"Eski sonuç — {LastResult.StaleReason ?? "girdiler değişti"}",
         _ => $"✓ Sonuç güncel • iz: {ShortFingerprint(LastResult.InputFingerprint)}"
     };
@@ -385,9 +415,11 @@ public sealed partial class ProjectWindowViewModel
 
     // ── Komutlar ──────────────────────────────────────────────────────────────
 
-    public async Task RunSimulationAsync()
+    public Task RunSimulationAsync() => RunSimulationAsync(preview: false);
+
+    public async Task RunSimulationAsync(bool preview)
     {
-        if (!CanRunSimulation)
+        if (preview ? !CanRunPreview : !CanRunSimulation)
         {
             SimulationStatusText = SimulationPreflightText;
             StatusMessage = SimulationStatusText;
@@ -406,7 +438,7 @@ public sealed partial class ProjectWindowViewModel
         ReceiverGrid? grid = null;
         if (GridMapEnabled)
         {
-            var gridError = ValidateGridMap();
+            var gridError = ValidateGridMap(preview);
             if (gridError is not null)
             {
                 SimulationStatusText = gridError;
@@ -420,7 +452,7 @@ public sealed partial class ProjectWindowViewModel
             grid = new ReceiverGrid(GridPlaneZ, GridXMin, GridXMax, GridYMin, GridYMax, GridCellSize);
         }
 
-        var input = CreateSimulationRunInput(grid);
+        var input = CreateSimulationRunInput(grid, preview: preview);
 
         var progress = new Progress<int>(v =>
         {
@@ -457,7 +489,7 @@ public sealed partial class ProjectWindowViewModel
                 ResultComparisonText = BuildResultComparison(_previousResult, result);
                 MaterialAuditText = BuildMaterialAuditText(input.Materials);
                 SimulationStatusText =
-                    $"✓ Tamamlandı — {result.TotalArrivals:N0} geliş, {result.Elapsed.TotalSeconds:F1} sn";
+                    $"{(preview ? "Önizleme" : "Rapor hesabı")} tamamlandı — {result.TotalArrivals:N0} geliş, {result.Elapsed.TotalSeconds:F1} sn";
                 OnSimulationCompleted(result);
                 MarkDirty();
                 NavigateToResults?.Invoke();
@@ -485,7 +517,7 @@ public sealed partial class ProjectWindowViewModel
 
     public SimulationParameters BuildStoredSimulationSettings()
     {
-        ReceiverGrid? grid = GridMapEnabled && ValidateGridMap() is null
+        ReceiverGrid? grid = GridMapEnabled && (ValidateGridMap() is null || ValidateGridMap(preview: true) is null)
             ? new ReceiverGrid(GridPlaneZ, GridXMin, GridXMax, GridYMin, GridYMax, GridCellSize)
             : null;
         return BuildSimulationParameters(grid);
@@ -545,16 +577,14 @@ public sealed partial class ProjectWindowViewModel
                      nameof(GridCellCount), nameof(GridEstimatedWorkText), nameof(SimulationPreflightText)
                  })
             OnPropertyChanged(property);
-        OnPropertyChanged(nameof(CanRunSimulation));
+        NotifyRunAvailability();
     }
 
-    private SimulationRunInput CreateSimulationRunInput(ReceiverGrid? grid = null, int? rayCountOverride = null)
+    private SimulationRunInput CreateSimulationRunInput(ReceiverGrid? grid = null, int? rayCountOverride = null, bool preview = false)
     {
         var materialMap = new Dictionary<string, string>(BuildCategoryMaterialMap(), StringComparer.OrdinalIgnoreCase);
         var surfaceMaterialMap = new Dictionary<string, string>(BuildSurfaceMaterialMap(), StringComparer.OrdinalIgnoreCase);
-        var surfaces = _workingSurfaces
-            .Select(s => s with { Vertices = s.Vertices.ToArray() })
-            .ToArray();
+        var surfaces = FrozenSimulationSurfaces;
         var sources = SourcePoints.ToArray();
         var receivers = ReceiverPoints.ToArray();
 
@@ -568,6 +598,7 @@ public sealed partial class ProjectWindowViewModel
             Receivers = receivers
         };
         var parameters = BuildSimulationParameters(grid, rayCountOverride);
+        if (preview) parameters = parameters.AsPreview();
         var fingerprint = SimulationInputFingerprint.Compute(project, parameters);
         parameters = parameters with { InputFingerprint = fingerprint };
         return new SimulationRunInput(project, materialMap, parameters);
@@ -623,7 +654,7 @@ public sealed partial class ProjectWindowViewModel
             }
 
             ConvergenceSummaryText = BuildConvergenceSummary(runs, skippedHeavyRun);
-            var finalRun = runs.LastOrDefault(r => r.Result.TotalArrivals > 0 && r.Snapshot.ValidMetricCount >= 3);
+            var finalRun = runs.LastOrDefault(r => r.Result.TotalArrivals > 0 && r.Snapshot.Pairs.Values.Any(p => SimulationConvergenceEvaluator.Compare(p, p).ValidMetricCount >= 3));
             if (finalRun.Result is not null && inputRevision == Interlocked.Read(ref _simulationInputRevision))
             {
                 _previousResult = LastResult;
@@ -676,18 +707,27 @@ public sealed partial class ProjectWindowViewModel
         Interlocked.Increment(ref _simulationInputRevision);
         CancelActiveSimulation();
 
+        if (_alternateResult is not null)
+        {
+            _alternateResult = CloneSimulationResult(_alternateResult);
+            _alternateResult.IsStale = true;
+            _alternateResult.StaleReason = reason;
+            OnPropertyChanged(nameof(AlternateResultLabel));
+        }
         if (LastResult is not null)
         {
             var staleResult = CloneSimulationResult(LastResult);
             staleResult.IsStale = true;
             staleResult.StaleReason = string.IsNullOrWhiteSpace(reason) ? "Simülasyon girdileri değişti." : reason.Trim();
             LastResult = staleResult;
+            var wasCurrent = !IsSimulationResultStale;
             IsSimulationResultStale = true;
+            if (wasCurrent) RefreshResults();
             ResultsSummaryText = $"Eski sonuç: {LastResult.StaleReason}";
             GenerateReport();
         }
 
-        OnPropertyChanged(nameof(CanRunSimulation));
+        NotifyRunAvailability();
         OnPropertyChanged(nameof(HasSimulationBlockingIssues));
         OnPropertyChanged(nameof(SimulationPreflightText));
     }
@@ -716,8 +756,7 @@ public sealed partial class ProjectWindowViewModel
 
         var lo = runs[^2];
         var hi = runs[^1];
-        var stable = IsConvergenceStable(lo.Snapshot, hi.Snapshot, out _, out _, out _, out _, out _);
-        return stable;
+        return SimulationConvergenceEvaluator.ComparePairs(lo.Snapshot.Pairs, hi.Snapshot.Pairs).Stable;
     }
 
     private static string BuildConvergenceSummary(
@@ -728,40 +767,18 @@ public sealed partial class ProjectWindowViewModel
 
         var lo = runs[^2];
         var hi = runs[^1];
-        var stable = IsConvergenceStable(lo.Snapshot, hi.Snapshot, out var drt, out var dc80, out var dsti, out var dedt, out var dg);
-        if (lo.Snapshot.ValidMetricCount < 3 || hi.Snapshot.ValidMetricCount < 3 || !double.IsFinite(drt))
-        {
-            return $"{lo.Rays:N0} → {hi.Rays:N0} yakınsama: yeterli sonlu akustik metrik üretilemedi; " +
-                   "sonuç stabil kabul edilmedi. Kaynak/alıcı konumlarını, yarıçapı ve ışın sayısını kontrol edin.";
-        }
-
-        return $"{lo.Rays:N0} → {hi.Rays:N0} yakınsama: " +
-               $"RT60 Δ={Fmt(drt, "F2")} s, C80 Δ={Fmt(dc80, "F1")} dB, STI Δ={Fmt(dsti, "F2")}, " +
-               $"EDT Δ={Fmt(dedt, "F2")} s, G Δ={Fmt(dg, "F1")} dB. " +
-               (stable
-                   ? $"Sonuç stabil görünüyor.{(skippedHeavyRun ? " Ağır son koşu otomatik atlandı." : "")}"
-                   : "Sonuç kararsız; ışın sayısı, materyal/scattering ve alıcı yarıçapı kontrol edilmeli.");
+        var comparison = SimulationConvergenceEvaluator.ComparePairs(lo.Snapshot.Pairs, hi.Snapshot.Pairs);
+        var affected = comparison.Affected.Take(5).Select(pair => $"K{pair.Source} → A{pair.Receiver} (ΔRT {Fmt(pair.RtDifference, "F2")} s)");
+        var worst = comparison.Worst;
+        return $"{lo.Rays:N0} → {hi.Rays:N0} yakınsama. Karşılaştırılabilir çift {comparison.Covered}/{comparison.Expected}. " +
+               $"En büyük farklar: RT60 {Fmt(worst.Rt60Mid, "F2")} s, C80 {Fmt(worst.C80, "F1")} dB, STI {Fmt(worst.Sti, "F2")}, " +
+               $"EDT {Fmt(worst.EdtMid, "F2")} s, G {Fmt(worst.StrengthG, "F1")} dB. " +
+               (comparison.Stable
+                   ? $"Her çift stabil.{(skippedHeavyRun ? " Ağır son koşu otomatik atlandı." : "")}"
+                   : $"Kararsız veya eksik çiftler: {string.Join(", ", affected)} ({comparison.Affected.Count} çift).");
     }
 
-    private static bool IsConvergenceStable(
-        ParameterSnapshot lo,
-        ParameterSnapshot hi,
-        out double drt,
-        out double dc80,
-        out double dsti,
-        out double dedt,
-        out double dg)
-    {
-        var comparison = SimulationConvergenceEvaluator.Compare(
-            new SimulationConvergenceMetrics(lo.RtMid, lo.C80, lo.Sti, lo.EdtMid, lo.G),
-            new SimulationConvergenceMetrics(hi.RtMid, hi.C80, hi.Sti, hi.EdtMid, hi.G));
-        drt = comparison.Rt60Difference;
-        dc80 = comparison.C80Difference;
-        dsti = comparison.StiDifference;
-        dedt = comparison.EdtDifference;
-        dg = comparison.StrengthDifference;
-        return comparison.IsStable;
-    }
+
 
     private static string BuildResultComparison(SimulationResult? previous, SimulationResult current)
     {
@@ -778,51 +795,38 @@ public sealed partial class ProjectWindowViewModel
 
     private string BuildMaterialAuditText(IReadOnlyDictionary<string, string> matMap)
     {
-        var groups = _workingSurfaces
-            .GroupBy(s => s.Category, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new
-            {
-                Category = g.Key,
-                Count = g.Count(),
-                Area = g.Sum(s => SurfaceTransformService.ComputeArea(s.Vertices)),
-                MaterialId = matMap.TryGetValue(g.Key, out var id) ? id : MaterialLibrary.Default.Id
-            })
-            .OrderByDescending(g => g.Area)
+        var missing = _workingSurfaces
+            .Select(surface => (surface, effective: MaterialResolver.Resolve(surface, _surfaceMaterialOverrides, matMap)))
+            .Where(item => !item.effective.IsAssigned || item.effective.MissingMaterialId is not null)
+            .Select(item => $"{item.surface.Name} (#{item.surface.Id}, {item.effective.MissingMaterialId ?? "atama yok"})")
             .ToArray();
-
-        var missing = groups
-            .Where(g => string.Equals(g.MaterialId, MaterialLibrary.Default.Id, StringComparison.OrdinalIgnoreCase))
-            .Take(6)
-            .Select(g => $"{g.Category} ({g.Count} yüzey)")
-            .ToArray();
-
-        if (missing.Length == 0)
-            return "Materyal denetimi: tüm kategoriler özelleştirilmiş görünüyor. Scattering verilerini de kontrol edin.";
-
-        return $"Materyal denetimi: varsayılan kalan öncelikli kategoriler: {string.Join(", ", missing)}.";
+        return missing.Length == 0
+            ? "Malzeme denetimi: tüm yüzeylerin malzeme atamaları doğrulandı."
+            : $"Malzeme denetimi: {missing.Length} yüzey kontrol edilmeli. {string.Join(", ", missing.Take(6))}";
     }
 
-    private static double AbsDiff(double a, double b) =>
-        double.IsFinite(a) && double.IsFinite(b) ? Math.Abs(a - b) : double.NaN;
 
     private static string Fmt(double value, string format) =>
         double.IsFinite(value) ? value.ToString(format, System.Globalization.CultureInfo.InvariantCulture) : "—";
 
-    private readonly record struct ParameterSnapshot(double RtMid, double C80, double Sti, double EdtMid, double G)
+    private sealed record ParameterSnapshot(
+        IReadOnlyDictionary<(int Source, int Receiver), SimulationConvergenceMetrics> Pairs)
     {
-        public int ValidMetricCount => new[] { RtMid, C80, Sti, EdtMid, G }.Count(double.IsFinite);
+        public double RtMid => Avg(Pairs.Values.Select(p => p.Rt60Mid));
+        public double C80 => Avg(Pairs.Values.Select(p => p.C80));
+        public double Sti => Avg(Pairs.Values.Select(p => p.Sti));
 
         public static ParameterSnapshot From(SimulationResult result)
         {
-            var aps = result.ComputedParameters is { Count: > 0 } computed
-                ? computed.ToArray()
-                : result.Echograms.Select(e => AcousticParameterCalculator.Compute(e, result.Parameters)).ToArray();
-            return new ParameterSnapshot(
-                Avg(aps.Select(a => a.RT60_Mid)),
-                Avg(aps.Select(a => a.Bands.FirstOrDefault(b => b.FrequencyHz == 1000)?.C80 ?? double.NaN)),
-                Avg(aps.Select(a => a.STI)),
-                Avg(aps.Select(a => Mid(a, b => b.EDT))),
-                Avg(aps.Select(a => a.Bands.FirstOrDefault(b => b.FrequencyHz == 1000)?.G ?? double.NaN)));
+            var aps = result.ComputedParameters ?? result.Echograms.Select(e => AcousticParameterCalculator.Compute(e, result.Parameters)).ToArray();
+            var pairs = new Dictionary<(int, int), SimulationConvergenceMetrics>();
+            foreach (var ap in aps)
+            {
+                var band = ap.Bands.FirstOrDefault(b => b.FrequencyHz == 1000);
+                pairs[(ap.SourceId, ap.ReceiverId)] = new(ap.RT60_Mid, band?.C80 ?? double.NaN,
+                    ap.STI, Mid(ap, b => b.EDT), band?.G ?? double.NaN);
+            }
+            return new ParameterSnapshot(pairs);
         }
 
         private static double Mid(AcousticParameters a, Func<BandParameters, double> selector)
@@ -848,7 +852,7 @@ public sealed partial class ProjectWindowViewModel
         MarkDirty();
         OnPropertyChanged(nameof(GridCellCount));
         OnPropertyChanged(nameof(GridEstimatedWorkText));
-        OnPropertyChanged(nameof(CanRunSimulation));
+        NotifyRunAvailability();
         OnPropertyChanged(nameof(HasSimulationBlockingIssues));
         OnPropertyChanged(nameof(SimulationPreflightText));
     }
@@ -867,8 +871,17 @@ public sealed partial class ProjectWindowViewModel
         completed.Dispose();
     }
 
-    private IReadOnlyList<string> GetSimulationBlockingIssues()
+    private IReadOnlyList<string> GetSimulationBlockingIssues(bool preview = false)
     {
+        if (preview && GridMapEnabled)
+        {
+            var full = GetSimulationBlockingIssues();
+            var fullGridError = ValidateGridMap();
+            if (fullGridError is null) return full;
+            var other = full.Where(issue => issue != fullGridError).ToList();
+            if (ValidateGridMap(preview: true) is { } gridIssue) other.Add(gridIssue);
+            return other;
+        }
         var revision = Interlocked.Read(ref _simulationInputRevision);
         if (_preflightCacheRevision == revision) return _preflightBlockingIssues;
 
@@ -890,19 +903,20 @@ public sealed partial class ProjectWindowViewModel
         if (!double.IsFinite(RelativeHumidity) || RelativeHumidity is < 10.0 or > 100.0)
             issues.Add("Bağıl nem %10–100 aralığında olmalı.");
 
-        var malformedSurfaces = _workingSurfaces.Count(s =>
-            s.Vertices.Count < 3 || s.Vertices.Any(v =>
-                !double.IsFinite(v.X) || !double.IsFinite(v.Y) || !double.IsFinite(v.Z)));
-        if (malformedSurfaces > 0)
-            issues.Add($"{malformedSurfaces} yüzeyde geçersiz geometri var.");
-
-        if (_workingSurfaces.Count > 0 && malformedSurfaces == 0 &&
-            RoomVolumeCalculator.Estimate(_workingSurfaces, _project.Unit).Origin == RoomVolumeOrigin.ClosedMesh)
+        var geometry = FrozenSimulationSurfaces;
+        if (_malformedSurfaceCount > 0)
+            issues.Add($"{_malformedSurfaceCount} yüzeyde geçersiz geometri var.");
+        if (_closedSimulationShell)
         {
-            var outsideSources = SourcePoints.Count(p => !RoomPointLocator.IsInside(p.Position, _workingSurfaces));
-            var outsideReceivers = ReceiverPoints.Count(p => !RoomPointLocator.IsInside(p.Position, _workingSurfaces));
-            if (outsideSources > 0) issues.Add($"{outsideSources} kaynak kapalı oda kabuğunun dışında.");
-            if (outsideReceivers > 0) issues.Add($"{outsideReceivers} alıcı kapalı oda kabuğunun dışında.");
+            if (!ReferenceEquals(_pointCheckSources, SourcePoints) || !ReferenceEquals(_pointCheckReceivers, ReceiverPoints))
+            {
+                _outsideSourceCount = SourcePoints.Count(p => !RoomPointLocator.IsInside(p.Position, geometry));
+                _outsideReceiverCount = ReceiverPoints.Count(p => !RoomPointLocator.IsInside(p.Position, geometry));
+                _pointCheckSources = SourcePoints;
+                _pointCheckReceivers = ReceiverPoints;
+            }
+            if (_outsideSourceCount > 0) issues.Add($"{_outsideSourceCount} kaynak kapalı oda kabuğunun dışında.");
+            if (_outsideReceiverCount > 0) issues.Add($"{_outsideReceiverCount} alıcı kapalı oda kabuğunun dışında.");
         }
 
         if (GridMapEnabled && ValidateGridMap() is { } gridError)
@@ -912,7 +926,7 @@ public sealed partial class ProjectWindowViewModel
         return _preflightBlockingIssues;
     }
 
-    private bool TryGetGridDimensions(out int cols, out int rows)
+    private bool TryGetGridDimensions(out int cols, out int rows, double? step = null)
     {
         cols = rows = 0;
         if (!double.IsFinite(GridXMin) || !double.IsFinite(GridXMax) ||
@@ -921,8 +935,8 @@ public sealed partial class ProjectWindowViewModel
             GridXMax <= GridXMin || GridYMax <= GridYMin)
             return false;
 
-        var colValue = ReceiverGrid.AxisPointCount(GridXMin, GridXMax, GridCellSize);
-        var rowValue = ReceiverGrid.AxisPointCount(GridYMin, GridYMax, GridCellSize);
+        var colValue = ReceiverGrid.AxisPointCount(GridXMin, GridXMax, step ?? GridCellSize);
+        var rowValue = ReceiverGrid.AxisPointCount(GridYMin, GridYMax, step ?? GridCellSize);
         if (colValue is < 1 or > int.MaxValue || rowValue is < 1 or > int.MaxValue)
             return false;
         cols = (int)colValue;
@@ -930,26 +944,10 @@ public sealed partial class ProjectWindowViewModel
         return true;
     }
 
-    private long EstimateGridWork(int cols, int rows)
-    {
-        var cells = Math.Min((long)cols * rows, 1_000_000_000L);
-        var rays = Math.Max(500L, RayCount / 5L);
-        var segments = Math.Max(1L, Math.Min(MaxOrder + 1L, TransitionOrder + 1L));
-        var sources = Math.Max(1L, SourcePoints.Count);
-        try
-        {
-            return checked(cells * rays * segments * sources);
-        }
-        catch (OverflowException)
-        {
-            return long.MaxValue;
-        }
-    }
-
     private static string ShortFingerprint(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "eski sürüm" : value[..Math.Min(10, value.Length)];
 
-    private string? ValidateGridMap()
+    private string? ValidateGridMap(bool preview = false)
     {
         if (!double.IsFinite(GridXMin) || !double.IsFinite(GridXMax) ||
             !double.IsFinite(GridYMin) || !double.IsFinite(GridYMax) ||
@@ -968,25 +966,28 @@ public sealed partial class ProjectWindowViewModel
             return "Izgara hücre boyutu sıfırdan büyük olmalıdır.";
         }
 
-        if (!TryGetGridDimensions(out var cols, out var rows))
+        var requested = BuildSimulationParameters(new ReceiverGrid(GridPlaneZ, GridXMin, GridXMax, GridYMin, GridYMax, GridCellSize));
+        var effective = preview ? requested.AsPreview() : requested;
+        var cellSize = effective.ReceiverGrid!.CellSize;
+        if (!TryGetGridDimensions(out var fullCols, out var fullRows) ||
+            !TryGetGridDimensions(out var cols, out var rows, cellSize))
         {
             return "Izgara harita boyutu hesaplanamadı.";
         }
 
         const int MaxGridCells = 4_000;
-        if ((long)cols * rows > MaxGridCells)
+        if ((long)fullCols * fullRows > MaxGridCells)
         {
-            return $"Izgara harita en fazla {MaxGridCells:N0} hücre olabilir; mevcut ayar {(long)cols * rows:N0} hücre üretiyor.";
+            return $"Izgara harita en fazla {MaxGridCells:N0} hücre olabilir; mevcut ayar {(long)fullCols * fullRows:N0} hücre üretiyor.";
         }
 
-        const long MaxEstimatedWork = 80_000_000;
-        var work = EstimateGridWork(cols, rows);
-        if (work > MaxEstimatedWork)
-        {
-            var suggestedCellSize = GridCellSize * Math.Sqrt(work / (double)MaxEstimatedWork);
-            return $"Izgara ayarı tahmini {work:N0} iş birimi üretiyor. Hücre boyutunu en az " +
-                   $"{suggestedCellSize:F2} {UnitShortName} yapın veya ışın/yansıma sayısını azaltın.";
-        }
+        // Büyük alıcı yarıçapları aynı ışının çok sayıda hücrede geliş üretmesine yol açar.
+        // Uzamsal indeks aramayı hızlandırır, bellekte tutulan bu gelişleri azaltmaz.
+        var radiusInCells = effective.ReceiverRadius / cellSize;
+        var overlappingCells = Math.Clamp(Math.Ceiling(Math.PI * radiusInCells * radiusInCells), 1, (long)cols * rows);
+        var segments = (long)effective.RayCount * Math.Max(1, SourcePoints.Count) * (Math.Min(MaxOrder, TransitionOrder) + 1);
+        if (overlappingCells * segments > 80_000_000)
+            return "Izgara için öngörülen geliş kayıt yükü çok yüksek. Alıcı yarıçapını veya ışın sayısını azaltın ya da hücreleri büyütün.";
 
         return null;
     }

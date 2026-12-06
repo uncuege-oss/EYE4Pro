@@ -34,8 +34,10 @@ public static class PanelHedefDetector
             .Cast<HedefYuzey>()
             .ToList();
 
+        var centerZ = hesaplananlar.Count == 0 ? 0 :
+            (hesaplananlar.Min(h => h.Centroid.Z) + hesaplananlar.Max(h => h.Centroid.Z)) / 2;
         return new PanelHedefSec(
-            SecHedef(hesaplananlar, konfig.TavanYuzeyId, TavanAdayi),
+            SecHedef(hesaplananlar, konfig.TavanYuzeyId, h => TavanAdayi(h) && h.Centroid.Z >= centerZ, ceiling: true),
             SecHedef(hesaplananlar, konfig.SolDuvarYuzeyId, SolDuvarAdayi(surfaces, konfig.SahneOnuYuzeyId)),
             SecHedef(hesaplananlar, konfig.SagDuvarYuzeyId, SagDuvarAdayi(surfaces, konfig.SahneOnuYuzeyId)));
     }
@@ -43,7 +45,7 @@ public static class PanelHedefDetector
     private static HedefYuzey? SecHedef(
         IReadOnlyList<HedefYuzey> tumYuzeyler,
         string? manuelId,
-        Func<HedefYuzey, bool> filtre)
+        Func<HedefYuzey, bool> filtre, bool ceiling = false)
     {
         if (!string.IsNullOrWhiteSpace(manuelId))
         {
@@ -55,12 +57,13 @@ public static class PanelHedefDetector
 
         return tumYuzeyler
             .Where(filtre)
-            .OrderByDescending(h => h.Area)
+            .OrderByDescending(h => ceiling ? h.Centroid.Z : 0)
+            .ThenByDescending(h => h.Area)
             .FirstOrDefault();
     }
 
     private static bool TavanAdayi(HedefYuzey h) =>
-        h.Normal.Z > HorizontalNzThreshold;
+        Math.Abs(h.Normal.Z) > HorizontalNzThreshold;
 
     // Sol/Sağ duvar adayı — kullanıcı bakış açısına göre değil, X eksenine göre sınıflandırılır:
     // centroidi X<0 bölgesinde olan = SOL, X>0 = SAĞ. Ön/arka duvar (|ny| baskın) elenir.

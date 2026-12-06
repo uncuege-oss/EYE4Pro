@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Kst.Acoustics.Core.Importing;
+using Kst.Acoustics.Core.Common.Geometry;
 using Kst.Acoustics.Core.Projects;
 
 namespace Kst.Acoustics.Core.Geometry;
@@ -110,202 +111,59 @@ public static class PanelYerlesimServisi
         // Sarkma metre → proje birimi
         var sarkma = konfig.SarkmaCikmaM * boyutlar.MetreCarpan;
 
-        foreach (var dilim in dilimler)
+        var targets = new[] { (Tip: PanelTipi.Tavan, Active: tavanAktif, Face: hedefler.Tavan),
+            (Tip: PanelTipi.DuvarSol, Active: solAktif, Face: hedefler.SolDuvar),
+            (Tip: PanelTipi.DuvarSag, Active: sagAktif, Face: hedefler.SagDuvar) };
+        foreach (var target in targets.Where(t => t.Active))
         {
-            if (tavanAktif)
+            var ceiling = target.Tip == PanelTipi.Tavan;
+            var face = target.Face;
+            var anchor = face?.Centroid ?? new Point3D(boyutlar.MinX, boyutlar.MinY, boyutlar.MinZ);
+            var scale = boyutlar.MetreCarpan;
+            var y0 = anchor.Y;
+            var other0 = ceiling ? anchor.X : anchor.Z;
+            // Work in local metres for consistent Clipper precision and a real 1 cm edge clearance.
+            double U(Point3D p) => ((ceiling ? p.X : p.Z) - other0) / scale;
+            double Y(double y) => (y - y0) / scale;
+            var min = ((ceiling ? boyutlar.MinX : boyutlar.MinZ) - other0) / scale;
+            var max = ((ceiling ? boyutlar.MaxX : boyutlar.MaxZ) - other0) / scale;
+            var contour = face?.Surface.Vertices.Select(p => new Point2D(U(p), Y(p.Y))).ToList();
+            var inset = contour is null ? null : ClipperAdaptor.Tampon(contour, -0.01);
+            var offset = face is null ? default : OdaIciOffset(face.Normal, anchor, odaMerkezi, sarkma);
+
+            Point3D ToPanel(Point2D v)
             {
-                var panel = TavanPaneliUret(dilim, hedefler.Tavan, sarkma, konfig.SarkmaCikmaM, boyutlar, odaMerkezi);
-                if (panel is not null) paneller.Add(panel);
+                var u = other0 + v.X * scale;
+                var y = y0 + v.Y * scale;
+                if (face is null)
+                    return ceiling ? new Point3D(u, y, boyutlar.MaxZ - sarkma)
+                        : new Point3D(target.Tip == PanelTipi.DuvarSol ? boyutlar.MinX + sarkma : boyutlar.MaxX - sarkma, y, u);
+                var n = face.Normal;
+                var p = ceiling
+                    ? new Point3D(u, y, anchor.Z - (n.X*(u-anchor.X) + n.Y*(y-anchor.Y)) / n.Z)
+                    : new Point3D(anchor.X - (n.Y*(y-anchor.Y) + n.Z*(u-anchor.Z)) / n.X, y, u);
+                return GeometryMath.Add(p, offset);
             }
 
-            if (solAktif)
+            if (face is not null && Math.Abs(ceiling ? face.Normal.Z : face.Normal.X) < 1e-9) continue;
+            foreach (var dilim in dilimler)
             {
-                var panel = DuvarPaneliUret(PanelTipi.DuvarSol, dilim, hedefler.SolDuvar, sarkma, konfig.SarkmaCikmaM, boyutlar, odaMerkezi);
-                if (panel is not null) paneller.Add(panel);
+                double lo = Y(Math.Min(dilim.BasY, dilim.BitY)), hi = Y(Math.Max(dilim.BasY, dilim.BitY));
+                List<Point2D> strip = [new(min,lo), new(max,lo), new(max,hi), new(min,hi)];
+                List<List<Point2D>> pieces = inset is null ? [strip] : ClipperAdaptor.Kesisim(inset, [strip]);
+                foreach (var loop in pieces)
+                {
+                    if (loop.Count < 3) continue;
+                    paneller.Add(new AcousticPanel
+                    {
+                        Tip = target.Tip, DilimNo = dilim.DilimNo, PanelEniM = dilim.PanelEniM,
+                        SarkmaCikmaM = konfig.SarkmaCikmaM, Vertices = loop.Select(ToPanel).ToList()
+                    });
+                    if (paneller.Count >= MaksimumPanelSayisi) return paneller;
+                }
             }
-
-            if (sagAktif)
-            {
-                var panel = DuvarPaneliUret(PanelTipi.DuvarSag, dilim, hedefler.SagDuvar, sarkma, konfig.SarkmaCikmaM, boyutlar, odaMerkezi);
-                if (panel is not null) paneller.Add(panel);
-            }
-
-            // Güvenlik: çok fazla panel üretilmek üzereyse durdur
-            if (paneller.Count >= MaksimumPanelSayisi)
-                break;
         }
-
         return paneller;
-    }
-
-    private static AcousticPanel? TavanPaneliUret(
-        PanelDilimi dilim, HedefYuzey? hedef, double sarkma, double sarkmaMetre,
-        SalonBoyutlari boyutlar, Point3D odaMerkezi)
-    {
-        const double epsilon = 0.01;
-
-        if (hedef is null)
-        {
-            // Fallback: yatay tavan varsay, bbox X aralığı
-            var zPanel = boyutlar.MaxZ - sarkma;
-            var xSol = boyutlar.MinX + epsilon;
-            var xSag = boyutlar.MaxX - epsilon;
-            return new AcousticPanel
-            {
-                Tip = PanelTipi.Tavan,
-                DilimNo = dilim.DilimNo,
-                PanelEniM = dilim.PanelEniM,
-                SarkmaCikmaM = sarkmaMetre,
-                Vertices = new List<Point3D>
-                {
-                    new(xSol, dilim.BasY, zPanel),
-                    new(xSag, dilim.BasY, zPanel),
-                    new(xSag, dilim.BitY, zPanel),
-                    new(xSol, dilim.BitY, zPanel)
-                }
-            };
-        }
-
-        var verts = hedef.Surface.Vertices;
-        var yMin = Math.Min(dilim.BasY, dilim.BitY);
-        var yMax = Math.Max(dilim.BasY, dilim.BitY);
-
-        // Tavan yüzeyinin kendi Y aralığı dışında dilim yoksa atla
-        var surfaceYMin = verts.Min(v => v.Y);
-        var surfaceYMax = verts.Max(v => v.Y);
-        var yShiritMin = Math.Max(yMin, surfaceYMin);
-        var yShiritMax = Math.Min(yMax, surfaceYMax);
-        if (yShiritMax - yShiritMin < 1e-6) return null;
-
-        // Y şeridinde tavan poligonunun X aralığı
-        if (!PoligonYSheridiXAraligi(verts, yShiritMin, yShiritMax, out var xSheritMin, out var xSheritMax))
-            return null;
-
-        xSheritMin += epsilon;
-        xSheritMax -= epsilon;
-        if (xSheritMax - xSheritMin < 1e-6) return null;
-
-        // Z'yi tavan düzleminden çöz: nz*Z = D - nx*X - ny*Y → Z = (D - nx*X - ny*Y) / nz
-        var n = hedef.Normal;
-        var d = hedef.PlaneD;
-        if (Math.Abs(n.Z) < 1e-6) return null;
-
-        double Z(double x, double y) => (d - n.X * x - n.Y * y) / n.Z;
-
-        var corner1 = new Point3D(xSheritMin, yShiritMin, Z(xSheritMin, yShiritMin));
-        var corner2 = new Point3D(xSheritMax, yShiritMin, Z(xSheritMax, yShiritMin));
-        var corner3 = new Point3D(xSheritMax, yShiritMax, Z(xSheritMax, yShiritMax));
-        var corner4 = new Point3D(xSheritMin, yShiritMax, Z(xSheritMin, yShiritMax));
-
-        var offset = OdaIciOffset(n, hedef.Centroid, odaMerkezi, sarkma);
-
-        return new AcousticPanel
-        {
-            Tip = PanelTipi.Tavan,
-            DilimNo = dilim.DilimNo,
-            PanelEniM = dilim.PanelEniM,
-            SarkmaCikmaM = sarkmaMetre,
-            Vertices = new List<Point3D>
-            {
-                Offset(corner1, offset),
-                Offset(corner2, offset),
-                Offset(corner3, offset),
-                Offset(corner4, offset)
-            }
-        };
-    }
-
-    private static AcousticPanel? DuvarPaneliUret(
-        PanelTipi tip, PanelDilimi dilim, HedefYuzey? hedef, double sarkma, double sarkmaMetre,
-        SalonBoyutlari boyutlar, Point3D odaMerkezi)
-    {
-        const double epsilon = 0.01;
-
-        if (hedef is null)
-        {
-            // Fallback: AABB hizalı dikey duvar
-            var xSabit = tip == PanelTipi.DuvarSol ? boyutlar.MinX + sarkma : boyutlar.MaxX - sarkma;
-            return new AcousticPanel
-            {
-                Tip = tip,
-                DilimNo = dilim.DilimNo,
-                PanelEniM = dilim.PanelEniM,
-                SarkmaCikmaM = sarkmaMetre,
-                Vertices = new List<Point3D>
-                {
-                    new(xSabit, dilim.BasY, boyutlar.MinZ),
-                    new(xSabit, dilim.BitY, boyutlar.MinZ),
-                    new(xSabit, dilim.BitY, boyutlar.MaxZ),
-                    new(xSabit, dilim.BasY, boyutlar.MaxZ)
-                }
-            };
-        }
-
-        var verts = hedef.Surface.Vertices;
-        var yMin = Math.Min(dilim.BasY, dilim.BitY);
-        var yMax = Math.Max(dilim.BasY, dilim.BitY);
-
-        // Duvar Y aralığına clip et
-        var surfaceYMin = verts.Min(v => v.Y);
-        var surfaceYMax = verts.Max(v => v.Y);
-        var yShiritMin = Math.Max(yMin, surfaceYMin);
-        var yShiritMax = Math.Min(yMax, surfaceYMax);
-        if (yShiritMax - yShiritMin < 1e-6) return null;
-
-        // Z aralığı: duvarın kendi Z'leri (eğimli tavanla birleşen duvarlarda üst sınır Y'ye bağlı olabilir,
-        // basit ilk versiyon: duvarın bbox Z'sini kullan, hafif epsilon)
-        var zMin = verts.Min(v => v.Z) + epsilon;
-        var zMax = verts.Max(v => v.Z) - epsilon;
-        if (zMax - zMin < 1e-6) return null;
-
-        var n = hedef.Normal;
-        var d = hedef.PlaneD;
-
-        // Düzlemden X'i çöz: nx*X = D - ny*Y - nz*Z → X = (D - ny*Y - nz*Z) / nx
-        if (Math.Abs(n.X) < 1e-6)
-        {
-            // X bileşeni yok (saf ön/arka duvar olur, sol/sağ duvar değil) — Y'den çözmek gerekir.
-            // Bu durumda hedef yanlış sınıflandırılmış demektir; emniyetli fallback'e dön.
-            var xSabit = tip == PanelTipi.DuvarSol ? boyutlar.MinX + sarkma : boyutlar.MaxX - sarkma;
-            return new AcousticPanel
-            {
-                Tip = tip,
-                DilimNo = dilim.DilimNo,
-                PanelEniM = dilim.PanelEniM,
-                SarkmaCikmaM = sarkmaMetre,
-                Vertices = new List<Point3D>
-                {
-                    new(xSabit, yShiritMin, zMin),
-                    new(xSabit, yShiritMax, zMin),
-                    new(xSabit, yShiritMax, zMax),
-                    new(xSabit, yShiritMin, zMax)
-                }
-            };
-        }
-
-        double X(double y, double z) => (d - n.Y * y - n.Z * z) / n.X;
-
-        var corner1 = new Point3D(X(yShiritMin, zMin), yShiritMin, zMin);
-        var corner2 = new Point3D(X(yShiritMax, zMin), yShiritMax, zMin);
-        var corner3 = new Point3D(X(yShiritMax, zMax), yShiritMax, zMax);
-        var corner4 = new Point3D(X(yShiritMin, zMax), yShiritMin, zMax);
-
-        var offset = OdaIciOffset(n, hedef.Centroid, odaMerkezi, sarkma);
-
-        return new AcousticPanel
-        {
-            Tip = tip,
-            DilimNo = dilim.DilimNo,
-            PanelEniM = dilim.PanelEniM,
-            SarkmaCikmaM = sarkmaMetre,
-            Vertices = new List<Point3D>
-            {
-                Offset(corner1, offset),
-                Offset(corner2, offset),
-                Offset(corner3, offset),
-                Offset(corner4, offset)
-            }
-        };
     }
 
     private static Vector3D OdaIciOffset(Vector3D normal, Point3D yuzeyCentroid, Point3D odaMerkezi, double sarkma)
@@ -316,46 +174,6 @@ public static class PanelYerlesimServisi
                      + (odaMerkezi.Z - yuzeyCentroid.Z) * (-normal.Z);
         var dir = icSart >= 0 ? new Vector3D(-normal.X, -normal.Y, -normal.Z) : normal;
         return new Vector3D(dir.X * sarkma, dir.Y * sarkma, dir.Z * sarkma);
-    }
-
-    private static Point3D Offset(Point3D p, Vector3D v) => new(p.X + v.X, p.Y + v.Y, p.Z + v.Z);
-
-    // Poligonun Y∈[yMin,yMax] şeridindeki X aralığını döner. Y şeridi içinde kalan vertice'ler ve
-    // şerit sınırlarıyla kesişen edge'lerin X'leri toplanır.
-    private static bool PoligonYSheridiXAraligi(
-        IReadOnlyList<Point3D> verts, double yMin, double yMax,
-        out double xMin, out double xMax)
-    {
-        xMin = double.PositiveInfinity;
-        xMax = double.NegativeInfinity;
-
-        int n = verts.Count;
-        for (int i = 0; i < n; i++)
-        {
-            var p = verts[i];
-            if (p.Y >= yMin - 1e-9 && p.Y <= yMax + 1e-9)
-            {
-                if (p.X < xMin) xMin = p.X;
-                if (p.X > xMax) xMax = p.X;
-            }
-
-            var q = verts[(i + 1) % n];
-            CheckIntersection(p, q, yMin, ref xMin, ref xMax);
-            CheckIntersection(p, q, yMax, ref xMin, ref xMax);
-        }
-
-        return xMax > xMin;
-    }
-
-    private static void CheckIntersection(Point3D p, Point3D q, double y, ref double xMin, ref double xMax)
-    {
-        var dy = q.Y - p.Y;
-        if (Math.Abs(dy) < 1e-9) return;
-        var t = (y - p.Y) / dy;
-        if (t < -1e-9 || t > 1 + 1e-9) return;
-        var x = p.X + t * (q.X - p.X);
-        if (x < xMin) xMin = x;
-        if (x > xMax) xMax = x;
     }
 
     private static IEnumerable<PanelDilimi> PanelDilimleriniHesapla(
@@ -506,6 +324,31 @@ public static class PanelYerlesimServisi
         return new Point3D(origin.X + rx, origin.Y + ry, origin.Z + rz);
     }
 
+    public static AcousticsProject RecoverPanelOwnership(AcousticsProject project)
+    {
+        if (project.PanelKonfigurasyon?.Paneller is not { Count: > 0 } panels) return project;
+        var known = project.Surfaces.Where(s => s.GeneratedPanelId.HasValue)
+            .Select(s => s.GeneratedPanelId!.Value).ToHashSet();
+        var missing = panels.Where(p => !known.Contains(p.Id)).ToArray();
+        if (missing.Length == 0) return project;
+        var bounds = BoyutlariHesapla(project.Surfaces, project.PanelKonfigurasyon.SahneOnuYuzeyId, project.Unit);
+        var legacy = project.Surfaces.Where(s => !s.GeneratedPanelId.HasValue && s.OwnerId is null)
+            .ToLookup(s => (s.Category, s.Name));
+        var owners = new Dictionary<int, Guid>();
+        foreach (var expected in PanelleriYuzeyeAktar(missing, 1, bounds))
+        {
+            // A CAD layer name alone is never evidence of ownership. Ambiguous matches remain untouched.
+            var matches = legacy[(expected.Category, expected.Name)]
+                .Where(s => s.Vertices.SequenceEqual(expected.Vertices)).Take(2).ToArray();
+            if (matches.Length == 1) owners[matches[0].Id] = expected.GeneratedPanelId!.Value;
+        }
+        return owners.Count == 0 ? project : project with
+        {
+            Surfaces = project.Surfaces.Select(s => owners.TryGetValue(s.Id, out var owner)
+                ? s with { GeneratedPanelId = owner } : s).ToArray()
+        };
+    }
+
     public static List<ProjectSurface> PanelleriYuzeyeAktar(
         IEnumerable<AcousticPanel> paneller,
         int baslangicId,
@@ -539,7 +382,7 @@ public static class PanelYerlesimServisi
 
             string name = $"{layerName}-{p.DilimNo}";
             
-            result.Add(new ProjectSurface(id++, name, layerName, rotPanel.Vertices));
+            result.Add(new ProjectSurface(id++, name, layerName, rotPanel.Vertices) { GeneratedPanelId = p.Id });
         }
 
         return result;

@@ -240,61 +240,11 @@ public partial class MainWindowViewModel
             return null;
         }
 
-        var centroid = ComputeCentroid(finiteVertices);
-        var normal   = ComputeSurfaceNormal(finiteVertices);
         var unit = _currentProject?.Unit ?? SurfaceImportUnit.Meters;
-        var offset = 0.1 / ProjectScalingService.GetMetersPerUnit(unit);
-
-        var plus = new Point3D(
-            centroid.X + normal.X * offset,
-            centroid.Y + normal.Y * offset,
-            centroid.Z + normal.Z * offset);
-        var minus = new Point3D(
-            centroid.X - normal.X * offset,
-            centroid.Y - normal.Y * offset,
-            centroid.Z - normal.Z * offset);
-
-        // Yüzey winding'i DXF'te güvenilir olmayabilir. İki normal tarafını da kapalı
-        // kabuğa karşı sınayıp içeride kalan adayı seç.
-        var plusInside = RoomPointLocator.IsInside(plus, ProjectSurfaces);
-        var minusInside = RoomPointLocator.IsInside(minus, ProjectSurfaces);
-        if (plusInside != minusInside) return plusInside ? plus : minus;
-
-        // Açık kabukta kesin içeride testi mümkün değildir. Güvenli tahmin olarak oda
-        // köşe merkezine yakın tarafı seç; en azından normalin rastgele yönüne bağlı kalma.
-        var roomVertices = ProjectSurfaces.SelectMany(s => s.Vertices).Where(IsFinite).ToArray();
-        if (roomVertices.Length == 0) return plus;
-        var roomCenter = ComputeCentroid(roomVertices);
-        return DistanceSquared(plus, roomCenter) <= DistanceSquared(minus, roomCenter)
-            ? plus
-            : minus;
-    }
-
-    private static Point3D ComputeCentroid(IReadOnlyList<Point3D> v) =>
-        new(v.Average(p => p.X), v.Average(p => p.Y), v.Average(p => p.Z));
-
-    private static Point3D ComputeSurfaceNormal(IReadOnlyList<Point3D> v)
-    {
-        double nx = 0, ny = 0, nz = 0;
-        for (var i = 0; i < v.Count; i++)
-        {
-            var current = v[i];
-            var next = v[(i + 1) % v.Count];
-            nx += (current.Y - next.Y) * (current.Z + next.Z);
-            ny += (current.Z - next.Z) * (current.X + next.X);
-            nz += (current.X - next.X) * (current.Y + next.Y);
-        }
-
-        var len = Math.Sqrt(nx * nx + ny * ny + nz * nz);
-        return len < 1e-10 ? new Point3D(0, 0, 1) : new Point3D(nx / len, ny / len, nz / len);
-    }
-
-    private static double DistanceSquared(Point3D a, Point3D b)
-    {
-        var dx = a.X - b.X;
-        var dy = a.Y - b.Y;
-        var dz = a.Z - b.Z;
-        return dx * dx + dy * dy + dz * dz;
+        var closed = RoomVolumeCalculator.Estimate(ProjectSurfaces, unit).Origin == RoomVolumeOrigin.ClosedMesh;
+        var point = RoomPointLocator.NearSurface(surface, ProjectSurfaces, unit, closed);
+        if (point is null) StatusMessage = $"{role} için yüzeyin iç tarafında geçerli konum bulunamadı.";
+        return point;
     }
 
     private static bool IsFinite(Point3D point) =>

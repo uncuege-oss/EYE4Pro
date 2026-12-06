@@ -37,17 +37,24 @@ public partial class DxfKatPlaniParser
         double scale = HamOlcegiOku(dxf);
         var raw = ExtractRawSegments(dxf, scale);
         var detection = ExtractRawSegments(dxf, scale, includeAnnotationLayers: false);
-        return new BinaKat {
+        var kat = new BinaKat {
             DxfFilePath = filePath, UnitWarning = UnitWarning,
             HamSegmentler = raw, HamTespitSegmentler = detection,
             HamMetinler = ExtractRawTexts(dxf, scale),
             DxfArclar = ExtractRawArcs(dxf, scale).Select(a => new BinaDxfArc {
                 Merkez = a.Merkez, R = a.R, BasAciDeg = a.BasDeg, BitAciDeg = a.BitDeg }).ToList()
         };
+        if (dxf.DrawingVariables.InsUnits == DrawingUnits.Millimeters)
+        {
+            MimariKatmanliCizim.KapiOlceginiDogrula(kat);
+            UnitWarning = kat.UnitWarning;
+        }
+        return kat;
     }
 
     private double HamOlcegiOku(DxfDocument dxf)
     {
+        UnitWarning = null;
         double scale = GetMetersPerDrawingUnit(dxf.DrawingVariables.InsUnits);
         if (dxf.DrawingVariables.InsUnits == DrawingUnits.Unitless)
         {

@@ -40,6 +40,24 @@ public sealed class MimariKatmanOnizlemeCanvas : Control
         Cursor = new Cursor(StandardCursorType.Hand);
     }
 
+    public bool OlcekCubuguGoster { get; init; }
+    public event Action<double?>? CetvelDegisti;
+    private Point? _ilkNokta, _sonNokta;
+    private bool _olcuyor;
+    public bool CetvelEtkin => _olcuyor || _sonNokta.HasValue;
+    public bool IkinciNoktaBekleniyor => _olcuyor && _ilkNokta.HasValue;
+    public void CetveliBaslat() => CetveliAyarla(true);
+    public void CetveliTemizle() => CetveliAyarla(false);
+
+    private void CetveliAyarla(bool baslat)
+    {
+        _olcuyor = baslat;
+        _ilkNokta = _sonNokta = null;
+        Cursor = new Cursor(baslat ? StandardCursorType.Cross : StandardCursorType.Hand);
+        CetvelDegisti?.Invoke(null);
+        InvalidateVisual();
+    }
+
     public void CizimiGoster(BinaKat kat)
     {
         var segments = kat.HamSegmentler.Where(s => Finite(s.A) && Finite(s.B)).ToList();
@@ -129,6 +147,30 @@ public sealed class MimariKatmanOnizlemeCanvas : Control
                 context.DrawText(Format(value, 10), new Point(x, y - 11));
                 if (++count >= 1800) break;
             }
+            if (OlcekCubuguGoster)
+            {
+                var pen = new Pen(Brushes.Gold, 2);
+                double nominal = 100 / _scale;
+                double decade = Math.Pow(10, Math.Floor(Math.Log10(nominal)));
+                double step = nominal / decade;
+                double metres = decade * (step >= 5 ? 5 : step >= 2 ? 2 : 1);
+                double left = 12, right = left + metres * _scale, y = bounds.Height - 12;
+                context.FillRectangle(BackgroundBrush, new Rect(6, y - 24, Math.Max(92, right - left + 16), 34));
+                context.DrawText(Format($"{metres:G4} m", 12), new Point(left, y - 22));
+                context.DrawLine(pen, new Point(left, y), new Point(right, y));
+                foreach (double x in new[] { left, right })
+                    context.DrawLine(pen, new Point(x, y - 4), new Point(x, y + 3));
+                Point Ekran(Point p) => new(p.X * _scale + _offset.X, -p.Y * _scale + _offset.Y);
+                if (_ilkNokta is Point ilk)
+                {
+                    context.DrawEllipse(Brushes.Gold, null, Ekran(ilk), 4, 4);
+                    if (_sonNokta is Point son)
+                    {
+                        context.DrawLine(pen, Ekran(ilk), Ekran(son));
+                        context.DrawEllipse(Brushes.Gold, null, Ekran(son), 4, 4);
+                    }
+                }
+            }
         }
     }
 
@@ -137,6 +179,27 @@ public sealed class MimariKatmanOnizlemeCanvas : Control
         base.OnPointerPressed(e);
         var p = e.GetCurrentPoint(this);
         if (!p.Properties.IsLeftButtonPressed && !p.Properties.IsMiddleButtonPressed) return;
+        if (_olcuyor && _hasContent && p.Properties.IsLeftButtonPressed)
+        {
+            var nokta = new Point((p.Position.X - _offset.X) / _scale, (_offset.Y - p.Position.Y) / _scale);
+            if (_ilkNokta is Point ilk)
+            {
+                double mesafe = double.Hypot(nokta.X - ilk.X, nokta.Y - ilk.Y);
+                if (mesafe > 0 && double.IsFinite(mesafe))
+                {
+                    _sonNokta = nokta;
+                    _olcuyor = false;
+                    Cursor = new Cursor(StandardCursorType.Hand);
+                    CetvelDegisti?.Invoke(mesafe);
+                }
+            }
+            else
+            {
+                _ilkNokta = nokta;
+                CetvelDegisti?.Invoke(null);
+            }
+            InvalidateVisual(); e.Handled = true; return;
+        }
         Focus(); _panning = true; _panStart = p.Position; _panOffset = _offset;
         e.Pointer.Capture(this); Cursor = new Cursor(StandardCursorType.SizeAll); e.Handled = true;
     }
@@ -153,13 +216,13 @@ public sealed class MimariKatmanOnizlemeCanvas : Control
     {
         base.OnPointerReleased(e);
         if (!_panning) return;
-        _panning = false; e.Pointer.Capture(null); Cursor = new Cursor(StandardCursorType.Hand); e.Handled = true;
+        _panning = false; e.Pointer.Capture(null); Cursor = new Cursor(_olcuyor ? StandardCursorType.Cross : StandardCursorType.Hand); e.Handled = true;
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
-        _panning = false; Cursor = new Cursor(StandardCursorType.Hand);
+        _panning = false; Cursor = new Cursor(_olcuyor ? StandardCursorType.Cross : StandardCursorType.Hand);
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

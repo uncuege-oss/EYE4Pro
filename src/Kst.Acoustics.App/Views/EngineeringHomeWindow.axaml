@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="Kst.Acoustics.App.Views.EngineeringHomeWindow" Width="1180" Height="760" MinWidth="780" MinHeight="540" CanResize="True" WindowStartupLocation="CenterScreen" Background="#091019" Title="Eye4Pro Mühendislik &amp; Mimarlık">
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:app="using:Kst.Acoustics.App" x:Class="Kst.Acoustics.App.Views.EngineeringHomeWindow" Width="1180" Height="760" MinWidth="780" MinHeight="540" CanResize="True" WindowStartupLocation="CenterScreen" Background="#091019" Title="Eye4Pro Mühendislik &amp; Mimarlık">
   <Window.Styles>
     <Style Selector="Border.family">
       <Setter Property="Background" Value="#101B25" />
@@ -34,6 +34,7 @@
       <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
         <TextBlock Text="Eye4Pro Mühendislik &amp; Mimarlık" Foreground="#F0F7FC" FontSize="25" FontWeight="SemiBold" />
         <TextBlock Text="Akustik, Elektrik, Mekanik, İnşaat, Çevre, Harita Ve Mimarlık Disiplinleri İçin Modüler Çalışma Alanları" Foreground="#8BA4BA" FontSize="12" TextWrapping="Wrap" />
+        <TextBlock Text="{x:Static app:App.VersionLabel}" Foreground="#A8BED0" FontSize="12" />
       </StackPanel>
     </Grid>
     <Grid Grid.Row="1" ColumnDefinitions="*,*" RowDefinitions="3.2*,2.5*,1.8*,1.5*">

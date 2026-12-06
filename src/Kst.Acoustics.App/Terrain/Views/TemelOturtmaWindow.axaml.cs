@@ -52,7 +52,7 @@ public partial class TemelOturtmaWindow : Window
 
     private async void BinaEkle_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        var path = await DosyaSec("Bina Seç (.e4bina.json)", "EYE4PRO Bina Geometrisi", "*.e4bina.json");
+        var path = await DosyaSec("Bina Seç (.e4bina)", "EYE4PRO Bina Geometrisi", "*.e4bina", "*.e4bina.json");
         if (path is null) return;
         try
         {
@@ -253,13 +253,13 @@ public partial class TemelOturtmaWindow : Window
 
     // ── Yardımcılar ───────────────────────────────────────────────────────────
 
-    private async Task<string?> DosyaSec(string baslik, string tipAd, string desen)
+    private async Task<string?> DosyaSec(string baslik, string tipAd, params string[] desenler)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = baslik,
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType(tipAd) { Patterns = [desen] }]
+            FileTypeFilter = [new FilePickerFileType(tipAd) { Patterns = desenler }]
         });
         return files.Count > 0 ? files[0].Path.LocalPath : null;
     }

@@ -32,13 +32,14 @@ public sealed class DxfUnitConfirmDialog : Window
         string summary,
         double suggestedScale,
         bool detected,
-        IReadOnlyList<string>? qualityItems)
+        IReadOnlyList<string>? qualityItems,
+        (double X, double Y, double Z)? dimensions)
     {
         _options = BuildOptions(suggestedScale);
 
         Title           = "DXF Birim Onayı";
         Width           = 520;
-        Height          = qualityItems is { Count: > 0 } ? 430 : 320;
+        Height          = qualityItems is { Count: > 0 } ? 465 : 355;
         CanResize       = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background      = Brushes.White;
@@ -116,6 +117,18 @@ public sealed class DxfUnitConfirmDialog : Window
         root.Children.Add(summaryText);
         root.Children.Add(hint);
         root.Children.Add(_unitCombo);
+        if (dimensions is { } size)
+        {
+            var dimensionsText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,8,0,0) };
+            void RefreshSize()
+            {
+                var scale = _options[Math.Max(0, _unitCombo.SelectedIndex)].Scale;
+                dimensionsText.Text = $"Bu birimle dış ölçüler: {size.X*scale:N2} × {size.Y*scale:N2} × {size.Z*scale:N2} m";
+            }
+            RefreshSize();
+            _unitCombo.SelectionChanged += (_, _) => RefreshSize();
+            root.Children.Add(dimensionsText);
+        }
         if (BuildQualityBlock(qualityItems) is { } qualityBlock)
             root.Children.Add(qualityBlock);
         root.Children.Add(buttons);
@@ -220,9 +233,10 @@ public sealed class DxfUnitConfirmDialog : Window
         string summary,
         double suggestedScale,
         bool detected,
-        IReadOnlyList<string>? qualityItems = null)
+        IReadOnlyList<string>? qualityItems = null,
+        (double X, double Y, double Z)? dimensions = null)
     {
-        var dlg = new DxfUnitConfirmDialog(summary, suggestedScale, detected, qualityItems);
+        var dlg = new DxfUnitConfirmDialog(summary, suggestedScale, detected, qualityItems, dimensions);
         await dlg.ShowDialog(owner);
         return dlg._result;
     }

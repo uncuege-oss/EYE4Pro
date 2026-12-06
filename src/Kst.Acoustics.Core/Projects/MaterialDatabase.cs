@@ -1,216 +1,233 @@
-using System.Text.Json;
-using System.Timers;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace Kst.Acoustics.Core.Projects;
 
-/// <summary>
-/// Yerleşik preset'lere ek olarak kullanıcı tanımlı materyalleri
-/// kalıcı JSON dosyasında saklar. Singleton.
-/// </summary>
-public sealed class MaterialDatabase
+/// <summary>Paylaşılan malzeme ve favori listelerini süreçler arasında kayıpsız saklar.</summary>
+public sealed class MaterialDatabase : IDisposable
 {
-    public static readonly MaterialDatabase Instance = new();
-    public event Action? Changed;
-
-    private static readonly string DbPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "EYE4PRO", "materials.json");
-
-    private static readonly string FavoritesPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "EYE4PRO", "material_favorites.json");
-
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
+    private static readonly Lazy<MaterialDatabase> DefaultDatabase = new(() => new MaterialDatabase(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EYE4PRO")));
+    public static MaterialDatabase Instance => DefaultDatabase.Value;
+    public event Action? Changed;
 
-    private readonly List<AcousticMaterial> _custom = [];
-    private readonly HashSet<string> _favorites = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _gate = new();
+    private readonly string _directory;
+    private readonly string _favoritesPath;
+    private readonly string _mutexName;
     private readonly FileSystemWatcher? _watcher;
     private readonly System.Timers.Timer _debounceTimer;
+    private List<AcousticMaterial> _custom = [];
+    private Dictionary<string, string> _loadedValues = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _favorites = DefaultFavorites();
+    private bool _disposed;
+    public string FilePath { get; }
+    public string LastStorageError { get; private set; } = string.Empty;
 
-    private MaterialDatabase()
+    public MaterialDatabase(string directory)
     {
-        Load();
-        LoadFavorites();
-
+        _directory = Path.GetFullPath(directory);
+        FilePath = Path.Combine(_directory, "materials.json");
+        _favoritesPath = Path.Combine(_directory, "material_favorites.json");
+        var key = OperatingSystem.IsWindows() ? FilePath.ToUpperInvariant() : FilePath;
+        _mutexName = "Eye4ProMaterials_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
         _debounceTimer = new System.Timers.Timer(500) { AutoReset = false };
-        _debounceTimer.Elapsed += (_, _) =>
-        {
-            Debug.WriteLine("MaterialDatabase: Debounce timer elapsed, triggering Reload().");
-            // Reload takes place in a background thread now. Event subscribers (UI) should use Dispatcher!
-            Reload();
-        };
-
+        _debounceTimer.Elapsed += (_, _) => Reload();
+        Reload();
         try
         {
-            var dir = Path.GetDirectoryName(DbPath);
-            if (dir != null && Directory.Exists(dir))
-            {
-                _watcher = new FileSystemWatcher(dir, "*.json") { EnableRaisingEvents = true };
-                _watcher.Changed += (_, e) => 
-                { 
-                    if (e.FullPath == DbPath || e.FullPath == FavoritesPath) 
-                    {
-                        Debug.WriteLine($"MaterialDatabase: File changed detected: {e.FullPath}. Debouncing...");
-                        _debounceTimer.Stop();
-                        _debounceTimer.Start();
-                    }
-                };
-            }
+            Directory.CreateDirectory(_directory);
+            _watcher = new FileSystemWatcher(_directory, "*.json");
+            _watcher.Changed += OnFileChanged;
+            _watcher.Created += OnFileChanged;
+            _watcher.Deleted += OnFileChanged;
+            _watcher.Renamed += OnFileChanged;
+            _watcher.EnableRaisingEvents = true;
         }
-        catch (Exception ex)
-        { 
-            Debug.WriteLine($"MaterialDatabase: Watcher init failed: {ex.Message}");
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { Debug.WriteLine(ex.Message); }
+    }
+
+    private void OnFileChanged(object sender, FileSystemEventArgs e)
+    {
+        if (e.Name is not ("materials.json" or "material_favorites.json")) return;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _debounceTimer.Stop();
+            _debounceTimer.Start();
+        }
+    }
+
+    private static HashSet<string> DefaultFavorites() => MaterialLibrary.Presets
+        .Where(m => !m.Id.StartsWith("master_", StringComparison.OrdinalIgnoreCase))
+        .Select(m => m.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private List<AcousticMaterial> ReadMaterials()
+    {
+        var result = new List<AcousticMaterial>();
+        if (!File.Exists(FilePath)) return result;
+        using var document = JsonDocument.Parse(File.ReadAllText(FilePath));
+        foreach (var entry in document.RootElement.EnumerateArray())
+            result.Add(ParseMaterialElement(entry) ?? throw new InvalidDataException("Malzeme dosyasında geçersiz kayıt var."));
+        return result;
+    }
+
+    private HashSet<string> ReadFavorites()
+    {
+        if (!File.Exists(_favoritesPath)) return DefaultFavorites();
+        var ids = JsonSerializer.Deserialize<string[]>(File.ReadAllText(_favoritesPath));
+        return (ids ?? throw new InvalidDataException("Favori listesi geçersiz."))
+            .Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private void SetLoaded(List<AcousticMaterial> values)
+    {
+        _custom = values;
+        _loadedValues = values.ToDictionary(m => m.Id, m => JsonSerializer.Serialize(m, JsonOpts), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static void WriteAtomic<T>(string path, T value)
+    {
+        var dir = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(dir);
+        var temp = Path.Combine(dir, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(output, value, JsonOpts);
+                output.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    private bool InTransaction(Func<bool> operation, out string error)
+    {
+        lock (_gate)
+        {
+            error = string.Empty;
+            if (_disposed) return false;
+            try
+            {
+                using var mutex = new Mutex(false, _mutexName);
+                bool entered;
+                try { entered = mutex.WaitOne(TimeSpan.FromSeconds(4)); }
+                catch (AbandonedMutexException) { entered = true; }
+                if (!entered) throw new IOException("Kütüphane başka bir işlem tarafından kullanılıyor.");
+                try { LastStorageError = string.Empty; return operation(); }
+                finally { mutex.ReleaseMutex(); }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or InvalidDataException)
+            { error = LastStorageError = ex.Message; return false; }
         }
     }
 
     public void Reload()
     {
-        _custom.Clear();
-        _favorites.Clear();
-        Load();
-        LoadFavorites();
-        Changed?.Invoke();
+        if (InTransaction(() =>
+        {
+            var materials = ReadMaterials();
+            var favorites = ReadFavorites();
+            SetLoaded(materials);
+            _favorites = favorites;
+            return true;
+        }, out _)) Changed?.Invoke();
     }
 
-    // ── Erişim ────────────────────────────────────────────────────────────────
-
     public IReadOnlyList<AcousticMaterial> BuiltIn => MaterialLibrary.Presets;
-    public IReadOnlyList<AcousticMaterial> Custom  => _custom;
-
-    /// <summary>Yerleşik + özel tüm materyaller.</summary>
-    public IReadOnlyList<AcousticMaterial> All =>
-        [.. MaterialLibrary.Presets, .. _custom];
-
+    public IReadOnlyList<AcousticMaterial> Custom { get { lock (_gate) return _custom.ToArray(); } }
+    public IReadOnlyList<AcousticMaterial> All { get { lock (_gate) return [.. BuiltIn, .. _custom]; } }
     public IReadOnlyList<AcousticMaterial> Favorites
     {
         get
         {
-            var items = All.Where(m => _favorites.Contains(m.Id)).ToArray();
-            return items.Length > 0 ? items : [MaterialLibrary.Default];
-        }
-    }
-
-    public bool IsFavorite(string id) => _favorites.Contains(id);
-
-    public void SetFavorite(string id, bool isFavorite)
-    {
-        if (isFavorite) _favorites.Add(id);
-        else _favorites.Remove(id);
-        SaveFavorites();
-    }
-
-    // ── CRUD ──────────────────────────────────────────────────────────────────
-
-    public bool Add(AcousticMaterial material)
-    {
-        if (All.Any(m => string.Equals(m.Id, material.Id, StringComparison.OrdinalIgnoreCase)))
-            return false;
-
-        _custom.Add(material);
-        Save();
-        Changed?.Invoke();
-        return true;
-    }
-
-    public bool Update(AcousticMaterial updated)
-    {
-        var idx = _custom.FindIndex(m =>
-            string.Equals(m.Id, updated.Id, StringComparison.OrdinalIgnoreCase));
-        if (idx < 0) return false;
-
-        _custom[idx] = updated;
-        Save();
-        Changed?.Invoke();
-        return true;
-    }
-
-    public bool Remove(string id)
-    {
-        var removed = _custom.RemoveAll(m =>
-            string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)) > 0;
-        if (removed) { Save(); Changed?.Invoke(); }
-        return removed;
-    }
-
-    public AcousticMaterial? FindById(string id) =>
-        All.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
-
-    // ── Kalıcı depolama ───────────────────────────────────────────────────────
-
-    public void Save()
-    {
-        try
-        {
-            var dir = Path.GetDirectoryName(DbPath)!;
-            Directory.CreateDirectory(dir);
-            var json = JsonSerializer.Serialize(_custom, JsonOpts);
-            File.WriteAllText(DbPath, json);
-        }
-        catch { /* Sessiz hata — uygulama çalışmaya devam eder */ }
-    }
-
-    private void Load()
-    {
-        try
-        {
-            if (!File.Exists(DbPath)) return;
-            var json = File.ReadAllText(DbPath);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
-
-            foreach (var el in doc.RootElement.EnumerateArray())
+            lock (_gate)
             {
-                var mat = ParseMaterialElement(el);
-                if (mat is not null) _custom.Add(mat);
+                var items = All.Where(m => _favorites.Contains(m.Id)).ToArray();
+                return items.Length > 0 ? items : [MaterialLibrary.Default];
             }
         }
-        catch { /* Bozuk dosya — boş başla */ }
     }
 
-    private void LoadFavorites()
+    public bool IsFavorite(string id) { lock (_gate) return _favorites.Contains(id); }
+    public void SetFavorite(string id, bool isFavorite) => TrySetFavorite(id, isFavorite, out _);
+    public bool TrySetFavorite(string id, bool isFavorite, out string error) => InTransaction(() =>
     {
-        try
-        {
-            if (!File.Exists(FavoritesPath))
-            {
-                foreach (var material in MaterialLibrary.Presets.Where(m => !m.Id.StartsWith("master_", StringComparison.OrdinalIgnoreCase)))
-                    _favorites.Add(material.Id);
-                SaveFavorites();
-                return;
-            }
+        var favorites = ReadFavorites();
+        if (isFavorite) favorites.Add(id); else favorites.Remove(id);
+        WriteAtomic(_favoritesPath, favorites.Order(StringComparer.OrdinalIgnoreCase).ToArray());
+        _favorites = favorites;
+        return true;
+    }, out error);
 
-            var json = File.ReadAllText(FavoritesPath);
-            var ids = JsonSerializer.Deserialize<List<string>>(json, JsonOpts) ?? [];
-            foreach (var id in ids.Where(id => !string.IsNullOrWhiteSpace(id)))
-                _favorites.Add(id);
-        }
-        catch
-        {
-            _favorites.Add(MaterialLibrary.Default.Id);
-        }
-    }
-
-    private void SaveFavorites()
+    private bool ChangeMaterials(Func<List<AcousticMaterial>, bool> edit, out string error)
     {
-        try
+        bool changed = InTransaction(() =>
         {
-            var dir = Path.GetDirectoryName(FavoritesPath)!;
-            Directory.CreateDirectory(dir);
-            var json = JsonSerializer.Serialize(_favorites.Order(StringComparer.OrdinalIgnoreCase).ToArray(), JsonOpts);
-            File.WriteAllText(FavoritesPath, json);
-        }
-        catch { /* Sessiz hata — uygulama çalışmaya devam eder */ }
+            var values = ReadMaterials();
+            if (!edit(values)) return false;
+            WriteAtomic(FilePath, values);
+            SetLoaded(values);
+            return true;
+        }, out error);
+        if (changed) Changed?.Invoke();
+        return changed;
     }
 
-    /// <summary>
-    /// Hem eski (6 bantlı Alpha + sayısal Scattering) hem yeni
-    /// (8 bantlı Alpha + dizi Scattering) JSON formatını okur.
-    /// </summary>
+    private static bool SameId(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    public bool Add(AcousticMaterial material) => TryAdd(material, out _);
+    public bool TryAdd(AcousticMaterial material, out string error)
+    {
+        bool saved = ChangeMaterials(values =>
+        {
+            if (BuiltIn.Any(m => SameId(m.Id, material.Id)) || values.Any(m => SameId(m.Id, material.Id))) return false;
+            values.Add(material);
+            return true;
+        }, out error);
+        if (!saved && error.Length == 0) error = "Bu kimlikle kayıt zaten var.";
+        return saved;
+    }
+
+    public bool Update(AcousticMaterial updated) => TryUpdate(updated, out _);
+    public bool TryUpdate(AcousticMaterial updated, out string error)
+    {
+        bool saved = ChangeMaterials(values =>
+        {
+            var index = values.FindIndex(m => SameId(m.Id, updated.Id));
+            if (index < 0) return false;
+            values[index] = updated;
+            return true;
+        }, out error);
+        if (!saved && error.Length == 0) error = "Güncellenecek malzeme bulunamadı.";
+        return saved;
+    }
+
+    public bool Remove(string id) => ChangeMaterials(values => values.RemoveAll(m => SameId(m.Id, id)) > 0, out _);
+    public AcousticMaterial? FindById(string id) => All.FirstOrDefault(m => SameId(m.Id, id));
+
+    public void Save() => ChangeMaterials(values =>
+    {
+        // Yalnız bellekte düzenlenen bantları birleştir, başka süreçten eklenenleri koru.
+        foreach (var material in _custom)
+        {
+            if (_loadedValues.GetValueOrDefault(material.Id) == JsonSerializer.Serialize(material, JsonOpts)) continue;
+            var index = values.FindIndex(m => SameId(m.Id, material.Id));
+            if (index >= 0) values[index] = material;
+        }
+        return true;
+    }, out _);
+
+
     private static AcousticMaterial? ParseMaterialElement(JsonElement el)
     {
         if (!el.TryGetProperty("id", out var idEl) ||
@@ -285,23 +302,31 @@ public sealed class MaterialDatabase
         return new AcousticMaterial(id, name, alpha, scattering, category, note, reference, scatteringDataType);
     }
 
-    // ── Excel toplu ekleme ────────────────────────────────────────────────────
-
-    /// <summary>Excel'den içe aktarılan materyalleri ekler/günceller. (added, updated) sayısı döner.</summary>
     public (int Added, int Updated) Merge(IEnumerable<AcousticMaterial> materials)
     {
+        var incoming = materials.ToArray();
         int added = 0, updated = 0;
-        foreach (var m in materials)
+        var saved = ChangeMaterials(values =>
         {
-            var existing = _custom.FindIndex(x =>
-                string.Equals(x.Id, m.Id, StringComparison.OrdinalIgnoreCase));
+            foreach (var material in incoming)
+            {
+                var index = values.FindIndex(m => SameId(m.Id, material.Id));
+                if (index >= 0) { values[index] = material; updated++; }
+                else if (!BuiltIn.Any(m => SameId(m.Id, material.Id))) { values.Add(material); added++; }
+            }
+            return added + updated > 0;
+        }, out _);
+        return saved ? (added, updated) : (0, 0);
+    }
 
-            if (existing >= 0) { _custom[existing] = m; updated++; }
-            else if (!MaterialLibrary.Presets.Any(p =>
-                string.Equals(p.Id, m.Id, StringComparison.OrdinalIgnoreCase)))
-            { _custom.Add(m); added++; }
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _watcher?.Dispose();
+            _debounceTimer.Dispose();
         }
-        if (added > 0 || updated > 0) { Save(); Changed?.Invoke(); }
-        return (added, updated);
     }
 }

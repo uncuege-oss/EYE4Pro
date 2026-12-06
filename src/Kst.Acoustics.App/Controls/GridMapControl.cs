@@ -1,6 +1,7 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using Kst.Acoustics.Core.Simulation;
 
@@ -48,6 +49,47 @@ namespace Kst.Acoustics.App.Controls
         private const double PadR = 60;
         private const double PadT = 12;
         private const double PadB = 32;
+
+        public static readonly DirectProperty<GridMapControl,string> CellDetailProperty =
+            AvaloniaProperty.RegisterDirect<GridMapControl,string>(nameof(CellDetail), c => c.CellDetail);
+        private string _cellDetail = "Ayrıntı için haritada bir hücre seçin.";
+        public string CellDetail => _cellDetail;
+        public static readonly StyledProperty<string> CoordinateUnitProperty =
+            AvaloniaProperty.Register<GridMapControl,string>(nameof(CoordinateUnit), "");
+        public string CoordinateUnit
+        {
+            get => GetValue(CoordinateUnitProperty);
+            set => SetValue(CoordinateUnitProperty, value);
+        }
+        private (int Row, int Col)? _selectedCell;
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+            if (change.Property != MapDataProperty) return;
+            _selectedCell = null;
+            SetAndRaise(CellDetailProperty, ref _cellDetail, "Ayrıntı için haritada bir hücre seçin.");
+        }
+
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            base.OnPointerPressed(e);
+            if (MapData is not { Rows: > 0, Cols: > 0 } map) return;
+            var p = e.GetPosition(this);
+            var width = Bounds.Width - PadL - PadR;
+            var height = Bounds.Height - PadT - PadB;
+            if (p.X < PadL || p.Y < PadT || p.X >= PadL + width || p.Y >= PadT + height) return;
+            int col = (int)((p.X - PadL) / width * map.Cols);
+            int row = (int)((p.Y - PadT) / height * map.Rows);
+            _selectedCell = (row, col);
+            string Value(GridMapParameter metric) => double.IsFinite(map.GetValue(metric, row, col))
+                ? map.GetValue(metric, row, col).ToString("0.##") : "—";
+            var x = map.Grid.XMin + col * map.Grid.CellSize;
+            var y = map.Grid.YMin + row * map.Grid.CellSize;
+            SetAndRaise(CellDetailProperty, ref _cellDetail,
+                $"X {x:0.##} · Y {y:0.##} · Z {map.Grid.PlaneZ:0.##} {CoordinateUnit}   RT60 {Value(GridMapParameter.RT60)} s · C50 {Value(GridMapParameter.C50)} dB · C80 {Value(GridMapParameter.C80)} dB · STI {Value(GridMapParameter.STI)}");
+            InvalidateVisual();
+        }
 
         // ---------------------------------------------------------------------------
         // Render
@@ -153,6 +195,9 @@ namespace Kst.Acoustics.App.Controls
             // Axis labels
             // -----------------------------------------------------------------------
             var axisLabelBrush = new SolidColorBrush(Color.Parse("#405870"));
+            if (_selectedCell is { } selected)
+                ctx.DrawRectangle(null, new Pen(Brushes.White, 2), new Rect(
+                    PadL + selected.Col * cellW, PadT + selected.Row * cellH, cellW, cellH));
             var axisTypeface = new Typeface("Segoe UI");
             const double axisFont = 8;
 
@@ -160,15 +205,13 @@ namespace Kst.Acoustics.App.Controls
             int stepY = Math.Max(1, rows / 6);
 
             double gridXMin = MapData.Grid.XMin;
-            double gridXMax = MapData.Grid.XMax;
             double gridYMin = MapData.Grid.YMin;
-            double gridYMax = MapData.Grid.YMax;
             double cellSize  = MapData.Grid.CellSize;
 
             // Bottom axis (X coordinates)
             for (int c = 0; c < cols; c += stepX)
             {
-                double worldX = gridXMin + c * cellSize + cellSize * 0.5;
+                double worldX = gridXMin + c * cellSize;
                 string label = worldX.ToString("0.#");
 
                 var ft = new FormattedText(label,
@@ -184,7 +227,7 @@ namespace Kst.Acoustics.App.Controls
             // Left axis (Y coordinates)
             for (int r = 0; r < rows; r += stepY)
             {
-                double worldY = gridYMin + r * cellSize + cellSize * 0.5;
+                double worldY = gridYMin + r * cellSize;
                 string label = worldY.ToString("0.#");
 
                 var ft = new FormattedText(label,

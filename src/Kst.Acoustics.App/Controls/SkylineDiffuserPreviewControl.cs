@@ -1,10 +1,8 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Kst.Acoustics.Core.RoomModes.Diffusers;
+using static Kst.Acoustics.App.Controls.DiffuserPreviewDrawing;
 
 namespace Kst.Acoustics.App.Controls;
 
@@ -13,129 +11,66 @@ public sealed class SkylineDiffuserPreviewControl : Control
     public static readonly StyledProperty<IReadOnlyList<SkylineCell>?> CellsProperty =
         AvaloniaProperty.Register<SkylineDiffuserPreviewControl, IReadOnlyList<SkylineCell>?>(nameof(Cells));
 
-    public IReadOnlyList<SkylineCell>? Cells
-    {
-        get => GetValue(CellsProperty);
-        set => SetValue(CellsProperty, value);
-    }
+    public IReadOnlyList<SkylineCell>? Cells { get => GetValue(CellsProperty); set => SetValue(CellsProperty, value); }
 
-    static SkylineDiffuserPreviewControl()
-    {
-        AffectsRender<SkylineDiffuserPreviewControl>(CellsProperty);
-    }
+    private static readonly IBrush LeftFace = Brush.Parse("#52658B");
+    private static readonly IBrush RightFace = Brush.Parse("#6C568D");
+    private static readonly IBrush TopFace = Brush.Parse("#AAC0DE");
+
+    static SkylineDiffuserPreviewControl() => AffectsRender<SkylineDiffuserPreviewControl>(CellsProperty);
 
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-
-        var bounds = Bounds;
-        context.FillRectangle(new SolidColorBrush(Color.Parse("#0F172A")), bounds);
-
+        var bounds = new Rect(Bounds.Size);
+        context.FillRectangle(Background, bounds);
         var cells = Cells;
-        if (cells == null || cells.Count == 0)
+        if (cells is not { Count: > 0 })
         {
-            DrawText(context, "Skyline verisi yok", bounds.Center.X, bounds.Center.Y, 13, "#64748B", centered: true);
+            Label(context, "Skyline verisi yok", 9, 8);
             return;
         }
 
-        var order = cells.Max(c => Math.Max(c.Row, c.Column));
-        var maxDepth = Math.Max(1, cells.Max(c => c.DepthMm));
-        var margin = 34.0;
-        var titleHeight = 28.0;
-        var plot = new Rect(margin, titleHeight + margin, Math.Max(1, bounds.Width - margin * 2), Math.Max(1, bounds.Height - titleHeight - margin * 2 - 18));
+        double pitch = cells[0].SizeMm;
+        double width = pitch * cells.Max(cell => cell.Column);
+        double length = pitch * cells.Max(cell => cell.Row);
+        double maxRelief = cells.Max(cell => cell.DepthMm);
+        Label(context, $"Skyline · {width:0.##} × {length:0.##} mm · azami blok yüksekliği {maxRelief:0.#} mm", 9, 5);
+        if (bounds.Width < 60 || bounds.Height < 75 || pitch <= 0) return;
 
-        var tile = Math.Min(plot.Width / (order + 1.8), plot.Height / (order + 1.8));
-        var isoX = tile * 0.82;
-        var isoY = tile * 0.44;
-        var heightScale = tile * 1.35 / maxDepth;
-        var origin = new Point(plot.Center.X, plot.Y + tile * 1.2);
+        // Orthographic isometry. Horizontal axes and block heights have the same millimetre scale.
+        const double horizontal = 0.8660254037844386;
+        double plotHeight = bounds.Height - 55;
+        double boxWidth = horizontal * (width + length);
+        double boxHeight = (width + length) / 2 + maxRelief;
+        double scale = Math.Min((bounds.Width - 26) / boxWidth, plotHeight / boxHeight);
+        if (!double.IsFinite(scale) || scale <= 0) return;
+        double originX = (bounds.Width - boxWidth * scale) / 2 + horizontal * length * scale;
+        double originY = 24 + (plotHeight - boxHeight * scale) / 2 + maxRelief * scale;
+        Point Project(double x, double y, double height) =>
+            new(originX + (x - y) * horizontal * scale, originY + ((x + y) * 0.5 - height) * scale);
 
-        var topPen = new Pen(new SolidColorBrush(Color.Parse("#52637A")), 1);
-        var sidePen = new Pen(new SolidColorBrush(Color.Parse("#233044")), 1);
-        var ordered = cells.OrderBy(c => c.Row + c.Column).ThenBy(c => c.Row).ToList();
-
-        foreach (var cell in ordered)
+        foreach (var cell in cells.OrderBy(cell => cell.Row + cell.Column))
         {
-            var x = (cell.Column - cell.Row) * isoX + origin.X;
-            var y = (cell.Column + cell.Row) * isoY + origin.Y;
-            var h = cell.DepthMm * heightScale;
-
-            var top = Diamond(x, y - h, isoX, isoY);
-            var left = new[]
+            double x = (cell.Column - 1) * pitch, y = (cell.Row - 1) * pitch;
+            double x2 = x + pitch, y2 = y + pitch, h = cell.DepthMm;
+            var front = Project(x2, y2, h);
+            var left = Project(x, y2, h);
+            var right = Project(x2, y, h);
+            if (h > 0)
             {
-                top[3],
-                top[0],
-                new Point(top[0].X, top[0].Y + h),
-                new Point(top[3].X, top[3].Y + h)
-            };
-            var right = new[]
-            {
-                top[1],
-                top[2],
-                new Point(top[2].X, top[2].Y + h),
-                new Point(top[1].X, top[1].Y + h)
-            };
-
-            var ratio = cell.DepthMm / maxDepth;
-            var topBrush = new SolidColorBrush(Interpolate("#38BDF8", "#C49BE4", ratio));
-            var leftBrush = new SolidColorBrush(Interpolate("#1E40AF", "#6D28D9", ratio));
-            var rightBrush = new SolidColorBrush(Interpolate("#0F766E", "#7C3AED", ratio));
-
-            DrawPolygon(context, left, leftBrush, sidePen);
-            DrawPolygon(context, right, rightBrush, sidePen);
-            DrawPolygon(context, top, topBrush, topPen);
+                Face(context, LeftFace, left, front, Project(x2, y2, 0), Project(x, y2, 0));
+                Face(context, RightFace, front, right, Project(x2, y, 0), Project(x2, y2, 0));
+            }
+            Face(context, TopFace, Project(x, y, h), right, front, left);
         }
 
-        DrawText(context, $"Skyline 2D 3B önizleme - {order} x {order} hücre, maks. derinlik {maxDepth:F0} mm", margin, 8, 12, "#CBD5E1");
-        DrawText(context, "Kare hücreler iki eksende değişen derinliklerle çizilir.", margin, bounds.Bottom - 20, 10, "#64748B");
-    }
-
-    private static Point[] Diamond(double x, double y, double isoX, double isoY)
-    {
-        return new[]
-        {
-            new Point(x, y - isoY),
-            new Point(x + isoX, y),
-            new Point(x, y + isoY),
-            new Point(x - isoX, y)
-        };
-    }
-
-    private static Color Interpolate(string from, string to, double amount)
-    {
-        var a = Color.Parse(from);
-        var b = Color.Parse(to);
-        amount = Math.Clamp(amount, 0, 1);
-        return Color.FromRgb(
-            (byte)Math.Round(a.R + (b.R - a.R) * amount),
-            (byte)Math.Round(a.G + (b.G - a.G) * amount),
-            (byte)Math.Round(a.B + (b.B - a.B) * amount));
-    }
-
-    private static void DrawPolygon(DrawingContext context, IReadOnlyList<Point> points, IBrush brush, IPen? pen)
-    {
-        var geometry = new StreamGeometry();
-        using (var ctx = geometry.Open())
-        {
-            ctx.BeginFigure(points[0], isFilled: true);
-            for (var i = 1; i < points.Count; i++)
-                ctx.LineTo(points[i]);
-            ctx.EndFigure(isClosed: true);
-        }
-
-        context.DrawGeometry(brush, pen, geometry);
-    }
-
-    private static void DrawText(DrawingContext context, string text, double x, double y, double size, string color, bool centered = false)
-    {
-        var formatted = new FormattedText(
-            text,
-            System.Globalization.CultureInfo.CurrentCulture,
-            FlowDirection.LeftToRight,
-            Typeface.Default,
-            size,
-            new SolidColorBrush(Color.Parse(color)));
-
-        context.DrawText(formatted, new Point(centered ? x - formatted.Width / 2 : x, y));
+        var near = Project(width, length, 0);
+        var side = Project(width, 0, 0);
+        var offset = new Vector(5, 6);
+        context.DrawLine(Edge, near + offset, side + offset);
+        context.DrawLine(Edge, near, near + offset);
+        context.DrawLine(Edge, side, side + offset);
+        Label(context, $"{length:0.##} mm", (near.X + side.X) / 2 + 4, (near.Y + side.Y) / 2 + 5, Muted);
     }
 }

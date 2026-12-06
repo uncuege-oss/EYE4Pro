@@ -117,7 +117,7 @@ public static class SoundInsulationLibrary
                 new(materials.Find(m => m.Id == "GLASS_FLOAT")!, 0.004),
                 new(air, 0.012, IsAirGap: true, HasPorousFill: false),
                 new(materials.Find(m => m.Id == "GLASS_FLOAT")!, 0.004)
-            }, "TMM doğrulama: standart yalıtım camı, hava boşluğu kayıpsız.")
+            }, "4 mm düz cam, 12 mm hava ve 4 mm düz cam. Model eğrisi, benzer standart yalıtım camının yayımlanmış ürün verileriyle karşılaştırılır.")
             { Method = CalculationMethod.TMM },
 
             new("TMM_02", "Çift Alçıpan + 50mm Taş Yünü", new List<SoundInsulationLayer>

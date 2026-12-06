@@ -1,347 +1,280 @@
-using System;
-using System.Linq;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Kst.Acoustics.App.ViewModels;
 using Kst.Acoustics.Core.NoiseBarrier;
 
 namespace Kst.Acoustics.App.Controls;
 
-public class NoiseBarrierPreviewControl : Control
-{
-    private double _zoom = 1.0;
-    private Vector _pan = default;
-    private Point? _lastPointer;
-    private double _azimuth = -Math.PI / 4.0;
-    private double _elevation = 0.62;
+public enum NoiseBarrierPlanTool { Select, Point, Line, Traffic, Barrier }
 
+public sealed partial class NoiseBarrierPreviewControl : Control
+{
     public static readonly StyledProperty<NoiseBarrierProject?> ProjectProperty =
         AvaloniaProperty.Register<NoiseBarrierPreviewControl, NoiseBarrierProject?>(nameof(Project));
-
     public static readonly StyledProperty<int> SceneRevisionProperty =
         AvaloniaProperty.Register<NoiseBarrierPreviewControl, int>(nameof(SceneRevision));
+    public static readonly StyledProperty<ReceiverPoint?> SelectedReceiverProperty =
+        AvaloniaProperty.Register<NoiseBarrierPreviewControl, ReceiverPoint?>(nameof(SelectedReceiver));
+    public static readonly StyledProperty<NoiseSource?> SelectedSourceProperty =
+        AvaloniaProperty.Register<NoiseBarrierPreviewControl, NoiseSource?>(nameof(SelectedSource));
+    public static readonly StyledProperty<BarrierModel?> SelectedBarrierProperty =
+        AvaloniaProperty.Register<NoiseBarrierPreviewControl, BarrierModel?>(nameof(SelectedBarrier));
 
-    static NoiseBarrierPreviewControl()
+    public NoiseBarrierProject? Project { get => GetValue(ProjectProperty); set => SetValue(ProjectProperty, value); }
+    public int SceneRevision { get => GetValue(SceneRevisionProperty); set => SetValue(SceneRevisionProperty, value); }
+    public ReceiverPoint? SelectedReceiver { get => GetValue(SelectedReceiverProperty); set => SetValue(SelectedReceiverProperty, value); }
+    public NoiseSource? SelectedSource { get => GetValue(SelectedSourceProperty); set => SetValue(SelectedSourceProperty, value); }
+    public BarrierModel? SelectedBarrier { get => GetValue(SelectedBarrierProperty); set => SetValue(SelectedBarrierProperty, value); }
+
+    public bool IsPlanView { get; private set; }
+    public NoiseBarrierPlanTool Tool { get; private set; }
+    public NoiseBarrierDisplayMetric Metric { get; private set; }
+    public double? ImprovementThreshold { get; private set; }
+
+    private double _zoom = 1, _azimuth = -Math.PI / 4, _elevation = 0.75;
+    private Vector _pan;
+    private Point? _lineStart, _cursorWorld;
+    private NoiseBarrierProject? _heatmapProject;
+    private Dictionary<double, (double Lower, double Upper)> _columnBounds = [];
+    private Dictionary<double, (double Lower, double Upper)> _rowBounds = [];
+    private static readonly IBrush BackgroundBrush = Brush.Parse("#091521");
+    private static readonly IPen BuildingPen = new Pen(Brush.Parse("#83ACCD"), 1);
+    private static readonly IPen SelectedPen = new Pen(Brushes.White, 2);
+    private static readonly IPen RoutePen = new Pen(Brush.Parse("#80EEFF"), 2);
+
+    static NoiseBarrierPreviewControl() => AffectsRender<NoiseBarrierPreviewControl>(
+        ProjectProperty, SceneRevisionProperty, SelectedReceiverProperty, SelectedBarrierProperty, SelectedSourceProperty);
+
+    public void Fit()
     {
-        AffectsRender<NoiseBarrierPreviewControl>(ProjectProperty, SceneRevisionProperty);
+        _zoom = 1;
+        _pan = default;
+        InvalidateVisual();
     }
 
-    public NoiseBarrierProject? Project
+    public void SetMode(bool plan, NoiseBarrierPlanTool tool)
     {
-        get => GetValue(ProjectProperty);
-        set => SetValue(ProjectProperty, value);
+        if (IsPlanView != plan) { IsPlanView = plan; Fit(); }
+        Tool = tool;
+        _lineStart = null;
+        InvalidateVisual();
     }
 
-    public int SceneRevision
+    public void SetMetric(NoiseBarrierDisplayMetric metric, double? threshold)
     {
-        get => GetValue(SceneRevisionProperty);
-        set => SetValue(SceneRevisionProperty, value);
+        Metric = metric;
+        ImprovementThreshold = threshold;
+        InvalidateVisual();
+    }
+
+    private sealed record Frame(double Scale, double X, double Y, double Cos, double Sin, double Vertical, double Depth, bool Plan)
+    {
+        public Point Map(double x, double y, double z) => Plan
+            ? new Point(X + Scale * x, Y - Scale * y)
+            : new Point(X + Scale * (x * Cos - y * Sin), Y - Scale * (z * Vertical + (x * Sin + y * Cos) * Depth));
+        public Point PlanWorld(Point point) => new((point.X - X) / Scale, (Y - point.Y) / Scale);
+    }
+
+    private Frame GetFrame(NoiseBarrierProject project)
+    {
+        if (_dragFrame is not null) return _dragFrame;
+        var unit = new Frame(1, 0, 0, Math.Cos(_azimuth), Math.Sin(_azimuth), Math.Sin(_elevation), Math.Cos(_elevation), IsPlanView);
+        var b = project.Building;
+        double minX = double.PositiveInfinity, minY = minX, maxX = double.NegativeInfinity, maxY = maxX;
+        void Include(double x, double y, double z)
+        {
+            var p = unit.Map(x, y, z);
+            if (!double.IsFinite(p.X) || !double.IsFinite(p.Y)) return;
+            minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X);
+            minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y);
+        }
+        foreach (double x in new[] { b.CenterX - b.Width / 2, b.CenterX + b.Width / 2 })
+            foreach (double y in new[] { b.CenterY - b.FacadeReceiverOffset, b.CenterY + b.Depth })
+            { Include(x, y, b.BaseZ); Include(x, y, b.BaseZ + b.Height); }
+        foreach (var s in project.Sources)
+        {
+            Include(s.X, s.Y, s.Z);
+            if (s.IsLineLike) Include(s.XEnd, s.YEnd, s.Z);
+        }
+        foreach (var barrier in project.Barriers)
+            foreach (double x in new[] { barrier.CenterX - barrier.Length / 2, barrier.CenterX + barrier.Length / 2 })
+            {
+                var y = NoiseBarrierGeometry.BarrierY(project, barrier);
+                Include(x, y, barrier.BaseZ); Include(x, y, barrier.BaseZ + barrier.Height);
+            }
+        if (!double.IsFinite(minX)) return unit;
+        double scale = Math.Max(0.001, Math.Min(Math.Max(1, Bounds.Width - 52) / Math.Max(5, maxX - minX),
+            Math.Max(1, Bounds.Height - 96) / Math.Max(5, maxY - minY))) * _zoom;
+        return unit with
+        {
+            Scale = scale,
+            X = Bounds.Width / 2 + _pan.X - (minX + maxX) * scale / 2,
+            Y = Bounds.Height / 2 + _pan.Y - (minY + maxY) * scale / 2
+        };
     }
 
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-
-        var bounds = Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0)
-            return;
-
-        context.FillRectangle(new SolidColorBrush(Color.Parse("#050C14")), bounds);
-
-        if (Project == null)
-            return;
-
-        double scale = 8.0 * _zoom;
-        double centerX = bounds.Width / 2.0 + _pan.X;
-        double centerY = bounds.Height * 0.70 + _pan.Y;
-
-        Point ProjectPoint(double x, double y, double z)
+        context.FillRectangle(BackgroundBrush, new Rect(Bounds.Size));
+        if (Project is not { } project || Bounds.Width < 25 || Bounds.Height < 40) return;
+        var f = GetFrame(project);
+        var b = project.Building;
+        double x0 = b.CenterX - b.Width / 2, x1 = b.CenterX + b.Width / 2;
+        double y0 = b.CenterY, y1 = b.CenterY + b.Depth, z0 = b.BaseZ, z1 = z0 + b.Height;
+        if (!IsPlanView)
         {
-            double cosA = Math.Cos(_azimuth);
-            double sinA = Math.Sin(_azimuth);
-            double xr = x * cosA - y * sinA;
-            double yr = x * sinA + y * cosA;
-            double px = centerX + xr * scale;
-            double py = centerY - (z * Math.Sin(_elevation) + yr * Math.Cos(_elevation)) * scale;
-            return new Point(px, py);
+            Face(context, Brush.Parse("#274459"), BuildingPen, f.Map(x1, y0, z0), f.Map(x1, y1, z0), f.Map(x1, y1, z1), f.Map(x1, y0, z1));
+            Face(context, Brush.Parse("#1E384C"), BuildingPen, f.Map(x0, y0, z0), f.Map(x1, y0, z0), f.Map(x1, y0, z1), f.Map(x0, y0, z1));
         }
-
-        DrawGround(context, ProjectPoint);
-        DrawBuilding(context, ProjectPoint);
-        DrawNoisePaths(context, ProjectPoint);
-        DrawFacadeHeatmap(context, ProjectPoint);
-        DrawReceivers(context, ProjectPoint);
-        DrawBarrier(context, ProjectPoint);
-        DrawSources(context, ProjectPoint);
-    }
-
-    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-    {
-        base.OnPointerWheelChanged(e);
-        _zoom = Math.Clamp(_zoom * (e.Delta.Y > 0 ? 1.1 : 0.9), 0.35, 3.0);
-        InvalidateVisual();
-    }
-
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        _lastPointer = e.GetPosition(this);
-        e.Pointer.Capture(this);
-    }
-
-    protected override void OnPointerMoved(PointerEventArgs e)
-    {
-        base.OnPointerMoved(e);
-        if (_lastPointer is not Point last)
-            return;
-
-        var current = e.GetPosition(this);
-        var delta = current - last;
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        Face(context, Brush.Parse("#354F64"), BuildingPen, f.Map(x0, y0, z1), f.Map(x1, y0, z1), f.Map(x1, y1, z1), f.Map(x0, y1, z1));
+        if (IsPlanView) Label(context, $"Cephe  Y {b.CenterY:0.##} m", f.Map(x0, y0, z0) + new Vector(2, -17));
+        DrawReceivers(context, project, f);
+        foreach (var barrier in project.Barriers)
         {
-            _pan += delta;
+            var y = NoiseBarrierGeometry.BarrierY(project, barrier);
+            var l = barrier.CenterX - barrier.Length / 2;
+            var r = barrier.CenterX + barrier.Length / 2;
+            var top = barrier.BaseZ + barrier.Height;
+            var stroke = ReferenceEquals(barrier, SelectedBarrier) ? SelectedPen :
+                new Pen(barrier.IsEnabled ? Brush.Parse("#72AEFF") : Brushes.SlateGray, 2);
+            Face(context, barrier.IsEnabled ? Brush.Parse("#85527B9D") : Brush.Parse("#555E6E77"), stroke,
+                f.Map(l, y, barrier.BaseZ), f.Map(r, y, barrier.BaseZ), f.Map(r, y, top), f.Map(l, y, top));
+            if (IsPlanView && ReferenceEquals(barrier, SelectedBarrier))
+                Label(context, $"{barrier.Name}  {barrier.DistanceFromBuilding:0.##} m", f.Map(l, y, top) + new Vector(1, 3));
         }
-        else
+        foreach (var s in project.Sources)
         {
-            _azimuth += delta.X * 0.01;
-            _elevation = Math.Clamp(_elevation - delta.Y * 0.008, 0.18, 1.25);
-        }
-
-        _lastPointer = current;
-        InvalidateVisual();
-    }
-
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-        _lastPointer = null;
-        e.Pointer.Capture(null);
-    }
-
-    private void DrawGround(DrawingContext context, Func<double, double, double, Point> project)
-    {
-        var pen = new Pen(new SolidColorBrush(Color.FromArgb(75, 44, 73, 96)), 1);
-        for (int i = -10; i <= 10; i++)
-        {
-            context.DrawLine(pen, project(i * 5, -50, 0), project(i * 5, 25, 0));
-            context.DrawLine(pen, project(-55, i * 5, 0), project(55, i * 5, 0));
-        }
-    }
-
-    private void DrawBuilding(DrawingContext context, Func<double, double, double, Point> project)
-    {
-        if (Project == null) return;
-
-        var b = Project.Building;
-        var p1 = project(b.CenterX - b.Width / 2, b.CenterY, b.BaseZ);
-        var p2 = project(b.CenterX + b.Width / 2, b.CenterY, b.BaseZ);
-        var p3 = project(b.CenterX + b.Width / 2, b.CenterY + b.Depth, b.BaseZ);
-        var p4 = project(b.CenterX - b.Width / 2, b.CenterY + b.Depth, b.BaseZ);
-        var p1t = project(b.CenterX - b.Width / 2, b.CenterY, b.BaseZ + b.Height);
-        var p2t = project(b.CenterX + b.Width / 2, b.CenterY, b.BaseZ + b.Height);
-        var p3t = project(b.CenterX + b.Width / 2, b.CenterY + b.Depth, b.BaseZ + b.Height);
-        var p4t = project(b.CenterX - b.Width / 2, b.CenterY + b.Depth, b.BaseZ + b.Height);
-
-        var stroke = new Pen(new SolidColorBrush(Color.Parse("#76A7D4")), 1);
-        DrawPolygon(context, [p2, p3, p3t, p2t], Color.FromArgb(170, 36, 55, 82), stroke);
-        DrawPolygon(context, [p3, p4, p4t, p3t], Color.FromArgb(135, 28, 44, 68), stroke);
-        DrawPolygon(context, [p1, p2, p2t, p1t], Color.FromArgb(225, 22, 43, 74), stroke);
-        DrawPolygon(context, [p1t, p2t, p3t, p4t], Color.FromArgb(190, 48, 78, 116), stroke);
-    }
-
-    private void DrawReceivers(DrawingContext context, Func<double, double, double, Point> project)
-    {
-        if (Project == null) return;
-
-        foreach (var receiver in Project.Receivers.Where(r => r.IsEnabled))
-        {
-            var p = project(receiver.X, receiver.Y, receiver.Z);
-            double t = Math.Clamp((receiver.TotalDbAWithBarrier - 30.0) / 50.0, 0.0, 1.0);
-            var color = Color.FromArgb(220, (byte)(t * 255), (byte)((1 - t) * 255), 20);
-            context.DrawEllipse(new SolidColorBrush(color), null, p, 4, 4);
-        }
-    }
-
-    private void DrawFacadeHeatmap(DrawingContext context, Func<double, double, double, Point> project)
-    {
-        if (Project == null || Project.Receivers.Count == 0) return;
-
-        var b = Project.Building;
-        double cellWidth = b.Width / Math.Max(1, b.FacadeGridColumns);
-        double cellHeight = b.Height / Math.Max(1, b.FacadeGridRows + 1);
-
-        foreach (var receiver in Project.Receivers.Where(r => r.IsEnabled))
-        {
-            var x1 = receiver.X - cellWidth * 0.42;
-            var x2 = receiver.X + cellWidth * 0.42;
-            var z1 = Math.Max(b.BaseZ, receiver.Z - cellHeight * 0.42);
-            var z2 = Math.Min(b.BaseZ + b.Height, receiver.Z + cellHeight * 0.42);
-            var p1 = project(x1, receiver.Y, z1);
-            var p2 = project(x2, receiver.Y, z1);
-            var p3 = project(x2, receiver.Y, z2);
-            var p4 = project(x1, receiver.Y, z2);
-            var color = LevelColor(receiver.TotalDbAWithBarrier, 95);
-            DrawPolygon(context, [p1, p2, p3, p4], color, new Pen(new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)), 0.5));
-        }
-    }
-
-    private void DrawNoisePaths(DrawingContext context, Func<double, double, double, Point> project)
-    {
-        if (Project == null) return;
-
-        var sources = Project.Sources.Where(s => s.IsEnabled).Take(2).ToArray();
-        var receivers = Project.Receivers.Where(r => r.IsEnabled).OrderByDescending(r => r.InsertionLoss).Take(8).ToArray();
-        if (sources.Length == 0 || receivers.Length == 0)
-            return;
-
-        var directPen = new Pen(new SolidColorBrush(Color.FromArgb(70, 255, 230, 120)), 1);
-        var diffractionPen = new Pen(new SolidColorBrush(Color.FromArgb(130, 90, 210, 255)), 1.4);
-        var primaryBarrier = Project.Barriers
-            .Where(b => b.IsEnabled)
-            .OrderBy(b => b.PositionY)
-            .FirstOrDefault();
-
-        foreach (var source in sources)
-        {
-            foreach (var receiver in receivers)
+            var start = f.Map(s.X, s.Y, s.Z);
+            var brush = s.IsEnabled ? Brush.Parse("#FF9D69") : Brushes.SlateGray;
+            if (s.IsLineLike)
             {
-                var start = project(source.X, source.Y, source.Z);
-                var end = project(receiver.X, receiver.Y, receiver.Z);
-                context.DrawLine(directPen, start, end);
+                var end = f.Map(s.XEnd, s.YEnd, s.Z);
+                var pen = new Pen(brush, s.IsTraffic ? 4 : 2);
+                context.DrawLine(pen, start, end);
+                if (IsPlanView)
+                {
+                    var direction = new Vector(end.X - start.X, end.Y - start.Y);
+                    if (direction.Length > 20)
+                    {
+                        direction /= direction.Length;
+                        var tip = new Point((start.X + end.X) / 2, (start.Y + end.Y) / 2);
+                        var wing = new Vector(-direction.Y, direction.X) * 3;
+                        context.DrawLine(pen, tip, tip - direction * 7 + wing);
+                        context.DrawLine(pen, tip, tip - direction * 7 - wing);
+                    }
+                }
+                context.DrawRectangle(brush, ReferenceEquals(s, SelectedSource) ? SelectedPen : null, new Rect(end.X - 3, end.Y - 3, 6, 6));
             }
-
-            if (primaryBarrier == null) continue;
-
-            var target = receivers[0];
-            double denominator = target.Y - source.Y;
-            if (Math.Abs(denominator) < 1e-9)
-                continue;
-
-            double t = (primaryBarrier.PositionY - source.Y) / denominator;
-            if (t <= 0 || t >= 1)
-                continue;
-
-            double topZ = primaryBarrier.BaseZ + primaryBarrier.Height;
-            double xTop = source.X + t * (target.X - source.X);
-            xTop = Math.Clamp(xTop, primaryBarrier.CenterX - primaryBarrier.Length / 2, primaryBarrier.CenterX + primaryBarrier.Length / 2);
-            var edge = project(xTop, primaryBarrier.PositionY, topZ);
-            context.DrawLine(diffractionPen, project(source.X, source.Y, source.Z), edge);
-            context.DrawLine(diffractionPen, edge, project(target.X, target.Y, target.Z));
+            context.DrawEllipse(brush, ReferenceEquals(s, SelectedSource) ? SelectedPen : null, start, 5, 5);
         }
-    }
-
-    private void DrawBarrier(DrawingContext context, Func<double, double, double, Point> project)
-    {
-        if (Project == null) return;
-
-        var palette = new[]
+        if (SelectedReceiver is { HasResult: true, DiffractionPath: { Count: > 1 } route } selected &&
+            project.Receivers.Contains(selected))
         {
-            (Fill: Color.FromArgb(115, 120, 190, 255), Stroke: Color.Parse("#23A8FF")),
-            (Fill: Color.FromArgb(115, 255, 180, 90), Stroke: Color.Parse("#FFB048")),
-            (Fill: Color.FromArgb(115, 130, 230, 160), Stroke: Color.Parse("#48E090")),
-            (Fill: Color.FromArgb(115, 220, 150, 230), Stroke: Color.Parse("#D070E0"))
-        };
-        var disabled = (Fill: Color.FromArgb(60, 100, 110, 120), Stroke: Color.FromArgb(150, 130, 140, 150));
-
-        int index = 0;
-        foreach (var barrier in Project.Barriers)
-        {
-            var colors = barrier.IsEnabled ? palette[index % palette.Length] : disabled;
-            var p1 = project(barrier.CenterX - barrier.Length / 2, barrier.PositionY, barrier.BaseZ);
-            var p2 = project(barrier.CenterX + barrier.Length / 2, barrier.PositionY, barrier.BaseZ);
-            var p2t = project(barrier.CenterX + barrier.Length / 2, barrier.PositionY, barrier.BaseZ + barrier.Height);
-            var p1t = project(barrier.CenterX - barrier.Length / 2, barrier.PositionY, barrier.BaseZ + barrier.Height);
-
-            DrawPolygon(
-                context,
-                [p1, p2, p2t, p1t],
-                colors.Fill,
-                new Pen(new SolidColorBrush(colors.Stroke), 2));
-            index++;
+            for (int i = 1; i < route.Count; i++)
+                context.DrawLine(RoutePen, f.Map(route[i - 1].X, route[i - 1].Y, route[i - 1].Z), f.Map(route[i].X, route[i].Y, route[i].Z));
+            Label(context, $"R{selected.Id} · hesaplanan kırınım yolu", new Point(8, Bounds.Height - 52));
         }
-    }
-
-    private void DrawSources(DrawingContext context, Func<double, double, double, Point> project)
-    {
-        if (Project == null) return;
-
-        var sourceBrush = new SolidColorBrush(Color.Parse("#FF7448"));
-        var sourcePen = new Pen(sourceBrush, 2);
-
-        foreach (var source in Project.Sources.Where(s => s.IsEnabled))
+        if (_lineStart is Point first && _cursorWorld is Point last)
+            context.DrawLine(RoutePen, f.Map(first.X, first.Y, 0), f.Map(last.X, last.Y, 0));
+        DrawLegend(context);
+        if (IsPlanView)
         {
-            var p = project(source.X, source.Y, source.Z);
-            if (source.Type == SourceType.Traffic)
+            string hint = Tool switch
             {
-                DrawTrafficSource(context, project, source, p);
-            }
-            else if (source.Type == SourceType.Line)
-            {
-                var end = project(source.XEnd, source.YEnd, source.Z);
-                context.DrawLine(sourcePen, p, end);
-                context.DrawEllipse(new SolidColorBrush(Color.FromArgb(70, 255, 116, 72)), null, p, 12, 12);
-                context.DrawEllipse(sourceBrush, null, p, 5, 5);
-                context.DrawEllipse(sourceBrush, null, end, 4, 4);
-            }
-            else
-            {
-                context.DrawEllipse(new SolidColorBrush(Color.FromArgb(70, 255, 116, 72)), null, p, 12, 12);
-                context.DrawEllipse(sourceBrush, null, p, 5, 5);
-            }
+                NoiseBarrierPlanTool.Select => "Sürükle: konum veya uç",
+                NoiseBarrierPlanTool.Barrier => "Bariyer merkezine tıklayın",
+                NoiseBarrierPlanTool.Point => "Kaynak konumuna tıklayın",
+                _ => _lineStart.HasValue ? "İkinci uca tıklayın" : "İlk uca tıklayın"
+            };
+            if (_cursorWorld is Point p) hint += $"   X {p.X:0.#}  Y {p.Y:0.#} m";
+            Label(context, hint, new Point(6, 4));
         }
     }
 
-    private static void DrawTrafficSource(
-        DrawingContext context,
-        Func<double, double, double, Point> project,
-        NoiseSource source,
-        Point start)
+    private void DrawReceivers(DrawingContext context, NoiseBarrierProject project, Frame f)
     {
-        var end = project(source.XEnd, source.YEnd, source.Z);
-        var roadPen = new Pen(new SolidColorBrush(Color.FromArgb(210, 52, 58, 62)), 9);
-        var edgePen = new Pen(new SolidColorBrush(Color.FromArgb(230, 255, 172, 92)), 2);
-        var centerPen = new Pen(new SolidColorBrush(Color.FromArgb(185, 255, 230, 150)), 1);
-
-        context.DrawLine(roadPen, start, end);
-        context.DrawLine(edgePen, start, end);
-
-        var dx = end.X - start.X;
-        var dy = end.Y - start.Y;
-        var length = Math.Sqrt(dx * dx + dy * dy);
-        if (length > 1)
+        if (!IsPlanView && !ReferenceEquals(project, _heatmapProject))
         {
-            var nx = -dy / length * 3.0;
-            var ny = dx / length * 3.0;
-            context.DrawLine(centerPen, new Point(start.X + nx, start.Y + ny), new Point(end.X + nx, end.Y + ny));
-            context.DrawLine(centerPen, new Point(start.X - nx, start.Y - ny), new Point(end.X - nx, end.Y - ny));
+            var b = project.Building;
+            _columnBounds = CellBoundaries(project.Receivers.Select(r => r.X), b.CenterX - b.Width / 2, b.CenterX + b.Width / 2);
+            _rowBounds = CellBoundaries(project.Receivers.Select(r => r.Z), b.BaseZ, b.BaseZ + b.Height);
+            _heatmapProject = project;
         }
+        foreach (var r in project.Receivers)
+        {
+            var p = f.Map(r.X, r.Y, r.Z);
+            double value = Metric switch
+            {
+                NoiseBarrierDisplayMetric.WithBarrier => r.TotalDbAWithBarrier,
+                NoiseBarrierDisplayMetric.WithoutBarrier => r.TotalDbANoBarrier,
+                _ => r.InsertionLoss
+            };
+            var color = r.HasResult ? MetricColor(value) : Colors.SlateGray;
+            if (!IsPlanView && r.HasResult)
+            {
+                var (x0, x1) = _columnBounds[r.X];
+                var (z0, z1) = _rowBounds[r.Z];
+                Face(context, new SolidColorBrush(color, 0.60), null,
+                    f.Map(x0, r.Y, z0), f.Map(x1, r.Y, z0), f.Map(x1, r.Y, z1), f.Map(x0, r.Y, z1));
+            }
+            bool highlight = ImprovementThreshold is double threshold && r.HasResult && r.InsertionLoss < threshold;
+            context.DrawEllipse(new SolidColorBrush(color), highlight ? new Pen(Brushes.Magenta, 2) : null, p, 3, 3);
+        }
+        if (SelectedReceiver is { } selected && project.Receivers.Contains(selected))
+            context.DrawEllipse(null, SelectedPen, f.Map(selected.X, selected.Y, selected.Z), 6, 6);
     }
 
-    private static Color LevelColor(double dbA, byte alpha)
+    private static Dictionary<double, (double, double)> CellBoundaries(IEnumerable<double> coordinates, double min, double max)
     {
-        double t = Math.Clamp((dbA - 35.0) / 45.0, 0.0, 1.0);
-        if (t < 0.5)
+        var positions = coordinates.Distinct().Order().ToArray();
+        var cells = new Dictionary<double, (double, double)>(positions.Length);
+        for (int i = 0; i < positions.Length; i++)
         {
-            double u = t / 0.5;
-            return Color.FromArgb(alpha, (byte)(255 * u), 255, 35);
+            double lower = i == 0 ? min : (positions[i - 1] + positions[i]) / 2;
+            double upper = i == positions.Length - 1 ? max : (positions[i] + positions[i + 1]) / 2;
+            cells.Add(positions[i], (lower, upper));
         }
-
-        double v = (t - 0.5) / 0.5;
-        return Color.FromArgb(alpha, 255, (byte)(255 * (1.0 - v)), 35);
+        return cells;
     }
 
-    private static void DrawPolygon(DrawingContext context, Point[] points, Color fillColor, IPen stroke)
+    private Color MetricColor(double value)
+    {
+        bool improvement = Metric == NoiseBarrierDisplayMetric.Improvement;
+        double t = improvement ? 1 - Math.Clamp(value / 15, 0, 1) : Math.Clamp((value - 30) / 50, 0, 1);
+        return Color.FromRgb((byte)(255 * Math.Min(1, 2 * t)), (byte)(255 * Math.Min(1, 2 * (1 - t))), 55);
+    }
+
+    private void DrawLegend(DrawingContext context)
+    {
+        bool il = Metric == NoiseBarrierDisplayMetric.Improvement;
+        double y = Bounds.Height - 32, width = Math.Max(25, Math.Min(160, Bounds.Width - 25));
+        for (int i = 0; i < 24; i++)
+        {
+            var color = MetricColor(il ? 15 * i / 23d : 30 + 50 * i / 23d);
+            context.FillRectangle(new SolidColorBrush(color), new Rect(8 + width * i / 24, y, width / 24 + 0.5, 5));
+        }
+        Label(context, il ? "0" : "30", new Point(8, y + 5));
+        Label(context, il ? "7,5" : "55", new Point(5 + width / 2, y + 5));
+        Label(context, il ? "15 dB IL" : "80 dB(A)", new Point(width - 12, y + 5));
+    }
+
+    private static void Face(DrawingContext context, IBrush fill, IPen? border, params Point[] points)
     {
         var geometry = new StreamGeometry();
-        using (var ctx = geometry.Open())
+        using (var path = geometry.Open())
         {
-            ctx.BeginFigure(points[0], true);
-            for (int i = 1; i < points.Length; i++)
-                ctx.LineTo(points[i]);
-            ctx.EndFigure(true);
+            path.BeginFigure(points[0], true);
+            foreach (var p in points.AsSpan(1)) path.LineTo(p);
+            path.EndFigure(true);
         }
-
-        context.DrawGeometry(new SolidColorBrush(fillColor), stroke, geometry);
+        context.DrawGeometry(fill, border, geometry);
     }
+
+    private static void Label(DrawingContext context, string text, Point position) =>
+        context.DrawText(new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 11,
+            Brushes.WhiteSmoke), position);
 }

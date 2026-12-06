@@ -16,11 +16,24 @@ public sealed record WallAssembly(
     CalculationMethod Method = CalculationMethod.Empirical
 )
 {
+    public string? TemplateName { get; init; }
+    public string? TemplateDescription { get; init; }
     public double TotalThickness => Layers.Sum(l => l.Thickness);
     
     public double TotalSurfaceMass => Layers.Sum(l => l.SurfaceMass);
 
-    public bool IsDoubleWall => Layers.Any(l => l.IsAirGap) &&
-                                Layers.TakeWhile(l => !l.IsAirGap).Any() &&
-                                Layers.SkipWhile(l => !l.IsAirGap).Skip(1).Any(l => !l.IsAirGap);
+    public bool IsDoubleWall
+    {
+        get
+        {
+            var interior = Layers.SkipWhile(layer => layer.IsAirGap);
+            return interior.SkipWhile(layer => !layer.IsAirGap).Any(layer => !layer.IsAirGap);
+        }
+    }
+
+    public WallAssembly Snapshot() => this with
+    {
+        Layers = Layers.Select(layer => layer.Material is null ? layer :
+            layer with { Material = layer.Material.Copy() }).ToArray()
+    };
 }

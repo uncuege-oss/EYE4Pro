@@ -27,6 +27,27 @@ public static class GuvenliDosyaYazmaServisi
         }
     }
 
+    /// <summary>Büyük tabloları ve ikili çıktıları aynı atomik kayıt ve yedekleme yolu ile yazar.</summary>
+    public static void AkisYaz(string path, Action<Stream> yaz)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(yaz);
+        var (hedef, gecici, yedek) = YollariHazirla(path);
+        try
+        {
+            using (var akis = new FileStream(gecici, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
+            {
+                yaz(akis);
+                akis.Flush(flushToDisk: true);
+            }
+            HedefeTasi(hedef, gecici, yedek);
+        }
+        finally
+        {
+            GeciciyiSil(gecici);
+        }
+    }
+
     public static async Task YazAsync(
         string path,
         string icerik,

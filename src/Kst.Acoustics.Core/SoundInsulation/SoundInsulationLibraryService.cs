@@ -1,184 +1,362 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Runtime.CompilerServices;
 using ClosedXML.Excel;
+using Kst.Acoustics.Core.Common;
 
 namespace Kst.Acoustics.Core.SoundInsulation;
 
 public static class SoundInsulationLibraryService
 {
+    private const int CatalogVersion = 1;
+    private static readonly object CatalogLock = new();
+    private static readonly ConditionalWeakTable<List<SoundInsulationMaterial>, List<SoundInsulationMaterial>> EditBaselines = new();
     private static readonly string LibraryPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), 
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "EYE4PRO", "Acoustics", "materials_insulation.json");
+
+    private static readonly JsonSerializerOptions CatalogOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly string[] ExcelHeaders = SoundInsulationMaterialExchange.UnitHeaders;
 
     public static List<SoundInsulationMaterial> LoadLibrary()
     {
-        var builtIn = SoundInsulationLibrary.GetBuiltInMaterials();
-        foreach (var m in builtIn) m.IsBuiltIn = true;
+        var materials = ReadLibrary().Materials;
+        EditBaselines.Add(materials, materials.Select(m => m.Copy()).ToList());
+        return materials;
+    }
 
-        if (!File.Exists(LibraryPath))
-        {
-            return builtIn;
-        }
-
+    public static string? GetMaterialValidationError(SoundInsulationMaterial material)
+    {
+        ArgumentNullException.ThrowIfNull(material);
+        var fields = SoundInsulationMaterialExchange.Values(material);
         try
         {
-            var json = File.ReadAllText(LibraryPath);
-            var userMaterials = JsonSerializer.Deserialize<List<SoundInsulationMaterial>>(json) ?? new();
-
-            // Merge: built-in base, user materials override by ID
-            var library = new List<SoundInsulationMaterial>(builtIn);
-            foreach (var userMat in userMaterials)
-            {
-                var existing = library.FirstOrDefault(m => m.Id == userMat.Id);
-                if (existing != null)
-                    library.Remove(existing);
-                library.Add(userMat);
-            }
-            return library;
+            _ = SoundInsulationMaterialExchange.Parse(
+                field => Convert.ToString(fields[field], CultureInfo.InvariantCulture) ?? "", "User");
+            return null;
         }
-        catch
+        catch (InvalidDataException ex)
         {
-            return builtIn;
+            return ex.Message;
+        }
+    }
+
+    public static SoundInsulationLibraryReadResult ReadLibrary(string? path = null)
+    {
+        path = Path.GetFullPath(path ?? LibraryPath);
+        lock (CatalogLock)
+        {
+            bool primaryExists = File.Exists(path);
+            if (TryReadCatalog(path, out var primaryError) is { } catalog)
+                return new SoundInsulationLibraryReadResult(MergeCatalog(catalog), null);
+
+            if (TryReadCatalog(path + ".bak", out _) is { } backup)
+                return new SoundInsulationLibraryReadResult(MergeCatalog(backup), $"Malzeme kütüphanesi yedekten açıldı. {primaryError}");
+
+            string? warning = primaryExists || File.Exists(path + ".bak")
+                ? $"Malzeme kütüphanesi ve yedeği doğrulanamadı. {primaryError}"
+                : null;
+            if (primaryExists && TryReadCatalog(path, out _, checkValues: false) is { } partial)
+            {
+                var usable = partial.Materials!.Where(m => GetMaterialValidationError(m) is null).ToList();
+                return new(MergeCatalog(partial with { Materials = usable }), warning);
+            }
+            return new SoundInsulationLibraryReadResult(SoundInsulationLibrary.GetBuiltInMaterials(), warning);
         }
     }
 
     public static void SaveLibrary(List<SoundInsulationMaterial> materials)
     {
+        lock (CatalogLock)
+        {
+            if (EditBaselines.TryGetValue(materials, out var original))
+            {
+                SaveCatalogChanges(original, materials);
+                EditBaselines.Remove(materials);
+                EditBaselines.Add(materials, materials.Select(m => m.Copy()).ToList());
+                return;
+            }
+            var favoriteOverrides = materials.Where(material => material.IsBuiltIn)
+                .Concat(ReadLibrary().Materials.Where(material => material.IsBuiltIn))
+                .DistinctBy(material => material.Id, StringComparer.OrdinalIgnoreCase);
+            SaveCatalog([..favoriteOverrides, ..materials.Where(material => !material.IsBuiltIn)]);
+        }
+    }
+
+    public static void SaveCatalog(IReadOnlyList<SoundInsulationMaterial> materials, string? path = null)
+        => SaveCatalogChanges([], materials, path);
+
+    // Only an explicit change from the editor's baseline can remove a material.
+    // Independent changes are combined under the same inter-process lock as the write.
+    public static List<SoundInsulationMaterial> SaveCatalogChanges(IReadOnlyList<SoundInsulationMaterial> baseline,
+        IReadOnlyList<SoundInsulationMaterial> edited, string? path = null)
+    {
+        path = Path.GetFullPath(path ?? LibraryPath);
+        string key = OperatingSystem.IsWindows() ? path.ToUpperInvariant() : path;
+        using var mutex = new Mutex(false, "EYE4PRO_M03_Catalog_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
+        // All in-process operations take the local lock first.
+        lock (CatalogLock)
+        {
+            bool held;
+            try { held = mutex.WaitOne(TimeSpan.FromSeconds(5)); } catch (AbandonedMutexException) { held = true; }
+            if (!held) throw new IOException("Malzeme kütüphanesi başka bir pencerede kaydediliyor.");
+            try
+            {
+                var current = ReadLibrary(path).Materials.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+                var before = baseline.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+                var after = edited.ToDictionary(m => m.Id, StringComparer.OrdinalIgnoreCase);
+                foreach (var id in before.Keys.Union(after.Keys, StringComparer.OrdinalIgnoreCase))
+                {
+                    before.TryGetValue(id, out var original);
+                    after.TryGetValue(id, out var requested);
+                    current.TryGetValue(id, out var latest);
+                    if (Equivalent(original, requested)) continue;
+                    if (baseline.Count > 0 && !Equivalent(latest, original) && !Equivalent(latest, requested))
+                        throw new InvalidDataException($"Malzeme değişikliği çakışıyor · {id}. {DescribeConflict(latest, requested)} " +
+                            "İptal ile çıkıp güncel kütüphaneyi açarak seçiminizi kaydedin.");
+                    if (requested is null) current.Remove(id);
+                    else if (requested.IsBuiltIn && latest is { IsBuiltIn: true }) latest.IsFavorite = requested.IsFavorite;
+                    else current[id] = requested;
+                }
+                var result = current.Values.ToList();
+                WriteCatalog(result, path);
+                return result;
+            }
+            finally { mutex.ReleaseMutex(); }
+        }
+    }
+
+    private static bool Equivalent(SoundInsulationMaterial? a, SoundInsulationMaterial? b) =>
+        a?.IsBuiltIn == true && b?.IsBuiltIn == true ? a.IsFavorite == b.IsFavorite :
+        JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b);
+
+    private static string DescribeConflict(SoundInsulationMaterial? disk, SoundInsulationMaterial? draft)
+    {
+        if (disk is null || draft is null) return $"Diskte: {disk?.Name ?? "(silindi)"}. Düzenlemede: {draft?.Name ?? "(silindi)"}.";
+        var left = SoundInsulationMaterialExchange.Values(disk);
+        var right = SoundInsulationMaterialExchange.Values(draft);
+        return string.Join(" · ", Enumerable.Range(0, left.Length).Where(i => !Equals(left[i], right[i]))
+            .Select(i => $"{SoundInsulationMaterialExchange.FieldNames[i]} (diskte {left[i]}, düzenlemede {right[i]})"));
+    }
+
+    private static void WriteCatalog(IReadOnlyList<SoundInsulationMaterial> materials, string path)
+    {
+        foreach (var material in materials.Where(m => !m.IsBuiltIn))
+            if (GetMaterialValidationError(material) is { } error)
+                throw new InvalidDataException($"{material.Id} · {error}");
+        var catalog = new StoredCatalog(
+            CatalogVersion,
+            materials.Where(material => !material.IsBuiltIn).ToList(),
+            materials.Where(material => material.IsBuiltIn)
+                .ToDictionary(material => material.Id, material => material.IsFavorite, StringComparer.OrdinalIgnoreCase));
+        string json = JsonSerializer.Serialize(catalog, CatalogOptions);
+        if (File.Exists(path))
+        {
+            try
+            {
+                _ = ReadCatalog(path);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                // Keep the recovery copy when replacing an unreadable primary.
+                if (File.Exists(path + ".bak"))
+                {
+                    WritePreservingBackup(path, json);
+                    return;
+                }
+            }
+        }
+        GuvenliDosyaYazmaServisi.Yaz(path, json);
+    }
+
+    private static void WritePreservingBackup(string path, string json)
+    {
+        string staging = path + $".{Guid.NewGuid():N}.recovery";
         try
         {
-            var dir = Path.GetDirectoryName(LibraryPath);
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir!);
-
-            var json = JsonSerializer.Serialize(materials, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(LibraryPath, json);
+            GuvenliDosyaYazmaServisi.Yaz(staging, json);
+            File.Move(staging, path, overwrite: true);
         }
-        catch (Exception ex)
+        finally
         {
-            Console.WriteLine($"Library Save Error: {ex.Message}");
+            try { File.Delete(staging); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static StoredCatalog? TryReadCatalog(string path, out string? error, bool checkValues = true)
+    {
+        error = null;
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            return ReadCatalog(path, checkValues);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
+            or InvalidDataException or NotSupportedException)
+        {
+            error = ex.Message;
+            return null;
+        }
+    }
+
+    private static StoredCatalog ReadCatalog(string path, bool checkValues = true)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var catalog = document.RootElement.ValueKind == JsonValueKind.Array
+            ? new StoredCatalog(CatalogVersion,
+                document.RootElement.Deserialize<List<SoundInsulationMaterial>>(CatalogOptions), null)
+            : document.RootElement.Deserialize<StoredCatalog>(CatalogOptions);
+
+        if (catalog?.Version > CatalogVersion)
+            throw new NotSupportedException("Malzeme kütüphanesi daha yeni bir EYE4PRO sürümüyle kaydedilmiş.");
+
+        if (catalog is null || catalog.Version <= 0 || catalog.Materials is null ||
+            catalog.Materials.Any(material => material is null || material.Id is null))
+        {
+            throw new InvalidDataException("Malzeme kütüphanesi biçimi geçersiz.");
+        }
+
+        if (checkValues)
+            foreach (var material in catalog.Materials)
+                if (GetMaterialValidationError(material) is { } error)
+                    throw new InvalidDataException($"{material.Id} · {error}");
+        return catalog;
+    }
+
+    private static List<SoundInsulationMaterial> MergeCatalog(StoredCatalog catalog)
+    {
+        var materials = SoundInsulationLibrary.GetBuiltInMaterials()
+            .ToDictionary(material => material.Id, StringComparer.OrdinalIgnoreCase);
+
+        if (catalog.BuiltInFavorites is { } favorites)
+        {
+            foreach (var (id, favorite) in favorites)
+            {
+                if (materials.TryGetValue(id, out var material))
+                    material.IsFavorite = favorite;
+            }
+        }
+
+        // Legacy arrays could override a built-in ID with a user material.
+        foreach (var material in catalog.Materials!)
+        {
+            material.IsBuiltIn = false;
+            materials[material.Id] = material;
+        }
+
+        return materials.Values.ToList();
     }
 
     public static void ExportToExcel(string filePath, List<SoundInsulationMaterial> materials)
     {
         using var workbook = new XLWorkbook();
         var worksheet = workbook.Worksheets.Add("Materials");
+        for (int column = 0; column < ExcelHeaders.Length; column++)
+            worksheet.Cell(1, column + 1).Value = ExcelHeaders[column];
 
-        // Headers
-        worksheet.Cell(1, 1).Value = "Id";
-        worksheet.Cell(1, 2).Value = "Name";
-        worksheet.Cell(1, 3).Value = "Category";
-        worksheet.Cell(1, 4).Value = "SubCategory";
-        worksheet.Cell(1, 5).Value = "Density (kg/m3)";
-        worksheet.Cell(1, 6).Value = "YoungModulus (Pa)";
-        worksheet.Cell(1, 7).Value = "PoissonRatio";
-        worksheet.Cell(1, 8).Value = "LossFactor";
-        worksheet.Cell(1, 9).Value = "FlowResistivity";
-        worksheet.Cell(1, 10).Value = "Porosity";
-        worksheet.Cell(1, 11).Value = "Tortuosity";
-        worksheet.Cell(1, 12).Value = "DynamicStiffness (MN/m3)";
-        worksheet.Cell(1, 13).Value = "Manufacturer";
-        worksheet.Cell(1, 14).Value = "Source";
-        worksheet.Cell(1, 15).Value = "Reliability";
-        worksheet.Cell(1, 16).Value = "Reference";
-        worksheet.Cell(1, 17).Value = "Note";
-        worksheet.Cell(1, 18).Value = "IsFavorite (TRUE/FALSE)";
-
-        // Style header
-        var range = worksheet.Range(1, 1, 1, 18);
-        range.Style.Font.Bold = true;
-        range.Style.Fill.BackgroundColor = XLColor.LightBlue;
+        var header = worksheet.Range(1, 1, 1, ExcelHeaders.Length);
+        header.Style.Font.Bold = true;
+        header.Style.Fill.BackgroundColor = XLColor.LightBlue;
 
         for (int i = 0; i < materials.Count; i++)
         {
-            var m = materials[i];
-            int row = i + 2;
-            worksheet.Cell(row, 1).Value = m.Id;
-            worksheet.Cell(row, 2).Value = m.Name;
-            worksheet.Cell(row, 3).Value = m.Category;
-            worksheet.Cell(row, 4).Value = m.SubCategory;
-            worksheet.Cell(row, 5).Value = m.Density;
-            worksheet.Cell(row, 6).Value = m.YoungModulus;
-            worksheet.Cell(row, 7).Value = m.PoissonRatio;
-            worksheet.Cell(row, 8).Value = m.LossFactor;
-            worksheet.Cell(row, 9).Value = m.FlowResistivity;
-            worksheet.Cell(row, 10).Value = m.Porosity;
-            worksheet.Cell(row, 11).Value = m.Tortuosity;
-            worksheet.Cell(row, 12).Value = m.DynamicStiffness;
-            worksheet.Cell(row, 13).Value = m.Manufacturer;
-            worksheet.Cell(row, 14).Value = m.Source;
-            worksheet.Cell(row, 15).Value = m.Reliability;
-            worksheet.Cell(row, 16).Value = m.Reference;
-            worksheet.Cell(row, 17).Value = m.Note;
-            worksheet.Cell(row, 18).Value = m.IsFavorite;
+            var values = SoundInsulationMaterialExchange.Values(materials[i]);
+            for (int column = 0; column < values.Length; column++)
+            {
+                worksheet.Cell(i + 2, column + 1).Value = values[column] switch
+                {
+                    double number => number,
+                    bool flag => flag,
+                    string text => text,
+                    _ => string.Empty
+                };
+            }
         }
 
         workbook.SaveAs(filePath);
     }
 
-    public static List<SoundInsulationMaterial> ImportFromExcel(string filePath)
+    public static List<SoundInsulationMaterial> ImportFromExcel(string filePath) =>
+        ImportFromExcelDetailed(filePath).Rows.Select(row => row.Material).ToList();
+
+    public static SoundInsulationMaterialImportResult ImportFromExcelDetailed(string filePath)
     {
-        var materials = new List<SoundInsulationMaterial>();
+        var sheets = InspectMaterialWorksheets(filePath);
+        return sheets.Count == 1 ? sheets[0] : new([], ["Birden çok malzeme sayfası var. Sayfa seçin: " +
+            string.Join(", ", sheets.Select(sheet => sheet.Sheet))]);
+    }
+
+    public static IReadOnlyList<SoundInsulationMaterialImportResult> InspectMaterialWorksheets(string filePath)
+    {
         using var workbook = new XLWorkbook(filePath);
-        var worksheet = workbook.Worksheet(1);
-        var usedRange = worksheet.RangeUsed();
-        if (usedRange is null) return materials;
-
-        var rows = usedRange.RowsUsed().Skip(1); // Skip header
-
-        foreach (var row in rows)
+        var candidates = new List<SoundInsulationMaterialImportResult>();
+        var errors = new List<string>();
+        foreach (var worksheet in workbook.Worksheets)
         {
+            var header = worksheet.FirstRowUsed();
+            if (header is null) continue;
+            int lastColumn = header.LastCellUsed()!.Address.ColumnNumber;
+            var names = Enumerable.Range(1, lastColumn).Select(c => header.Cell(c).GetString()).ToArray();
             try
             {
-                var m = new SoundInsulationMaterial
-                {
-                    Id = row.Cell(1).GetString(),
-                    Name = row.Cell(2).GetString(),
-                    Category = row.Cell(3).GetString(),
-                    SubCategory = row.Cell(4).GetString(),
-                    Density = row.Cell(5).GetDouble(),
-                    YoungModulus = row.Cell(6).GetDouble(),
-                    PoissonRatio = row.Cell(7).GetDouble(),
-                    LossFactor = row.Cell(8).GetDouble(),
-                    FlowResistivity = row.Cell(9).GetDouble(),
-                    Porosity = TryGetDouble(row.Cell(10), 0.99),
-                    Tortuosity = TryGetDouble(row.Cell(11), 1.0),
-                    DynamicStiffness = TryGetDouble(row.Cell(12), 0),
-                    Manufacturer = row.Cell(13).GetString(),
-                    Source = string.IsNullOrWhiteSpace(row.Cell(14).GetString()) ? "User" : row.Cell(14).GetString(),
-                    Reliability = string.IsNullOrWhiteSpace(row.Cell(15).GetString()) ? "Orta" : row.Cell(15).GetString(),
-                    Reference = row.Cell(16).GetString(),
-                    Note = row.Cell(17).GetString(),
-                    IsFavorite = TryGetBoolean(row.Cell(18), false)
-                };
-                materials.Add(m);
+                var (columns, summary) = SoundInsulationMaterialExchange.MapHeaders(names);
+                candidates.Add(ReadWorksheet(worksheet, header.RowNumber(), columns, summary));
             }
-            catch { /* Skip invalid rows */ }
+            catch (InvalidDataException ex) { errors.Add($"{worksheet.Name} · {ex.Message}"); }
+        }
+        return candidates.Count > 0 ? candidates : [new([], ["Malzeme sayfası bulunamadı.", ..errors]) { Sheet = "Excel" }];
+    }
+
+    private static SoundInsulationMaterialImportResult ReadWorksheet(IXLWorksheet worksheet, int headerRow, int[] columns, string summary)
+    {
+        var rows = new List<SoundInsulationMaterialImportRow>();
+        var warnings = new List<string>();
+        foreach (var row in worksheet.RowsUsed().Where(row => row.RowNumber() > headerRow))
+        {
+            int rowNumber = row.RowNumber();
+            try
+            {
+                var material = SoundInsulationMaterialExchange.Parse(
+                    field => columns[field] >= 0 ? ReadCell(row.Cell(columns[field] + 1)) : "", "User");
+                rows.Add(new SoundInsulationMaterialImportRow(rowNumber, material));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidCastException or FormatException)
+            {
+                warnings.Add($"Satır {rowNumber} · {ex.Message}");
+            }
         }
 
-        return materials;
+        return new SoundInsulationMaterialImportResult(rows, warnings) { Sheet = worksheet.Name, ColumnSummary = summary };
     }
+
+    private static string ReadCell(IXLCell cell) =>
+        cell.DataType == XLDataType.Number
+            ? cell.GetDouble().ToString("R", CultureInfo.InvariantCulture)
+            : cell.GetString();
 
     public static void GenerateExcelTemplate(string filePath)
     {
-        var samples = new List<SoundInsulationMaterial>
-        {
-            new("ID_001", "Örnek Malzeme", "Kategori", "Alt Kategori", 1000, 3e9, 0.2, 0.01, 0, false)
-        };
-        ExportToExcel(filePath, samples);
+        var sample = new SoundInsulationMaterial(
+            "ID_001", "Örnek Levha", "Levha", "", 1000, 3e9, 0.2, 0.01);
+        ExportToExcel(filePath, [sample]);
     }
 
-    private static double TryGetDouble(IXLCell cell, double fallback)
-    {
-        try { return cell.GetDouble(); }
-        catch { return fallback; }
-    }
-
-    private static bool TryGetBoolean(IXLCell cell, bool fallback)
-    {
-        try { return cell.GetBoolean(); }
-        catch { return fallback; }
-    }
+    private sealed record StoredCatalog(
+        int Version, List<SoundInsulationMaterial>? Materials, Dictionary<string, bool>? BuiltInFavorites);
 }

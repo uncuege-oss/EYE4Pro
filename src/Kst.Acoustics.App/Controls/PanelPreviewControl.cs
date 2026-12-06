@@ -1,12 +1,9 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using Kst.Acoustics.App.ViewModels;
 using Kst.Acoustics.Core.PanelDesign;
-using System.Globalization;
 
 namespace Kst.Acoustics.App.Controls;
 
@@ -21,476 +18,188 @@ public class PanelPreviewControl : Control
         set => SetValue(LayersProperty, value);
     }
 
-    static PanelPreviewControl()
+    private readonly HashSet<LayerViewModel> subscribed = [];
+    private INotifyCollectionChanged? collection;
+    private bool attached;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        AffectsRender<PanelPreviewControl>(LayersProperty);
+        base.OnAttachedToVisualTree(e);
+        attached = true;
+        RefreshSubscriptions();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        attached = false;
+        RefreshSubscriptions();
+        base.OnDetachedFromVisualTree(e);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == LayersProperty)
-        {
-            if (change.OldValue is System.Collections.Specialized.INotifyCollectionChanged oldColl)
-                oldColl.CollectionChanged -= OnLayersCollectionChanged;
-            
-            if (change.NewValue is System.Collections.Specialized.INotifyCollectionChanged newColl)
-                newColl.CollectionChanged += OnLayersCollectionChanged;
-
-            UpdateLayerSubscriptions();
-            InvalidateVisual();
-        }
+        if (change.Property == LayersProperty) RefreshSubscriptions();
     }
 
-    private void OnLayersCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    private void RefreshSubscriptions()
     {
-        UpdateLayerSubscriptions();
+        if (collection != null) collection.CollectionChanged -= CollectionChanged;
+        collection = attached ? Layers as INotifyCollectionChanged : null;
+        if (collection != null) collection.CollectionChanged += CollectionChanged;
+        foreach (var layer in subscribed) layer.LayerChanged -= LayerChanged;
+        subscribed.Clear();
+        if (attached && Layers != null)
+        {
+            foreach (var layer in Layers)
+                if (subscribed.Add(layer)) layer.LayerChanged += LayerChanged;
+        }
         InvalidateVisual();
     }
 
-    private void UpdateLayerSubscriptions()
-    {
-        if (Layers == null) return;
-        foreach (var layer in Layers)
-        {
-            layer.LayerChanged -= OnLayerDataChanged;
-            layer.LayerChanged += OnLayerDataChanged;
-        }
-    }
+    private void CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshSubscriptions();
+    private void LayerChanged(object? sender, EventArgs e) => InvalidateVisual();
 
-    private void OnLayerDataChanged(object? sender, EventArgs e)
-    {
-        InvalidateVisual();
-    }
+    private sealed record Sheet(LayerViewModel Layer, double Width, double Height, double Front, double Back);
+    private static readonly IBrush BackgroundBrush = new SolidColorBrush(Color.Parse("#08111B"));
+    private static readonly IBrush ApertureBrush = new SolidColorBrush(Color.Parse("#0A1620"), .82);
 
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-
-        var bounds = Bounds;
-        if (bounds.Width <= 0 || bounds.Height <= 0) return;
-
-        context.FillRectangle(new SolidColorBrush(Color.Parse("#08111B")), bounds);
-
-        var layers = Layers?.ToList();
-        if (layers == null || !layers.Any()) return;
-
-        // Isometric projection settings
-        double azimuth = 0.6;
-        double elevation = 0.4;
-        
-        double cosA = Math.Cos(azimuth);
-        double sinA = Math.Sin(azimuth);
-        double cosE = Math.Cos(elevation);
-        double sinE = Math.Sin(elevation);
-
-        // Panel size in mm (fixed visual size)
-        double panelSize = 400; 
-        double centerX = bounds.Width / 2;
-        double centerY = bounds.Height / 2;
-        
-        // Scale to fit
-        double totalThickness = layers.Sum(l => l.Thickness);
-        double scale = Math.Min(bounds.Width, bounds.Height) / (panelSize * 1.5);
-
-        double currentZ = 0;
-
+        var viewport = new Rect(Bounds.Size);
+        context.FillRectangle(BackgroundBrush, viewport);
+        var layers = Layers?.ToArray();
+        if (layers is not { Length: > 0 } || viewport.Width <= 8 || viewport.Height <= 8) return;
+        var reference = layers.Select(layer => Dimensions(layer.Analysis)).FirstOrDefault(size => size.HasValue) ?? new Size(600, 600);
+        var sheets = new List<Sheet>(layers.Length);
+        var projected = new List<Point>(8 * layers.Length);
+        double depth = 0;
         foreach (var layer in layers)
         {
-            var brush = GetLayerBrush(layer);
-            var pen = new Pen(new SolidColorBrush(layer.IsIncludedInCalculation ? Colors.White : Colors.Gray, layer.IsIncludedInCalculation ? 0.2 : 0.45), 1);
-            
-            // Draw box (stacking layers along -Y in local space, which is depth)
-            DrawLayerBox(context, layer, currentZ, panelSize, scale, centerX, centerY, cosA, sinA, cosE, sinE, brush, pen);
-            
-            currentZ += layer.Thickness;
+            var size = Dimensions(layer.Analysis) ?? reference;
+            var sheet = new Sheet(layer, size.Width, size.Height, depth, depth + layer.Thickness);
+            sheets.Add(sheet);
+            foreach (double z in new[] { sheet.Front, sheet.Back })
+                foreach (double x in new[] { -sheet.Width / 2, sheet.Width / 2 })
+                    foreach (double y in new[] { -sheet.Height / 2, sheet.Height / 2 })
+                        projected.Add(Project(x, y, z));
+            depth = sheet.Back;
         }
-    }
-
-    private void DrawLayerBox(DrawingContext context, LayerViewModel layer, double zStart, double size, double scale, 
-        double cx, double cy, double cosA, double sinA, double cosE, double sinE, IBrush fill, IPen stroke)
-    {
-        double zEnd = zStart + layer.Thickness;
-        
-        // 8 corners of the box
-        // Points: 0-3 front face, 4-7 back face
-        Point3D[] corners = new Point3D[8];
-        double hs = size / 2;
-        
-        // Local coordinates (X, Y, Z) where Z is depth
-        corners[0] = new Point3D(-hs, -hs, zStart);
-        corners[1] = new Point3D(hs, -hs, zStart);
-        corners[2] = new Point3D(hs, hs, zStart);
-        corners[3] = new Point3D(-hs, hs, zStart);
-        
-        corners[4] = new Point3D(-hs, -hs, zEnd);
-        corners[5] = new Point3D(hs, -hs, zEnd);
-        corners[6] = new Point3D(hs, hs, zEnd);
-        corners[7] = new Point3D(-hs, hs, zEnd);
-
-        Point[] screenPoints = corners.Select(p => Project(p, cx, cy, scale, cosA, sinA, cosE, sinE)).ToArray();
-
-        // Draw faces (back to front or logic-based)
-        // For a panel viewed from front-top-right:
-        // Left, Bottom, Back, Right, Top, Front
-        
-        // Right face (1,2,6,5)
-        DrawFace(context, new[] { screenPoints[1], screenPoints[2], screenPoints[6], screenPoints[5] }, fill, stroke);
-        // Top face (0,1,5,4)
-        DrawFace(context, new[] { screenPoints[0], screenPoints[1], screenPoints[5], screenPoints[4] }, fill, stroke);
-        // Front face (0,1,2,3)
-        DrawFace(context, new[] { screenPoints[0], screenPoints[1], screenPoints[2], screenPoints[3] }, fill, stroke);
-
-        // If perforated, draw holes on front face
-        if (layer.IsPerforated)
+        double xmin = projected.Min(p => p.X), xmax = projected.Max(p => p.X);
+        double ymin = projected.Min(p => p.Y), ymax = projected.Max(p => p.Y);
+        double scale = Math.Min((viewport.Width - 8) / (xmax - xmin), (viewport.Height - 8) / (ymax - ymin)) * .94;
+        var offset = new Vector((viewport.Width - (xmin + xmax) * scale) / 2, (viewport.Height - (ymin + ymax) * scale) / 2);
+        Point Screen(double x, double y, double z) => Project(x, y, z) * scale + offset;
+        using var clip = context.PushClip(viewport);
+        for (int i = sheets.Count - 1; i >= 0; i--)
         {
-            DrawHoles(context, screenPoints[0], screenPoints[1], screenPoints[2], screenPoints[3], layer, scale, cx, cy, cosA, sinA, cosE, sinE);
-        }
-    }
-
-    private void DrawFace(DrawingContext context, Point[] points, IBrush fill, IPen stroke)
-    {
-        var geom = new StreamGeometry();
-        using (var ctx = geom.Open())
-        {
-            ctx.BeginFigure(points[0], true);
-            for (int i = 1; i < points.Length; i++) ctx.LineTo(points[i]);
-            ctx.EndFigure(true);
-        }
-        context.DrawGeometry(fill, stroke, geom);
-    }
-
-    private void DrawHoles(DrawingContext context, Point p0, Point p1, Point p2, Point p3, LayerViewModel layer,
-        double scale, double cx, double cy, double cosA, double sinA, double cosE, double sinE)
-    {
-        var holeBrush = new SolidColorBrush(Colors.Black, 0.7);
-        
-        // If we have custom DXF entities, draw them
-        if (layer.DxfEntities != null && layer.DxfEntities.Any())
-        {
-            DrawCustomDxfEntities(context, layer.DxfEntities, size: 400, scale, cx, cy, cosA, sinA, cosE, sinE);
-            return;
-        }
-
-        // Fallback: Draw a dynamic grid based on hole pitch and layout.
-        double d = layer.HoleDiameter;
-        double ratio = layer.OpenAreaRatio / 100.0;
-        if (ratio <= 0) return;
-
-        double spacing = layer.HoleSpacing;
-        if (spacing <= 0)
-        {
-            spacing = Math.Sqrt(Math.PI * d * d / (4 * ratio));
-        }
-        if (spacing <= 0) spacing = 10;
-        
-        double panelWidth = 600; // Standard panel reference
-        double rowSpacing = layer.HolePatternName == "Şaşırtmalı"
-            ? spacing * Math.Sqrt(3.0) / 2.0
-            : spacing;
-        int countX = Math.Clamp((int)(panelWidth / spacing), 2, 30);
-        int countY = Math.Clamp((int)(panelWidth / rowSpacing), 2, 30);
-        
-        double visualRadius = (d / 2.0) * scale * 2.0; // Scaled for visibility
-        visualRadius = Math.Clamp(visualRadius, 1, 20);
-
-        for (int row = 1; row < countY; row++)
-        {
-            for (int col = 1; col < countX; col++)
+            var sheet = sheets[i];
+            var front = FacePose(sheet, sheet.Front, Screen);
+            var back = FacePose(sheet, sheet.Back, Screen);
+            var brush = Material(sheet.Layer);
+            if (sheet.Layer.Analysis is { PanelBounds: not null } dxf)
             {
-                double offset = layer.HolePatternName == "Şaşırtmalı" && row % 2 == 1 ? 0.5 : 0.0;
-                double u = (col + offset) / countX;
-                double v = (double)row / countY;
-                if (u >= 1.0) continue;
-                
-                double x = (1 - u) * (1 - v) * p0.X + u * (1 - v) * p1.X + u * v * p2.X + (1 - u) * v * p3.X;
-                double y = (1 - u) * (1 - v) * p0.Y + u * (1 - v) * p1.Y + u * v * p2.Y + (1 - u) * v * p3.Y;
-                
-                context.DrawEllipse(holeBrush, null, new Point(x, y), visualRadius, visualRadius);
-            }
-        }
-    }
-
-    private void DrawCustomDxfEntities(DrawingContext context, IReadOnlyList<DxfEntity> entities, double size,
-        double scale, double cx, double cy, double cosA, double sinA, double cosE, double sinE)
-    {
-        var shapes = entities
-            .Select(e => new DxfPreviewShape(e.Type, GetEntityPoints(e), GetEntityClosed(e)))
-            .Where(s => s.Points.Count >= 2)
-            .ToList();
-        if (shapes.Count == 0) return;
-
-        var extents = GetExtents(shapes.SelectMany(s => s.Points));
-        double width = Math.Max(extents.MaxX - extents.MinX, 1e-6);
-        double height = Math.Max(extents.MaxY - extents.MinY, 1e-6);
-        double rawToLocal = size / Math.Max(width, height);
-        double midX = (extents.MinX + extents.MaxX) / 2.0;
-        double midY = (extents.MinY + extents.MaxY) / 2.0;
-
-        var closedShapes = shapes
-            .Where(s => s.Closed && s.Points.Count >= 3)
-            .Select(s => (Shape: s, Area: Math.Abs(CalculateArea(s.Points))))
-            .Where(x => x.Area > 1e-6)
-            .OrderByDescending(x => x.Area)
-            .ToList();
-        var boundary = closedShapes.FirstOrDefault().Shape;
-        var boundaryPen = new Pen(new SolidColorBrush(Colors.White, 0.35), 1);
-        var holeBrush = new SolidColorBrush(Colors.Black, 0.72);
-        var holePen = new Pen(new SolidColorBrush(Colors.White, 0.18), 0.8);
-        var guidePen = new Pen(new SolidColorBrush(Color.Parse("#0E2133"), 0.75), 1.1);
-
-        foreach (var shape in shapes)
-        {
-            var projected = shape.Points
-                .Select(p =>
+                PanelContourView.DrawFace(context, dxf, back.Origin, back.Right, back.Bottom, brush, false);
+                var bounds = dxf.PanelBounds.Value;
+                foreach (var contour in dxf.PreviewContours.Where(c => c.Kind is DxfContourKind.Panel or DxfContourKind.Island))
                 {
-                    double x = (p.X - midX) * rawToLocal;
-                    double y = (p.Y - midY) * rawToLocal;
-                    return Project(new Point3D(x, y, 0), cx, cy, scale, cosA, sinA, cosE, sinE);
-                })
-                .ToArray();
-
-            if (projected.Length < 2) continue;
-
-            bool isBoundary = ReferenceEquals(shape, boundary);
-            if (shape.Closed && projected.Length >= 3)
-            {
-                DrawPath(context, projected, close: true, fill: isBoundary ? null : holeBrush, stroke: isBoundary ? boundaryPen : holePen);
+                    var face = contour.Points.Select(p => At(front, (p.X - bounds.MinX) / (bounds.MaxX - bounds.MinX),
+                        (bounds.MaxY - p.Y) / (bounds.MaxY - bounds.MinY))).ToArray();
+                    DrawSides(context, face, back.Origin - front.Origin, brush);
+                }
+                PanelContourView.DrawFace(context, dxf, front.Origin, front.Right, front.Bottom, brush, false);
             }
             else
             {
-                DrawPath(context, projected, close: false, fill: null, stroke: guidePen);
+                var face = new[] { front.Origin, front.Right, At(front, 1, 1), front.Bottom };
+                DrawSides(context, face, back.Origin - front.Origin, brush);
+                DrawPolygon(context, face, brush);
+                if (sheet.Layer.IsPerforated) DrawRegularHoles(context, sheet, front);
             }
         }
     }
 
-    private static void DrawPath(DrawingContext context, IReadOnlyList<Point> points, bool close, IBrush? fill, IPen? stroke)
+    private static Size? Dimensions(DxfAnalysisResult? dxf)
     {
-        var geom = new StreamGeometry();
-        using (var ctx = geom.Open())
-        {
-            ctx.BeginFigure(points[0], fill != null);
-            for (int i = 1; i < points.Count; i++)
-                ctx.LineTo(points[i]);
-            ctx.EndFigure(close);
-        }
-        context.DrawGeometry(fill, stroke, geom);
+        if (dxf?.PanelBounds is not { } b) return null;
+        double width = (b.MaxX - b.MinX) * dxf.UnitScaleToMeters * 1000, height = (b.MaxY - b.MinY) * dxf.UnitScaleToMeters * 1000;
+        return width > 0 && height > 0 && double.IsFinite(width) && double.IsFinite(height) ? new Size(width, height) : null;
     }
 
-    private static (double MinX, double MaxX, double MinY, double MaxY) GetExtents(IEnumerable<(double X, double Y)> points)
-    {
-        var list = points.ToList();
-        return (list.Min(p => p.X), list.Max(p => p.X), list.Min(p => p.Y), list.Max(p => p.Y));
-    }
+    // Local X and Y span the sheet; Z increases from its room-facing surface toward the rigid backing.
+    private static Point Project(double x, double y, double z) => new(x - .20 * y + .52 * z, .16 * x + .80 * y - .52 * z);
+    private readonly record struct Pose(Point Origin, Point Right, Point Bottom);
+    private static Pose FacePose(Sheet s, double z, Func<double, double, double, Point> project)
+        => new(project(-s.Width / 2, -s.Height / 2, z), project(s.Width / 2, -s.Height / 2, z), project(-s.Width / 2, s.Height / 2, z));
+    private static Point At(Pose p, double u, double v) => p.Origin + (p.Right - p.Origin) * u + (p.Bottom - p.Origin) * v;
 
-    private static double CalculateArea(IReadOnlyList<(double X, double Y)> points)
+    private static void DrawSides(DrawingContext dc, IReadOnlyList<Point> face, Vector depth, IBrush brush)
     {
+        if (depth.Length < .3 || face.Count < 3) return;
         double area = 0;
-        for (int i = 0; i < points.Count; i++)
+        for (int i = 0; i < face.Count; i++)
         {
-            int j = (i + 1) % points.Count;
-            area += points[i].X * points[j].Y;
-            area -= points[j].X * points[i].Y;
+            var a = face[i]; var b = face[(i + 1) % face.Count];
+            area += a.X * b.Y - b.X * a.Y;
         }
-        return area / 2.0;
-    }
-
-    private static bool GetEntityClosed(DxfEntity entity)
-    {
-        if (entity.Type is "CIRCLE") return true;
-        if (entity.Type is "ELLIPSE")
+        var geometry = new StreamGeometry();
+        using (var g = geometry.Open())
         {
-            double start = GetDxfDouble(entity.Pairs, "41");
-            double end = GetDxfDouble(entity.Pairs, "42");
-            return Math.Abs((end - start) - Math.PI * 2.0) < 0.01 || end <= start;
-        }
-        if (entity.Type is "SPLINE")
-        {
-            int flag = (int)GetDxfDouble(entity.Pairs, "70");
-            var points = GetEntityPoints(entity);
-            return (flag & 1) == 1 || IsNearlyClosed(points);
-        }
-        if (entity.Type is "LWPOLYLINE" or "POLYLINE")
-        {
-            int flag = (int)GetDxfDouble(entity.Pairs, "70");
-            return (flag & 1) == 1 || IsNearlyClosed(GetEntityPoints(entity));
-        }
-        if (entity.Type is "3DFACE") return true;
-        return false;
-    }
-
-    private static bool IsNearlyClosed(IReadOnlyList<(double X, double Y)> points)
-    {
-        if (points.Count < 3) return false;
-        var first = points[0];
-        var last = points[^1];
-        double dx = first.X - last.X;
-        double dy = first.Y - last.Y;
-        return Math.Sqrt(dx * dx + dy * dy) < 1e-6;
-    }
-
-    private static List<(double X, double Y)> GetEntityPoints(DxfEntity entity)
-    {
-        return entity.Type switch
-        {
-            "CIRCLE" => GetCirclePoints(entity.Pairs),
-            "ARC" => GetArcPoints(entity.Pairs),
-            "ELLIPSE" => GetEllipsePoints(entity.Pairs),
-            "SPLINE" => GetSplinePoints(entity.Pairs),
-            _ => GetPolylinePoints(entity.Pairs)
-        };
-    }
-
-    private static List<(double X, double Y)> GetCirclePoints(List<DxfPair> pairs)
-    {
-        double x = GetDxfDouble(pairs, "10");
-        double y = GetDxfDouble(pairs, "20");
-        double r = GetDxfDouble(pairs, "40");
-        var points = new List<(double X, double Y)>();
-        if (r <= 0) return points;
-        const int segments = 48;
-        for (int i = 0; i < segments; i++)
-        {
-            double angle = 2.0 * Math.PI * i / segments;
-            points.Add((x + r * Math.Cos(angle), y + r * Math.Sin(angle)));
-        }
-        return points;
-    }
-
-    private static List<(double X, double Y)> GetArcPoints(List<DxfPair> pairs)
-    {
-        double x = GetDxfDouble(pairs, "10");
-        double y = GetDxfDouble(pairs, "20");
-        double r = GetDxfDouble(pairs, "40");
-        double start = GetDxfDouble(pairs, "50") * Math.PI / 180.0;
-        double end = GetDxfDouble(pairs, "51") * Math.PI / 180.0;
-        var points = new List<(double X, double Y)>();
-        if (r <= 0) return points;
-        if (end < start) end += Math.PI * 2.0;
-        int segments = Math.Clamp((int)Math.Ceiling((end - start) / (Math.PI / 24.0)), 6, 96);
-        for (int i = 0; i <= segments; i++)
-        {
-            double angle = start + (end - start) * i / segments;
-            points.Add((x + r * Math.Cos(angle), y + r * Math.Sin(angle)));
-        }
-        return points;
-    }
-
-    private static List<(double X, double Y)> GetEllipsePoints(List<DxfPair> pairs)
-    {
-        double cx = GetDxfDouble(pairs, "10");
-        double cy = GetDxfDouble(pairs, "20");
-        double majorX = GetDxfDouble(pairs, "11");
-        double majorY = GetDxfDouble(pairs, "21");
-        double ratio = GetDxfDouble(pairs, "40");
-        double start = GetDxfDouble(pairs, "41");
-        double end = GetDxfDouble(pairs, "42");
-        if (ratio <= 0) ratio = 1.0;
-        if (end <= start) end += Math.PI * 2.0;
-        double minorX = -majorY * ratio;
-        double minorY = majorX * ratio;
-        int segments = Math.Clamp((int)Math.Ceiling((end - start) / (Math.PI / 48.0)), 24, 144);
-        var points = new List<(double X, double Y)>();
-        for (int i = 0; i <= segments; i++)
-        {
-            double t = start + (end - start) * i / segments;
-            points.Add((
-                cx + majorX * Math.Cos(t) + minorX * Math.Sin(t),
-                cy + majorY * Math.Cos(t) + minorY * Math.Sin(t)));
-        }
-        return points;
-    }
-
-    private static List<(double X, double Y)> GetSplinePoints(List<DxfPair> pairs)
-    {
-        var fitPoints = GetPairedPoints(pairs, "11", "21");
-        return fitPoints.Count >= 2 ? fitPoints : GetPairedPoints(pairs, "10", "20");
-    }
-
-    private static List<(double X, double Y)> GetPolylinePoints(List<DxfPair> pairs)
-    {
-        var points = new List<(double X, double Y)>();
-        double? x = null;
-        foreach (var p in pairs)
-        {
-            if (p.Code == "10")
-                x = TryParseDxfDouble(p.Value, out var parsedX) ? parsedX : null;
-            if (p.Code == "20" && x.HasValue)
+            for (int i = 0; i < face.Count; i++)
             {
-                if (TryParseDxfDouble(p.Value, out var parsedY))
-                    points.Add((x.Value, parsedY));
-                x = null;
+                var a = face[i]; var b = face[(i + 1) % face.Count]; var edge = b - a;
+                if ((edge.X * depth.Y - edge.Y * depth.X) * area >= 0) continue;
+                g.BeginFigure(a, true);
+                g.LineTo(b); g.LineTo(b + depth); g.LineTo(a + depth); g.EndFigure(true);
             }
         }
-        return points;
+        dc.DrawGeometry(brush, null, geometry);
     }
 
-    private static List<(double X, double Y)> GetPairedPoints(List<DxfPair> pairs, string xCode, string yCode)
+    private static void DrawPolygon(DrawingContext dc, IReadOnlyList<Point> points, IBrush brush)
     {
-        var points = new List<(double X, double Y)>();
-        double? x = null;
-        foreach (var pair in pairs)
+        var geometry = new StreamGeometry();
+        using (var path = geometry.Open())
         {
-            if (pair.Code == xCode && TryParseDxfDouble(pair.Value, out var parsedX))
-                x = parsedX;
-            else if (pair.Code == yCode && x.HasValue &&
-                     TryParseDxfDouble(pair.Value, out var parsedY))
-            {
-                points.Add((x.Value, parsedY));
-                x = null;
-            }
+            path.BeginFigure(points[0], true);
+            for (int i = 1; i < points.Count; i++) path.LineTo(points[i]);
+            path.EndFigure(true);
         }
-        return points;
+        dc.DrawGeometry(brush, new Pen(new SolidColorBrush(Colors.White, .25), 1), geometry);
     }
 
-    private static double GetDxfDouble(List<DxfPair> pairs, string code)
+    private static void DrawRegularHoles(DrawingContext dc, Sheet sheet, Pose face)
     {
-        var pair = pairs.FirstOrDefault(p => p.Code == code);
-        return pair != null && TryParseDxfDouble(pair.Value, out var value)
-            ? value
-            : 0;
-    }
-
-    private static bool TryParseDxfDouble(string value, out double parsed)
-    {
-        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out parsed) &&
-            double.IsFinite(parsed))
+        double pitch = sheet.Layer.HoleSpacing, radius = sheet.Layer.HoleDiameter / 2;
+        if (pitch <= 0 || radius <= 0 || sheet.Layer.OpenAreaRatio <= 0) return;
+        bool staggered = sheet.Layer.HolePatternName == "Şaşırtmalı";
+        double rowPitch = staggered ? pitch * Math.Sqrt(3) / 2 : pitch;
+        Vector x = (face.Right - face.Origin) / sheet.Width;
+        Vector y = (face.Bottom - face.Origin) / sheet.Height;
+        using var transform = dc.PushTransform(new Matrix(x.X, x.Y, y.X, y.Y, face.Origin.X, face.Origin.Y));
+        if (Math.Min(x.Length * pitch, y.Length * rowPitch) < 3 || sheet.Width / pitch * sheet.Height / rowPitch > 6000)
         {
-            return true;
+            using var opacity = dc.PushOpacity(Math.Clamp(sheet.Layer.OpenAreaRatio / 100, 0, 1));
+            dc.FillRectangle(ApertureBrush, new Rect(0, 0, sheet.Width, sheet.Height));
+            return;
         }
-
-        parsed = 0;
-        return false;
+        int row = 0;
+        for (double cy = rowPitch / 2; cy + radius <= sheet.Height; cy += rowPitch, row++)
+        {
+            if (cy < radius) continue;
+            double start = staggered && (row & 1) != 0 ? pitch : pitch / 2;
+            for (double cx = start; cx + radius <= sheet.Width; cx += pitch)
+                if (cx >= radius) dc.DrawEllipse(ApertureBrush, null, new Point(cx, cy), radius, radius);
+        }
     }
 
-    private sealed record DxfPreviewShape(string Type, List<(double X, double Y)> Points, bool Closed);
-
-    private Point Project(Point3D p, double cx, double cy, double scale, double cosA, double sinA, double cosE, double sinE)
+    private static IBrush Material(LayerViewModel l)
     {
-        // Exaggerate Z (depth) for better visibility of thin layers
-        double zScale = 2.0;
-        double pZ = p.Z * zScale;
-
-        // Rotate around Y
-        double x1 = p.X * cosA - pZ * sinA;
-        double z1 = p.X * sinA + pZ * cosA;
-        
-        // Rotate around X
-        double y2 = p.Y * cosE - z1 * sinE;
-        double z2 = p.Y * sinE + z1 * cosE;
-        
-        return new Point(cx + x1 * scale, cy + y2 * scale);
+        double opacity = l.IsIncludedInCalculation ? 1 : .35;
+        if (l.IsAir) return new SolidColorBrush(Colors.LightBlue, .13 * opacity);
+        if (l.IsPorous) return new SolidColorBrush(Color.Parse("#4A90E2"), .85 * opacity);
+        if (l.IsFabric) return new SolidColorBrush(Color.Parse("#D8EEFF"), .70 * opacity);
+        return new SolidColorBrush(Color.Parse("#70C8A8"), .95 * opacity);
     }
-
-    private IBrush GetLayerBrush(LayerViewModel layer)
-    {
-        double factor = layer.IsIncludedInCalculation ? 1.0 : 0.25;
-        if (layer.IsAir) return new SolidColorBrush(Colors.LightBlue, 0.1 * factor);
-        if (layer.IsPorous) return new SolidColorBrush(Color.Parse("#4A90E2"), 0.5 * factor);
-        if (layer.IsFabric) return new SolidColorBrush(Color.Parse("#D8EEFF"), 0.35 * factor);
-        if (layer.IsPerforated) return new SolidColorBrush(Color.Parse("#70C8A8"), 0.8 * factor);
-        return new SolidColorBrush(Colors.Gray, 0.5 * factor);
-    }
-
-    private record Point3D(double X, double Y, double Z);
 }

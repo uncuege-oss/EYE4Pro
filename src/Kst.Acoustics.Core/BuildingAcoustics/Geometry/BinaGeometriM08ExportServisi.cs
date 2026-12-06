@@ -31,14 +31,19 @@ public static class BinaGeometriM08ExportServisi
     {
         var geo = M50GeometriServisi.YeniOlustur(proje.ProjeAdi);
 
-        foreach (var kat in proje.Katlar)
+        // M50 listesi yukarıdan aşağıdır. Bağlantısız eski M08 belgelerinde fiziksel
+        // kat yönü KatNo ile tutulurdu; ilk dışa aktarımda bu yönü koru.
+        IEnumerable<Kat> katlar = proje.Katlar.Any(k => k.GeometriKatId != null)
+            ? proje.Katlar : proje.Katlar.OrderByDescending(k => k.KatNo);
+        foreach (var kat in katlar)
         {
             var binaKat = new BinaKat
             {
-                Id = $"m08-kat-{kat.KatNo}",
+                Id = kat.GeometriKatId ?? $"m08-kat-{kat.KatNo}",
                 Ad = kat.Ad,
                 KatNo = kat.KatNo,
                 KatYuksekligiM = kat.KatYuksekligi,
+                TabanKotuM = kat.TabanKotuM,
                 DxfFilePath = kat.DxfFilePath,
                 OriginOffset = new Point2D(kat.OriginOffset.X, kat.OriginOffset.Y),
                 DxfGoster = kat.DxfGoster,
@@ -52,6 +57,7 @@ public static class BinaGeometriM08ExportServisi
                     Id = mekan.Id.ToString(),
                     Ad = mekan.Ad,
                     AlanM2 = mekan.Alan,
+                    TabanKotuOverrideM = mekan.TabanKotuOverrideM,
                     YukseklikOverrideM = Math.Abs(mekan.Yukseklik - kat.KatYuksekligi) > 1e-9 && mekan.Yukseklik > 0
                         ? mekan.Yukseklik
                         : null,
@@ -136,6 +142,7 @@ public static class BinaGeometriM08ExportServisi
                 GenislikM = bolmeAcikligi.Genislik,
                 YukseklikM = bolmeAcikligi.Yukseklik,
                 EsikYuksekligiM = bolmeAcikligi.EsikYuksekligiM,
+                EsikYuksekligiBelirtildi = bolmeAcikligi.EsikYuksekligiBelirtildi,
                 ManuelEklendi = bolmeAcikligi.AciklikId is null,
                 Kaynak = bolmeAcikligi.AciklikId is null ? "manuel" : "m08-migrasyon"
             });
@@ -172,21 +179,22 @@ public static class BinaGeometriM08ExportServisi
 
         string hedef = Path.Combine(
             Path.GetDirectoryName(e4p08Yolu) ?? "",
-            Path.GetFileNameWithoutExtension(e4p08Yolu) + ".e4bina.json");
+            Path.GetFileNameWithoutExtension(e4p08Yolu) + ".e4bina");
+        string mevcutYol = !File.Exists(hedef) && File.Exists(hedef + ".json") ? hedef + ".json" : hedef;
 
-        if (File.Exists(hedef))
+        if (File.Exists(mevcutYol))
         {
             try
             {
-                var mevcut = M50GeometriServisi.Ac(hedef);
+                var mevcut = M50GeometriServisi.Ac(mevcutYol);
                 if (AyniMekanKimlikleri(mevcut, geo))
                 {
-                    proje.BinaGeometriYolu = hedef;
+                    proje.BinaGeometriYolu = mevcutYol;
                     proje.BinaGeometriRevizyon = mevcut.GeometriRevizyon;
                     // Bağlantı ve gömülü yedek aynı geometriyi göstermeli; aksi halde
                     // dosya kaybolduğunda proje farklı bir bina ile açılabilirdi.
                     proje.BinaGeometriKopya = mevcut;
-                    return $"Doğrulanan mevcut bina geometrisi bağlandı: {Path.GetFileName(hedef)} (Rev. {mevcut.GeometriRevizyon}).";
+                    return $"Doğrulanan mevcut bina geometrisi bağlandı: {Path.GetFileName(mevcutYol)} (Rev. {mevcut.GeometriRevizyon}).";
                 }
             }
             catch
@@ -225,12 +233,12 @@ public static class BinaGeometriM08ExportServisi
     {
         var dizin = Path.GetDirectoryName(e4p08Yolu) ?? "";
         var kok = Path.GetFileNameWithoutExtension(e4p08Yolu);
-        var temel = Path.Combine(dizin, $"{kok}.m08-{projeId:N}.e4bina.json");
+        var temel = Path.Combine(dizin, $"{kok}.m08-{projeId:N}.e4bina");
         if (!File.Exists(temel)) return temel;
 
         for (var i = 2; ; i++)
         {
-            var aday = Path.Combine(dizin, $"{kok}.m08-{projeId:N}-{i}.e4bina.json");
+            var aday = Path.Combine(dizin, $"{kok}.m08-{projeId:N}-{i}.e4bina");
             if (!File.Exists(aday)) return aday;
         }
     }
@@ -247,7 +255,7 @@ public static class BinaGeometriM08ExportServisi
             var guncel = M50GeometriServisi.Ac(proje.BinaGeometriYolu);
             if (guncel.GeometriRevizyon > proje.BinaGeometriRevizyon)
                 return $"Bina geometrisi güncellenmiş (Rev. {proje.BinaGeometriRevizyon} → {guncel.GeometriRevizyon}). " +
-                       "Yeniden yüklemek için 'Bina Geometrisi Yükle'yi kullanın.";
+                       "Yeni revizyonu almak için ‘Bağlı dosyadan güncelle’yi seçin.";
         }
         catch
         {

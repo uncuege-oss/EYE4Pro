@@ -62,15 +62,15 @@ public static class SurfaceTransformService
     {
         if (vertices.Count < 3) return 0.0;
 
+        var origin = vertices[0];
         double cx = 0, cy = 0, cz = 0;
-        for (int i = 0; i < vertices.Count; i++)
+        for (int i = 1; i + 1 < vertices.Count; i++)
         {
-            var p1 = vertices[i];
-            var p2 = vertices[(i + 1) % vertices.Count];
-
-            cx += (p1.Y * p2.Z) - (p1.Z * p2.Y);
-            cy += (p1.Z * p2.X) - (p1.X * p2.Z);
-            cz += (p1.X * p2.Y) - (p1.Y * p2.X);
+            var cross = GeometryMath.Cross(GeometryMath.ToVector(origin, vertices[i]),
+                GeometryMath.ToVector(origin, vertices[i + 1]));
+            cx += cross.X;
+            cy += cross.Y;
+            cz += cross.Z;
         }
 
         return 0.5 * Math.Sqrt(cx * cx + cy * cy + cz * cz);

@@ -80,10 +80,10 @@ public partial class EngineeringHomeWindow : Window
         OpenWindowOnSameScreen(new MainWindow { DataContext = new MainWindowViewModel() });
 
     private void AcousticsOpenSoundInsulation_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
-        OpenWindowOnSameScreen(new SoundInsulationWindow());
+        OpenWindowOnSameScreen(new SoundInsulationWindow(() => new EngineeringHomeWindow()));
 
     private void AcousticsOpenPanelDesign_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
-        OpenWindowOnSameScreen(new PanelDesignWindow());
+        OpenWindowOnSameScreen(new PanelDesignWindow(() => new EngineeringHomeWindow()));
 
     private void AcousticsOpenBinaAkustigi_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         OpenWindowOnSameScreen(new BinaProjesiWindow());
@@ -92,10 +92,10 @@ public partial class EngineeringHomeWindow : Window
         OpenWindowOnSameScreen(new ImpactSurfaceWindow());
 
     private void AcousticsOpenNoiseBarrier_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
-        OpenWindowOnSameScreen(new NoiseBarrierWindow());
+        OpenWindowOnSameScreen(new NoiseBarrierWindow(() => new EngineeringHomeWindow()));
 
     private void AcousticsOpenRoomModes_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
-        OpenWindowOnSameScreen(new RoomModesWindow());
+        OpenWindowOnSameScreen(new RoomModesWindow(() => new EngineeringHomeWindow()));
 
     private void AcousticsOpenMeasurement_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         OpenWindowOnSameScreen(new MeasurementWindow());

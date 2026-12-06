@@ -136,6 +136,7 @@ public partial class MainWindowViewModel
             var project = BuildProjectSnapshot();
             var preserveBackup = PathEquals(path, _backupPreservationPath);
             await _projectFileService.SaveAsync(path, project, preserveBackup);
+            M01ProjectHistory.Remember(path);
             _savedProjectPath = path;
             _backupPreservationPath = null;
             SelectedFilePath = path;
@@ -221,6 +222,11 @@ public partial class MainWindowViewModel
             return;
         }
 
+        await OpenProjectPathAsync(path);
+    }
+
+    internal async Task<bool> OpenProjectPathAsync(string path)
+    {
         try
         {
             StatusMessage = "Proje açılıyor...";
@@ -233,11 +239,13 @@ public partial class MainWindowViewModel
                 savedProjectPath: path,
                 recoveredFromBackup: loadResult.RecoveredFromBackup);
             ApplySessionWarnings(loadResult.SessionWarnings);
+            M01ProjectHistory.Remember(path);
             StatusMessage = loadResult.RecoveredFromBackup
                 ? "Proje son sağlam yedekten kurtarıldı. İçeriği doğrulayıp yeniden kaydedin."
                 : SalonRevizyonNotu(project) is { } not
                     ? $"Proje açıldı. {not}"
                     : "Proje başarıyla açıldı.";
+            return true;
         }
         catch (Exception ex)
         {
@@ -245,6 +253,7 @@ public partial class MainWindowViewModel
             StatusMessage = BuildLoadErrorMessage(ex);
             System.Console.Error.WriteLine($"[Project Load Error] {ex}");
             System.Diagnostics.Debug.WriteLine($"Project Load Error: {ex}");
+            return false;
         }
     }
 
@@ -401,7 +410,11 @@ public partial class MainWindowViewModel
 
         var suggestedScale = ProjectScalingService.GetMetersPerUnit(result.Document.Unit);
         var summary = $"DXF $INSUNITS kodu: {result.Document.InsUnitsCode}. Yüzey sayısı: {result.Document.Surfaces.Count}.";
-        var chosenScale = await DxfUnitConfirmDialog.ShowAsync(owner, summary, suggestedScale, detected: false);
+        var vertices = result.Document.Surfaces.SelectMany(s => s.Vertices).ToArray();
+        (double, double, double)? dimensions = vertices.Length == 0 ? null :
+            (vertices.Max(p => p.X) - vertices.Min(p => p.X), vertices.Max(p => p.Y) - vertices.Min(p => p.Y),
+             vertices.Max(p => p.Z) - vertices.Min(p => p.Z));
+        var chosenScale = await DxfUnitConfirmDialog.ShowAsync(owner, summary, suggestedScale, detected: false, dimensions: dimensions);
         if (chosenScale is null)
         {
             throw new OperationCanceledException("DXF birim seçimi iptal edildi.");

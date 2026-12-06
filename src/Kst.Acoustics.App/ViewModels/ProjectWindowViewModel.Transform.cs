@@ -5,11 +5,41 @@ namespace Kst.Acoustics.App.ViewModels;
 
 public sealed partial class ProjectWindowViewModel
 {
-    private sealed record TransformTarget(int SurfaceId, bool MirrorOfSelected);
+    private sealed record TransformTarget(int SurfaceId);
 
-    // ── Undo için önceki durum ────────────────────────────────────────────────
-    private IReadOnlyList<(int SurfaceId, IReadOnlyList<Point3D> Vertices)>? _lastTransformSnapshot;
-    private IReadOnlyList<(Guid PanelId, double AciDerece, double SarkmaCikmaM)>? _lastPanelTransformSnapshot;
+    private sealed record GeometryChange(
+        IReadOnlyList<ProjectSurface> Surfaces, AcousticPanelKonfigurasyon? Panels,
+        IReadOnlyList<CategoryMaterialViewModel> Materials, Dictionary<string, string> Overrides,
+        IReadOnlyList<int> Selection, int? Highlight);
+
+    private GeometryChange? _geometryUndo;
+    private IReadOnlyList<ProjectSurface>? _geometryPreview;
+
+    private void RememberGeometryChange()
+    {
+        CancelGeometryPreview();
+        var active = PanelKonfigurasyon?.Paneller.Select(p => p.Id).ToHashSet();
+        foreach (var key in _initialPanelVertices.Keys.Where(k => active?.Contains(k) != true).ToArray())
+            _initialPanelVertices.Remove(key);
+        _geometryUndo = new GeometryChange(_workingSurfaces.ToArray(), ClonePanelConfiguration(PanelKonfigurasyon),
+            CategoryMaterialRows.ToArray(), new(_surfaceMaterialOverrides), SelectedSurfaceIds.ToArray(), HighlightedSurfaceId);
+        CanUndo = true;
+    }
+
+    public void CancelGeometryPreview()
+    {
+        if (_geometryPreview is null) return;
+        _geometryPreview = null;
+        OnPropertyChanged(nameof(VisibleSurfaces));
+        StatusMessage = "Önizleme kapatıldı.";
+    }
+
+    private void ShowGeometryPreview(IReadOnlyList<ProjectSurface> preview)
+    {
+        _geometryPreview = preview;
+        OnPropertyChanged(nameof(VisibleSurfaces));
+        StatusMessage = "Önizleme. Değişikliği kayda almak için ilgili işlemi uygulayın.";
+    }
 
     // ── Seçili yüzey bilgisi ──────────────────────────────────────────────────
 
@@ -140,132 +170,99 @@ public sealed partial class ProjectWindowViewModel
 
     // ── Komutlar ─────────────────────────────────────────────────────────────
 
-    public void ApplyRotation()
+    public void PreviewRotation() => TransformSelection(rotate: true, preview: true);
+    public void PreviewTranslation() => TransformSelection(rotate: false, preview: true);
+    public void ApplyRotation() => TransformSelection(rotate: true, preview: false);
+    public void ApplyTranslation() => TransformSelection(rotate: false, preview: false);
+
+    private void TransformSelection(bool rotate, bool preview)
     {
         var targets = GetTransformTargets(includeMirrorPanels: true);
         if (targets.Count == 0) return;
-
-        _lastTransformSnapshot = targets
-            .Select(t => _workingSurfaces.FirstOrDefault(s => s.Id == t.SurfaceId))
-            .Where(s => s is not null)
-            .Select(s => (s!.Id, s.Vertices))
-            .ToList();
-        CanUndo = true;
-
-        var axis    = (RotationAxis)RotationAxisIndex;
-        var angle   = RotationAngleDeg ?? 0.0;
-        if (TryApplyGeneratedPanelRotation(targets, angle))
-            return;
-
-        _lastPanelTransformSnapshot = null;
+        var config = preview ? ClonePanelConfiguration(PanelKonfigurasyon) : PanelKonfigurasyon;
+        var surfaces = preview ? _workingSurfaces.ToList() : _workingSurfaces;
+        var panels = config?.Paneller.ToDictionary(p => p.Id);
+        var bounds = PanelYerlesimServisi.BoyutlariHesapla(GetPanelHostSurfaces(), config?.SahneOnuYuzeyId, _project.Unit);
+        if (!preview) RememberGeometryChange();
         foreach (var target in targets)
         {
-            var idx = _workingSurfaces.FindIndex(s => s.Id == target.SurfaceId);
-            if (idx < 0) continue;
-            var signedAngle = target.MirrorOfSelected ? -angle : angle;
-            var rotated = SurfaceTransformService.RotateAroundCentroid(_workingSurfaces[idx], axis, signedAngle);
-            _workingSurfaces[idx] = ClampGeneratedPanelBelowCeiling(rotated);
+            var index = surfaces.FindIndex(s => s.Id == target.SurfaceId);
+            if (index < 0) continue;
+            var surface = surfaces[index];
+            var panel = surface.GeneratedPanelId is { } id ? panels?.GetValueOrDefault(id) : null;
+            if (rotate)
+            {
+                var angle = RotationAngleDeg ?? 0;
+                if (panel is null)
+                    surfaces[index] = SurfaceTransformService.RotateAroundCentroid(surface, (RotationAxis)RotationAxisIndex, angle);
+                else
+                    panel.AciDerece += panel.Tip == PanelTipi.DuvarSol ? -angle : angle;
+            }
+            else
+            {
+                var dx = TranslateDX ?? 0;
+                var dy = TranslateDY ?? 0;
+                var dz = TranslateDZ ?? 0;
+                if (panel?.Tip == PanelTipi.DuvarSag) dx = -dx;
+                if (panel is null) surfaces[index] = SurfaceTransformService.Translate(surface, dx, dy, dz);
+                else panel.Vertices = panel.Vertices.Select(v => new Point3D(v.X+dx, v.Y+dy, v.Z+dz)).ToList();
+            }
+            if (panel is not null)
+            {
+                surfaces[index] = PanelYerlesimServisi.PanelleriYuzeyeAktar([panel], surface.Id, bounds)[0];
+                if (!preview) PanelListesi.FirstOrDefault(r => r.Panel.Id == panel.Id)?.UpdateDisplay();
+            }
         }
+        if (preview) { ShowGeometryPreview(surfaces); return; }
         NotifySurfacesChanged();
-
         RefreshSelectedSurfaces();
-        StatusMessage = $"{targets.Count} yüzey {angle:+0.#;-0.#}° döndürüldü ({axis} ekseni).";
-    }
-
-    public void ApplyTranslation()
-    {
-        var targets = GetTransformTargets(includeMirrorPanels: true);
-        if (targets.Count == 0) return;
-
-        _lastTransformSnapshot = targets
-            .Select(t => _workingSurfaces.FirstOrDefault(s => s.Id == t.SurfaceId))
-            .Where(s => s is not null)
-            .Select(s => (s!.Id, s.Vertices))
-            .ToList();
-        _lastPanelTransformSnapshot = null;
-        CanUndo = true;
-
-        var dx = TranslateDX ?? 0.0;
-        var dy = TranslateDY ?? 0.0;
-        var dz = TranslateDZ ?? 0.0;
-        foreach (var target in targets)
-        {
-            var idx = _workingSurfaces.FindIndex(s => s.Id == target.SurfaceId);
-            if (idx < 0) continue;
-            var signedDx = target.MirrorOfSelected ? -dx : dx;
-            if (_workingSurfaces[idx].Category.Equals("DUVAR-PANEL-SOL", StringComparison.OrdinalIgnoreCase))
-                signedDx = dx;
-            else if (_workingSurfaces[idx].Category.Equals("DUVAR-PANEL-SAG", StringComparison.OrdinalIgnoreCase))
-                signedDx = -dx;
-
-            _workingSurfaces[idx] = SurfaceTransformService.Translate(_workingSurfaces[idx], signedDx, dy, dz);
-        }
-        NotifySurfacesChanged();
-
-        RefreshSelectedSurfaces();
-        StatusMessage = $"{targets.Count} yüzey taşındı: ΔX={dx:+0.##;-0.##}, ΔY={dy:+0.##;-0.##}, ΔZ={dz:+0.##;-0.##}.";
+        StatusMessage = rotate ? $"{targets.Count} yüzey döndürüldü." : $"{targets.Count} yüzey taşındı.";
     }
 
     public void UndoLastTransform()
     {
-        if (_lastPanelTransformSnapshot is { } panelSnap && PanelKonfigurasyon is not null)
-        {
-            foreach (var item in panelSnap)
-            {
-                var panel = PanelKonfigurasyon.Paneller.FirstOrDefault(p => p.Id == item.PanelId);
-                if (panel is null)
-                    continue;
-
-                panel.AciDerece = item.AciDerece;
-                panel.SarkmaCikmaM = item.SarkmaCikmaM;
-                PanelListesi.FirstOrDefault(r => r.Panel == panel)?.UpdateDisplay();
-            }
-
-            _lastPanelTransformSnapshot = null;
-            _lastTransformSnapshot = null;
-            CanUndo = false;
-
-            SenkronizeYuzeyler();
-            RefreshSelectedSurfaces();
-            StatusMessage = "Son panel dönüşümü geri alındı.";
-            return;
-        }
-
-        if (_lastTransformSnapshot is not { } snap) return;
-
-        foreach (var item in snap)
-        {
-            var idx = _workingSurfaces.FindIndex(s => s.Id == item.SurfaceId);
-            if (idx < 0) continue;
-            _workingSurfaces[idx] = _workingSurfaces[idx] with { Vertices = item.Vertices };
-        }
-
-        _lastTransformSnapshot = null;
-        _lastPanelTransformSnapshot = null;
+        if (_geometryUndo is not { } change) return;
+        CancelGeometryPreview();
+        _geometryUndo = null;
         CanUndo = false;
-
+        _workingSurfaces = change.Surfaces.ToList();
+        PanelKonfigurasyon = change.Panels;
+        PanelListesi.Clear();
+        if (PanelKonfigurasyon is { } config)
+            foreach (var panel in config.Paneller) AddPanelRow(panel);
+        CategoryMaterialRows.Clear();
+        foreach (var row in change.Materials) CategoryMaterialRows.Add(row);
+        _surfaceMaterialOverrides.Clear();
+        foreach (var (key, value) in change.Overrides) _surfaceMaterialOverrides[key] = value;
+        RebuildCategoryNodes();
+        RebuildSurfaceMaterialRows();
+        RefreshLightTracingOptions();
+        SelectedSurfaceIds = change.Selection;
+        HighlightedSurfaceId = change.Highlight;
         NotifySurfacesChanged();
         RefreshSelectedSurfaces();
-        StatusMessage = "Son dönüşüm geri alındı.";
+        StatusMessage = "Son geometri işlemi geri alındı.";
     }
 
     public void ResetAllTransforms()
     {
+        RememberGeometryChange();
         for (var i = 0; i < _workingSurfaces.Count; i++)
         {
             var orig = _originalSurfaces.FirstOrDefault(s => s.Id == _workingSurfaces[i].Id);
             if (orig is not null) _workingSurfaces[i] = orig;
         }
 
-        _lastTransformSnapshot = null;
-        _lastPanelTransformSnapshot = null;
-        CanUndo = false;
-
         if (PanelKonfigurasyon is not null)
         {
             foreach (var panel in PanelKonfigurasyon.Paneller)
             {
                 panel.AciDerece = 0;
+                if (_initialPanelVertices.TryGetValue(panel.Id, out var initial))
+                {
+                    panel.Vertices = initial.Vertices.ToList();
+                    panel.SarkmaCikmaM = initial.DropMeters;
+                }
                 ApplyPanelSarkmaDelta(panel, PanelKonfigurasyon.SarkmaCikmaM - panel.SarkmaCikmaM);
                 panel.SarkmaCikmaM = PanelKonfigurasyon.SarkmaCikmaM;
                 PanelListesi.FirstOrDefault(r => r.Panel == panel)?.UpdateDisplay();
@@ -292,6 +289,7 @@ public sealed partial class ProjectWindowViewModel
         if (ids.Count == 0)
             return;
 
+        RememberGeometryChange();
         var panelIdsToRemove = ids
             .Select(GetPanelForSurfaceId)
             .Where(p => p is not null)
@@ -309,7 +307,7 @@ public sealed partial class ProjectWindowViewModel
         }
 
         var nonPanelIds = ids
-            .Where(id => GetPanelForSurfaceId(id) is null)
+            .Where(id => _workingSurfaces.Any(s => s.Id == id && s.GeneratedPanelId is null))
             .ToHashSet();
         var removedSurfaceCount = nonPanelIds.Count > 0
             ? _workingSurfaces.RemoveAll(s => nonPanelIds.Contains(s.Id))
@@ -317,15 +315,15 @@ public sealed partial class ProjectWindowViewModel
 
         SelectedSurfaceIds = [];
         HighlightedSurfaceId = null;
-        _lastTransformSnapshot = null;
-        _lastPanelTransformSnapshot = null;
-        CanUndo = false;
+
 
         if (removedPanelCount > 0)
             SenkronizeYuzeyler();
         else
         {
             RebuildCategoryNodes();
+            RebuildSurfaceMaterialRows();
+            RefreshLightTracingOptions();
             MarkDirty();
             NotifySurfacesChanged();
         }
@@ -334,42 +332,13 @@ public sealed partial class ProjectWindowViewModel
         StatusMessage = $"{removedPanelCount + removedSurfaceCount} yüzey silindi.";
     }
 
-    private bool TryApplyGeneratedPanelRotation(IReadOnlyList<TransformTarget> targets, double angle)
+    public void PreviewSelectedDeletion()
     {
-        if (PanelKonfigurasyon is null || targets.Count == 0)
-            return false;
-
-        var panelTargets = targets
-            .Select(t => (Target: t, Panel: GetPanelForSurfaceId(t.SurfaceId)))
-            .ToList();
-        if (panelTargets.Any(t => t.Panel is null))
-            return false;
-
-        _lastPanelTransformSnapshot = PanelKonfigurasyon.Paneller
-            .Select(p => (p.Id, p.AciDerece, p.SarkmaCikmaM))
-            .ToList();
-        _lastTransformSnapshot = null;
-        CanUndo = true;
-
-        foreach (var item in panelTargets)
-        {
-            var panel = item.Panel!;
-            var delta = panel.Tip switch
-            {
-                PanelTipi.DuvarSol => -angle,
-                PanelTipi.DuvarSag => angle,
-                _ => item.Target.MirrorOfSelected ? -angle : angle
-            };
-
-            panel.AciDerece += delta;
-            PanelListesi.FirstOrDefault(r => r.Panel == panel)?.UpdateDisplay();
-        }
-
-        SenkronizeYuzeyler();
-        RefreshSelectedSurfaces();
-        StatusMessage = $"{panelTargets.Count} panel modülü {angle:+0.#;-0.#}° güncellendi.";
-        return true;
+        var ids = GetTransformTargets(includeMirrorPanels: false).Select(t => t.SurfaceId).ToHashSet();
+        if (ids.Count > 0) ShowGeometryPreview(_workingSurfaces.Where(s => !ids.Contains(s.Id)).ToArray());
     }
+
+    public void PreviewPanelClear() => ShowGeometryPreview(GetPanelHostSurfaces());
 
     private IReadOnlyList<TransformTarget> GetTransformTargets(bool includeMirrorPanels)
     {
@@ -379,7 +348,7 @@ public sealed partial class ProjectWindowViewModel
 
         var targets = selectedIds
             .Distinct()
-            .Select(id => new TransformTarget(id, MirrorOfSelected: false))
+            .Select(id => new TransformTarget(id))
             .ToList();
 
         if (includeMirrorPanels)
@@ -388,7 +357,7 @@ public sealed partial class ProjectWindowViewModel
             {
                 var mirror = FindMirrorPanelSurfaceId(selectedId);
                 if (mirror is { } mirrorId && targets.All(t => t.SurfaceId != mirrorId))
-                    targets.Add(new TransformTarget(mirrorId, MirrorOfSelected: true));
+                    targets.Add(new TransformTarget(mirrorId));
             }
         }
 
@@ -397,75 +366,18 @@ public sealed partial class ProjectWindowViewModel
 
     private int? FindMirrorPanelSurfaceId(int surfaceId)
     {
-        var surface = _workingSurfaces.FirstOrDefault(s => s.Id == surfaceId);
-        if (surface is null)
-            return null;
-
-        const string left = "DUVAR-PANEL-SOL";
-        const string right = "DUVAR-PANEL-SAG";
-        string? mirrorCategory = surface.Category.Equals(left, StringComparison.OrdinalIgnoreCase)
-            ? right
-            : surface.Category.Equals(right, StringComparison.OrdinalIgnoreCase)
-                ? left
-                : null;
-        if (mirrorCategory is null)
-            return null;
-
-        var suffix = surface.Name.Split('-').LastOrDefault();
-        if (string.IsNullOrWhiteSpace(suffix))
-            return null;
-
-        return _workingSurfaces.FirstOrDefault(s =>
-            s.Category.Equals(mirrorCategory, StringComparison.OrdinalIgnoreCase) &&
-            s.Name.EndsWith("-" + suffix, StringComparison.OrdinalIgnoreCase))?.Id;
+        var panel = GetPanelForSurfaceId(surfaceId);
+        if (panel is null || panel.Tip == PanelTipi.Tavan) return null;
+        var otherSide = panel.Tip == PanelTipi.DuvarSol ? PanelTipi.DuvarSag : PanelTipi.DuvarSol;
+        var peer = PanelKonfigurasyon?.Paneller.FirstOrDefault(p => p.Tip == otherSide && p.DilimNo == panel.DilimNo);
+        return peer is null ? null : _workingSurfaces.FirstOrDefault(s => s.GeneratedPanelId == peer.Id)?.Id;
     }
 
     private AcousticPanel? GetPanelForSurfaceId(int surfaceId)
     {
-        var surface = _workingSurfaces.FirstOrDefault(s => s.Id == surfaceId);
-        if (surface is null || !IsGeneratedPanelSurface(surface))
-            return null;
-
-        var tip = surface.Category.ToUpperInvariant() switch
-        {
-            "TAVAN-PANEL" => PanelTipi.Tavan,
-            "DUVAR-PANEL-SOL" => PanelTipi.DuvarSol,
-            "DUVAR-PANEL-SAG" => PanelTipi.DuvarSag,
-            _ => (PanelTipi?)null
-        };
-        if (tip is null)
-            return null;
-
-        var suffix = surface.Name.Split('-').LastOrDefault();
-        if (!int.TryParse(suffix, out var dilimNo))
-            return null;
-
-        return PanelKonfigurasyon?.Paneller.FirstOrDefault(p => p.Tip == tip.Value && p.DilimNo == dilimNo);
+        var id = _workingSurfaces.FirstOrDefault(s => s.Id == surfaceId)?.GeneratedPanelId;
+        return id is null ? null : PanelKonfigurasyon?.Paneller.FirstOrDefault(p => p.Id == id);
     }
 
-    private ProjectSurface ClampGeneratedPanelBelowCeiling(ProjectSurface surface)
-    {
-        if (!IsGeneratedPanelSurface(surface))
-            return surface;
-
-        var ceilingZ = GetPanelHostSurfaces()
-            .SelectMany(s => s.Vertices)
-            .Select(v => v.Z)
-            .DefaultIfEmpty(0)
-            .Max();
-
-        var maxZ = surface.Vertices.Select(v => v.Z).DefaultIfEmpty(ceilingZ).Max();
-        var overflow = maxZ - ceilingZ;
-        if (overflow <= 1e-6)
-            return surface;
-
-        return SurfaceTransformService.Translate(surface, 0, 0, -overflow);
-    }
-
-    private static bool IsGeneratedPanelSurface(ProjectSurface surface)
-    {
-        return surface.Category.Equals("TAVAN-PANEL", StringComparison.OrdinalIgnoreCase) ||
-               surface.Category.Equals("DUVAR-PANEL-SOL", StringComparison.OrdinalIgnoreCase) ||
-               surface.Category.Equals("DUVAR-PANEL-SAG", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool IsGeneratedPanelSurface(ProjectSurface surface) => surface.GeneratedPanelId.HasValue;
 }

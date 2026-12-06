@@ -20,7 +20,7 @@ Bu dosya yeni oturum başlangıcında hızlı referans için tutulur. Ayrıntıl
 ## 2. Modül Kapsamı
 
 Aktif kapsam:
-- Sınırsız/çok katmanlı akustik panel hesabı
+- Masaüstü tasarım ekranında önden arkaya en çok 10 katman
 - Delikli, mikro-delikli, yivli, hava boşluğu, gözenekli malzeme ve kumaş katmanları
 - Normal geliş ve rastgele geliş emilim hesapları
 - NRC, `αw`, soğurma sınıfı ve Helmholtz rezonans özeti
@@ -40,7 +40,7 @@ Kapsam dışı / model sınırı:
 
 - Ana hesap motoru `System.Numerics.Complex` tabanlı TMM'dir.
 - Gözenekli katman modelleri:
-  - Delany-Bazley-Macdonald
+  - Delany–Bazley
   - Miki
 - Delikli panel empedansı Maa tipi viskoz tüp direnci, kenar direnci ve Fok açık alan düzeltmesiyle hesaplanır.
 - Delik düzenleri:
@@ -49,8 +49,8 @@ Kapsam dışı / model sınırı:
 - Delik düzenine göre Fok düzeltmesi ayrı katsayılarla uygulanır.
 - NRC yalnızca 250, 500, 1000 ve 2000 Hz değerlerinin ortalamasından hesaplanır ve 0.05'e yuvarlanır.
 - `αw` ISO 11654 referans eğrisiyle hesaplanır; NRC yerine geçmez.
-- Oda akustiği materyal kaydı için oktav bant değerleri rastgele geliş tahmininden türetilir.
-- Grafik normal/rastgele geliş seçimine göre gösterilir.
+- Oda akustiği malzemesi için oktav yutuculuğu eşit gelen güç/Hz varsayımıyla bant boyunca ortalanır. Yerel tepki ve bölmesiz boşlukta açılı yayılım seçilebilir.
+- Noktalar rezonans ve eğriliğe göre sıklaştırılır. İki geliş eğrisi ve sabitlenmiş tasarım referansı aynı frekansta karşılaştırılabilir.
 
 ---
 
@@ -58,12 +58,12 @@ Kapsam dışı / model sınırı:
 
 - Katmanlar sırayla panel yüzünden arka sınıra doğru değerlendirilir.
 - Her katmanda `Hesaba kat` anahtarı vardır; kapalı katman hesap, grafik, rapor ve materyal kaydından çıkarılır.
-- SoundTex tipi kumaş ince dirençli levha olarak modellenir.
+- Kumaş için sabit veya serbest asılı montaj seçilir. Yüzey direnci, kütle ve ölçüm kaynağı tasarımda saklanır.
 - Parametre sınırları güvenli tutulmalıdır:
   - Boşluk oranı `0 < p <= 0.99`
-  - Hava boşluğu kalınlığı en az 1 mm
+  - Katman kalınlığı milimetre cinsindendir. Sıfır kalınlıklı hava boşluğu etkisizdir.
   - Negatif kalınlık, çap veya akış direnci kabul edilmez
-- Kullanıcı manuel delik çapı/boşluk/aks aralığı değiştirirse özel DXF açıklık dağılımı temizlenir.
+- Özel DXF’li katmanda eşdeğer delik ölçüleri salt okunurdur. Düzenli desene dönüşüm ayrı bir işlemdir ve geri alınabilir.
 - UI parametre değişiklikleri debounce ile hesaplanmalıdır; sürükleme sırasında UI donmamalıdır.
 
 ---
@@ -93,7 +93,7 @@ Kapsam dışı / model sınırı:
 ## 6. Rapor ve Entegrasyon
 
 - Panel sonuçları `MaterialDatabase` sistemine kaydedilebilir.
-- Materyal kaydında oktav bant soğurma değerleri ve tahmini saçılma katsayısı üretilir.
+- Malzeme kaydı aynı hesap sonucundan sekiz oktav yutuculuğu alır. Saçılma katsayıları varsayım veya kaynağı girilmiş kullanıcı verisi olarak işaretlenir.
 - Rapor formatları:
   - `.txt`
   - `.md`
@@ -110,9 +110,9 @@ Core:
 - `src/Kst.Acoustics.Core/Projects/MaterialDatabase.cs` — materyal kütüphanesi entegrasyonu
 
 App:
-- `src/Kst.Acoustics.App/PanelDesignWindow*` — panel tasarım penceresi
+- `src/Kst.Acoustics.App/Views/PanelDesignWindow*` — panel tasarım penceresi
 - `src/Kst.Acoustics.App/ViewModels/PanelDesignViewModel*` — panel tasarım ViewModel dosyaları
-- `src/Kst.Acoustics.App/Controls/AbsorptionPlotControl.cs` — emilim grafiği
+- `src/Kst.Acoustics.App/Views/AbsorptionPlotControl.cs` — emilim grafiği
 - `src/Kst.Acoustics.App/Controls/PanelPreviewControl.cs` — panel/desen önizleme
 
 Test:
@@ -121,6 +121,10 @@ Test:
 ---
 
 ## 8. Güncel Özellik Notları
+
+- Düzenlenebilir tasarım dosyası `.e4p02` katmanları, DXF metnini, seçilen ölçeği ve model parametrelerini içerir. Aç, Kaydet, Farklı kaydet, otomatik kurtarma, geri al, taşı ve çoğalt komutları M02 penceresindedir.
+- DXF aktarımı tıklanan katmanı hedefler. Onayda panel konturu, uzunluk, alan ve kalite bilgileri seçilen birimle yenilenir. Çizim ve akustik hesaplar arka planda çalışır.
+- [1.06 uygulama ve doğrulama sonuçları](m02-hata-incelemesi.md) ilk incelemenin her bulgusunu karşılayan değişiklikleri içerir.
 
 - Parametrik panel tasarımında delik çapı, aks aralığı, boşluk oranı ve delik düzeni karşılıklı güncellenir.
 - Panel önizlemesi düz ve şaşırtmalı delik dizilimini gösterebilir.

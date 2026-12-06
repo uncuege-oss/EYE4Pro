@@ -1,38 +1,94 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:Kst.Acoustics.App.ViewModels"
-        xmlns:models="clr-namespace:Kst.Acoustics.Core.SoundInsulation;assembly=Kst.Acoustics.Core"
+        xmlns:si="clr-namespace:Kst.Acoustics.Core.SoundInsulation;assembly=Kst.Acoustics.Core"
         x:Class="Kst.Acoustics.App.Views.SoundInsulationLibraryWindow"
-        Title="Malzeme Kütüphanesi Yönetimi"
-        Width="800" Height="600"
-        WindowStartupLocation="CenterOwner"
-        Background="#0F1722">
+        x:DataType="vm:SoundInsulationViewModel"
+        Title="Ses yalıtımı malzeme kütüphanesi"
+        Width="950" Height="680" MinWidth="640" MinHeight="430"
+        WindowStartupLocation="CenterOwner" Background="#101923">
+    <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="14" RowSpacing="9">
+        <TextBlock Text="Malzeme kütüphanesi" FontSize="19" FontWeight="SemiBold" Foreground="#CFE5F7"/>
+        <Grid Grid.Row="1" ColumnDefinitions="3*,2*" ColumnSpacing="10">
+            <DataGrid x:Name="MaterialGrid" ItemsSource="{Binding Catalog}" SelectedItem="{Binding SelectedCatalogMaterial, Mode=OneWay}" SelectionChanged="MaterialSelectionChanged"
+                      AutoGenerateColumns="False" IsReadOnly="True" x:CompileBindings="False">
+                <DataGrid.Columns>
+                    <DataGridCheckBoxColumn Header="Favori" Binding="{Binding IsFavorite}"/>
+                    <DataGridCheckBoxColumn Header="Yerleşik" Binding="{Binding IsBuiltIn}"/>
+                    <DataGridTextColumn Header="Malzeme" Binding="{Binding Name}" Width="*"/>
+                    <DataGridTextColumn Header="Kategori" Binding="{Binding Category}"/>
+                    <DataGridTextColumn Header="Kimlik" Binding="{Binding Id}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+            <Border Grid.Column="1" Background="#192838" CornerRadius="6" Padding="10">
+                <ContentControl Content="{Binding SelectedCatalogMaterial}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                    <ContentControl.ContentTemplate>
+                        <DataTemplate x:DataType="si:SoundInsulationMaterial">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top" Spacing="5" Margin="0,0,0,8">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Malzeme seçiminden sonra kullanıcı kaydını düzenleyebilir veya yerleşik malzemeyi kopyalayabilirsiniz."
+                                               Foreground="#BFD7EC" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+                                          ColumnSpacing="6" RowSpacing="5" IsEnabled="{Binding !IsBuiltIn}">
+                                        <TextBlock Grid.Row="0" Text="Malzeme adı" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name}" AutomationProperties.Name="Malzeme adı"/>
+                                        <TextBlock Grid.Row="1" Text="Kategori" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Category}" AutomationProperties.Name="Kategori"/>
+                                        <TextBlock Grid.Row="2" Text="Alt kategori" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding SubCategory}" AutomationProperties.Name="Alt kategori"/>
+                                        <TextBlock Grid.Row="3" Text="Yoğunluk (kg/m³)" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Density}" Tag="Density" AutomationProperties.Name="Yoğunluk (kg/m³)"/>
+                                        <TextBlock Grid.Row="4" Text="Elastik modül (Pa)" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding YoungModulus}" Tag="YoungModulus" AutomationProperties.Name="Elastik modül (Pa)"/>
+                                        <TextBlock Grid.Row="5" Text="Poisson oranı" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding PoissonRatio}" Tag="PoissonRatio" AutomationProperties.Name="Poisson oranı"/>
+                                        <TextBlock Grid.Row="6" Text="Kayıp faktörü" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding LossFactor}" Tag="LossFactor" AutomationProperties.Name="Kayıp faktörü"/>
+                                        <TextBlock Grid.Row="7" Text="Akış özdirenci (Pa·s/m²)" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding FlowResistivity}" Tag="FlowResistivity" AutomationProperties.Name="Akış özdirenci (Pa·s/m²)"/>
+                                        <TextBlock Grid.Row="8" Text="Açık porozite" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding Porosity}" Tag="Porosity" AutomationProperties.Name="Açık porozite"/>
+                                        <TextBlock Grid.Row="9" Text="Tortuozite" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="9" Grid.Column="1" Text="{Binding Tortuosity}" Tag="Tortuosity" AutomationProperties.Name="Tortuozite"/>
+                                        <TextBlock Grid.Row="10" Text="Viskoz uzunluk (µm)" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="10" Grid.Column="1" Text="{Binding ViscousLengthUm}" Tag="ViscousLengthUm" AutomationProperties.Name="Viskoz uzunluk (µm)"/>
+                                        <TextBlock Grid.Row="11" Text="Termal uzunluk (µm)" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="11" Grid.Column="1" Text="{Binding ThermalLengthUm}" Tag="ThermalLengthUm" AutomationProperties.Name="Termal uzunluk (µm)"/>
+                                        <TextBlock Grid.Row="12" Text="Dinamik rijitlik (MN/m³, açıklayıcı)" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="12" Grid.Column="1" Text="{Binding DynamicStiffness}" Tag="DynamicStiffness" AutomationProperties.Name="Dinamik rijitlik (MN/m³, açıklayıcı)"/>
+                                        <TextBlock Grid.Row="13" Text="Üretici" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="13" Grid.Column="1" Text="{Binding Manufacturer}" AutomationProperties.Name="Üretici"/>
+                                        <TextBlock Grid.Row="14" Text="Kaynak" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="14" Grid.Column="1" Text="{Binding Source}" AutomationProperties.Name="Kaynak"/>
+                                        <TextBlock Grid.Row="15" Text="Veri güvenilirliği" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="15" Grid.Column="1" Text="{Binding Reliability}" AutomationProperties.Name="Veri güvenilirliği"/>
+                                        <TextBlock Grid.Row="16" Text="Referans" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="16" Grid.Column="1" Text="{Binding Reference}" AutomationProperties.Name="Referans"/>
+                                        <TextBlock Grid.Row="17" Text="Not" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBox Grid.Row="17" Grid.Column="1" Text="{Binding Note}" AutomationProperties.Name="Not"/>
+                                    </Grid>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ContentControl.ContentTemplate>
+                </ContentControl>
+            </Border>
+        </Grid>
 
-    <Grid RowDefinitions="Auto, *, Auto" Margin="20">
-        <TextBlock Text="Malzeme Kütüphanesi" FontSize="20" FontWeight="Bold" Foreground="#E0EFFF" Margin="0,0,0,20"/>
-
-        <DataGrid Grid.Row="1" ItemsSource="{Binding FilteredMaterials}" AutoGenerateColumns="False" 
-                  IsReadOnly="False" Background="#162536" GridLinesVisibility="All" 
-                  BorderBrush="#334455" BorderThickness="1"
-                  x:CompileBindings="False">
-            <DataGrid.Columns>
-                <DataGridCheckBoxColumn Header="Fav" Binding="{Binding IsFavorite}"/>
-                <DataGridTextColumn Header="ID" Binding="{Binding Id}" IsReadOnly="True"/>
-                <DataGridTextColumn Header="Malzeme Adı" Binding="{Binding Name}" Width="*"/>
-	                <DataGridTextColumn Header="Kategori" Binding="{Binding Category}"/>
-	                <DataGridTextColumn Header="Alt Kategori" Binding="{Binding SubCategory}"/>
-	                <DataGridTextColumn Header="Yoğunluk (kg/m³)" Binding="{Binding Density}"/>
-	                <DataGridTextColumn Header="E Modülü (Pa)" Binding="{Binding YoungModulus}"/>
-	                <DataGridTextColumn Header="Kayıp" Binding="{Binding LossFactor}"/>
-	                <DataGridTextColumn Header="Akış Direnci" Binding="{Binding FlowResistivity}"/>
-	                <DataGridTextColumn Header="Kaynak" Binding="{Binding Source}"/>
-	                <DataGridTextColumn Header="Güven" Binding="{Binding Reliability}"/>
-	                <DataGridTextColumn Header="Referans" Binding="{Binding Reference}"/>
-	            </DataGrid.Columns>
-        </DataGrid>
-
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" Margin="0,20,0,0">
-            <Button Content="Kapat" Click="Close_OnClick" Background="#2A3C52" Padding="20,8"/>
-        </StackPanel>
+        <TextBlock Grid.Row="2" Text="{Binding LibraryStatus}" TextWrapping="Wrap" Foreground="#FFD39C"/>
+        <WrapPanel Grid.Row="3" HorizontalAlignment="Right">
+            <Button Content="Favoriyi değiştir" Margin="0,0,6,0" Command="{Binding ToggleFavoriteCommand}"
+                    CommandParameter="{Binding SelectedCatalogMaterial}"/>
+            <Button Content="Kullanıcı malzemesi olarak kopyala" Margin="0,0,6,0" Command="{Binding CopyLibraryMaterialCommand}"/>
+            <Button Content="Kullanıcı malzemesini sil" Margin="0,0,6,0" Command="{Binding RemoveLibraryMaterialCommand}"
+                    IsEnabled="{Binding IsCustomMaterialSelected}"/>
+            <Button Content="CSV dışa aktar…" Margin="0,0,6,0" Command="{Binding ExportCsvCommand}"/>
+            <Button Content="Excel dışa aktar…" Margin="0,0,6,0" Command="{Binding ExportMaterialExcelCommand}"/>
+            <Button Content="İptal" Margin="0,0,6,0" Click="Cancel_OnClick"/>
+            <Button Content="Kaydet ve kapat" Click="Close_OnClick"/>
+        </WrapPanel>
     </Grid>
 </Window>

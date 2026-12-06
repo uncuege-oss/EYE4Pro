@@ -119,6 +119,7 @@ public static class BinaProjeMigrator
 
         foreach (var kat in proje.Katlar)
             NormalizeKat(kat);
+        Geometry.BinaGeometriMekanAdapteri.EskiBaglantilariTamamla(proje);
 
         // Bellekteki belge artık güncel biçimde kaydedilir.
         proje.SchemaVersion = BinaProje.CurrentSchemaVersion;

@@ -19,10 +19,7 @@ public partial class ProjectWindow : Window
         private bool _closeConfirmationInProgress;
 
         public ProjectWindow()
-        {
-            DataContext = new ProjectWindowViewModel(ProjectFactory.CreateEmpty("Yeni Proje"));
-            InitializeComponent();
-        }
+            : this(ProjectFactory.CreateEmpty("Yeni Proje")) { }
 
         public ProjectWindow(
             AcousticsProject project,
@@ -37,6 +34,8 @@ public partial class ProjectWindow : Window
                     sessionWarnings ?? parentVm?.SessionWarnings);
                 DataContext = vm;
                 InitializeComponent();
+                M01ProjectHistory.EnableDrop(this, path => OpenProjectAsync(path));
+                Opened += (_, _) => RestoreProjectView(vm);
                 if (parentVm is not null)
                 {
                     vm.SetDocumentState(
@@ -69,6 +68,12 @@ public partial class ProjectWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        if (DataContext is ProjectWindowViewModel current && current.SavedFilePath is { } path)
+        {
+            var pair = current.LastResult?.Echograms.ElementAtOrDefault(current.SelectedPairIndex);
+            M01ProjectHistory.Remember(path, new(path, current.ProjectionMode, pair?.SourceId, pair?.ReceiverId,
+                ModuleTabControl.SelectedIndex));
+        }
         if (DataContext is ProjectWindowViewModel simulationVm)
             simulationVm.CancelActiveSimulation();
         if (DataContext is IDisposable disposable)
@@ -131,6 +136,22 @@ public partial class ProjectWindow : Window
     private bool _isOpeningProject;
 
     private async void OpenProjectButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => await OpenProjectAsync(null);
+
+    private void RestoreProjectView(ProjectWindowViewModel vm)
+    {
+        if (vm.SavedFilePath is not { } path || M01ProjectHistory.Find(path) is not { } entry) return;
+        if (entry.View is { } view && vm.ProjectionModes.Contains(view)) vm.ProjectionMode = view;
+        if (entry.Source is int source && entry.Receiver is int receiver) vm.SelectResultPair(source, receiver);
+        if (entry.Tab is >= 0 and <= 6) ModuleTabControl.SelectedIndex = entry.Tab.Value;
+    }
+
+    private void RecentProjects_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is Button button) M01ProjectHistory.ShowRecent(button, path => OpenProjectAsync(path));
+    }
+
+    private async Task OpenProjectAsync(string? path)
     {
         if (_isOpeningProject) return; // çift tıklama koruması — açma zaten sürüyor
         _isOpeningProject = true;
@@ -139,18 +160,20 @@ public partial class ProjectWindow : Window
             var proceed = await ConfirmDiscardAsync();
             if (proceed == UnsavedProceedResult.Cancelled) return;
 
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            if (path is null)
             {
-                Title = "EYE4PRO proje dosyasını açın",
-                AllowMultiple = false,
-                FileTypeFilter =
-                [
-                    new FilePickerFileType("EYE4PRO Akustik Proje") { Patterns = ["*.e4p01"] },
-                    new FilePickerFileType("JSON Dosyası") { Patterns = ["*.json"] }
-                ]
-            });
-
-            var path = files.FirstOrDefault()?.TryGetLocalPath();
+                var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = "EYE4PRO proje dosyasını açın",
+                    AllowMultiple = false,
+                    FileTypeFilter =
+                    [
+                        new FilePickerFileType("EYE4PRO Akustik Proje") { Patterns = ["*.e4p01"] },
+                        new FilePickerFileType("JSON Dosyası") { Patterns = ["*.json"] }
+                    ]
+                });
+                path = files.FirstOrDefault()?.TryGetLocalPath();
+            }
             if (string.IsNullOrWhiteSpace(path)) return;
 
             if (DataContext is ProjectWindowViewModel current)
@@ -176,6 +199,9 @@ public partial class ProjectWindow : Window
             // açtığı projeden önceki belgeye geri döner.
             if (!loadResult.RecoveredFromBackup)
                 _parentVm?.UpdateProject(project, isDirty: false, savedProjectPath: path);
+            M01ProjectHistory.Remember(path);
+            if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+                desktop.MainWindow = newWindow;
             newWindow.Show();
             _forceClose = true;
             Close();
@@ -353,6 +379,11 @@ public partial class ProjectWindow : Window
             await vm.RunSimulationAsync();
     }
 
+    private async void RunPreview_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DataContext is ProjectWindowViewModel vm) await vm.RunSimulationAsync(preview: true);
+    }
+
     private async void RunConvergenceButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is ProjectWindowViewModel vm)
@@ -364,6 +395,44 @@ public partial class ProjectWindow : Window
         if (DataContext is ProjectWindowViewModel vm)
             vm.CancelSimulation();
     }
+    private ProjectWindowViewModel? ProjectModel => DataContext as ProjectWindowViewModel;
+    private void NavigateStage_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (sender is Control control && int.TryParse(control.Tag?.ToString(), out int tab))
+            ModuleTabControl.SelectedIndex = tab;
+    }
+    private async void ReviewModel_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (ProjectModel is not { } vm) return;
+        try
+        {
+            var location = await M01ModelReview.ShowAsync(this, vm.BuildCurrentProject(), vm.ConfirmReviewVolume);
+            if (location?.Point is { } point)
+            {
+                ModuleTabControl.SelectedIndex = 1;
+                if (point.Type == AcousticPointType.Source) vm.SelectedSource = vm.Sources.FirstOrDefault(p => p.Id == point.Id);
+                else vm.SelectedReceiver = vm.Receivers.FirstOrDefault(p => p.Id == point.Id);
+                GeometryPreview.FocusPoint(point.Position);
+            }
+            else if (location?.Surface is int id)
+            {
+                var category = vm.CategoryNodes.FirstOrDefault(n => n.Surfaces.Any(s => s.Id == id));
+                if (category is not null) category.IsVisible = true;
+                vm.SelectedSurfaceIds = [id];
+                vm.HighlightedSurfaceId = id;
+                GeometryPreview.HighlightedPointPosition = null;
+                GeometryPreview.FocusSurface(id);
+            }
+        }
+        catch (InvalidDataException ex) { vm.ReportError(ex.Message); }
+    }
+    private void PreviewPanelEdit_OnClick(object? s, Avalonia.Interactivity.RoutedEventArgs e) => ProjectModel?.PreviewPanelEdit();
+    private void PreviewRotation_OnClick(object? s, Avalonia.Interactivity.RoutedEventArgs e) => ProjectModel?.PreviewRotation();
+    private void PreviewTranslation_OnClick(object? s, Avalonia.Interactivity.RoutedEventArgs e) => ProjectModel?.PreviewTranslation();
+    private void PreviewClear_OnClick(object? s, Avalonia.Interactivity.RoutedEventArgs e) => ProjectModel?.PreviewPanelClear();
+    private void PreviewDeletion_OnClick(object? s, Avalonia.Interactivity.RoutedEventArgs e) => ProjectModel?.PreviewSelectedDeletion();
+    private void CancelPreview_OnClick(object? s, Avalonia.Interactivity.RoutedEventArgs e) => ProjectModel?.CancelGeometryPreview();
+    private void ApplyViewportMaterial_OnClick(object? s, Avalonia.Interactivity.RoutedEventArgs e) => ProjectModel?.AssignMaterialToViewportSelection();
     private async void AuralizeCustomWavButton_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is not ProjectWindowViewModel vm) return;

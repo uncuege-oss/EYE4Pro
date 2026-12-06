@@ -41,24 +41,21 @@ internal struct BoundingBox
     {
         tMin = 0; tMax = double.MaxValue;
         
-        double invX = 1.0 / dir.X;
-        double t1 = (Min.X - origin.X) * invX;
-        double t2 = (Max.X - origin.X) * invX;
-        tMin = Math.Max(tMin, Math.Min(t1, t2));
-        tMax = Math.Min(tMax, Math.Max(t1, t2));
+        // A ray parallel to a slab and on its boundary has a valid overlap.
+        // Handling it explicitly avoids 0 * infinity becoming NaN.
+        return Clip(Min.X, Max.X, origin.X, dir.X, ref tMin, ref tMax) &&
+               Clip(Min.Y, Max.Y, origin.Y, dir.Y, ref tMin, ref tMax) &&
+               Clip(Min.Z, Max.Z, origin.Z, dir.Z, ref tMin, ref tMax);
+    }
 
-        double invY = 1.0 / dir.Y;
-        double t3 = (Min.Y - origin.Y) * invY;
-        double t4 = (Max.Y - origin.Y) * invY;
-        tMin = Math.Max(tMin, Math.Min(t3, t4));
-        tMax = Math.Min(tMax, Math.Max(t3, t4));
-
-        double invZ = 1.0 / dir.Z;
-        double t5 = (Min.Z - origin.Z) * invZ;
-        double t6 = (Max.Z - origin.Z) * invZ;
-        tMin = Math.Max(tMin, Math.Min(t5, t6));
-        tMax = Math.Min(tMax, Math.Max(t5, t6));
-
+    private static bool Clip(double min, double max, double p, double d, ref double tMin, ref double tMax)
+    {
+        if (d == 0) return p >= min && p <= max;
+        var inv = 1 / d;
+        var a = (min - p) * inv;
+        var b = (max - p) * inv;
+        tMin = Math.Max(tMin, Math.Min(a, b));
+        tMax = Math.Min(tMax, Math.Max(a, b));
         return tMax >= tMin;
     }
 }

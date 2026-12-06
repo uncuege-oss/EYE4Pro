@@ -82,7 +82,16 @@ public class CozumOnerisiServisi
                 Aciklama = "Mevcut duvara temas etmeyen ayrık metal karkas + çift alçıpan + 50 mm taşyünü."
             });
         }
-        else if (bolme.YapiElemani.Tip == YapiElemaniTipi.Doseme)
+        else if (bolme.YatayHavaYolu)
+        {
+            aday.Add(new CozumOnerisi
+            {
+                OneriAdi = "Döşemede hava sesi yalıtımı",
+                Uyari = true,
+                Aciklama = "Döşemenin hava sesi yalıtımını ve birleşimlerini inceleyin. Seçilen tavan veya döşeme sisteminin R(f) verisiyle hesabı tekrarlayın."
+            });
+        }
+        else if (bolme.DarbeYolu)
         {
             aday.Add(new CozumOnerisi
             {

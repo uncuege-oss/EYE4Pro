@@ -16,6 +16,6 @@ public static class SalonDxfExportServisi
             if (errors.Count > 0) throw new InvalidDataException(string.Join("\n",errors.Select(x=>x.Mesaj)));
         }
         var surfaces = Salon3DGorunumServisi.YuzeyleriOlustur(salon);
-        new DxfExportService().Export(dosyaYolu, surfaces);
+        new DxfExportService().Export(dosyaYolu, surfaces, Kst.Acoustics.Core.Importing.SurfaceImportUnit.Meters);
     }
 }

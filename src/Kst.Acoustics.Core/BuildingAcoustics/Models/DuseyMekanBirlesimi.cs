@@ -7,6 +7,7 @@ public class DuseyMekanBirlesimi
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public bool AktifMi { get; set; } = true;
+    public bool M50denGeldi { get; set; }
     public List<DuseyMekanBirlesimUyesi> Uyeler { get; set; } = new();
 
     // ── Yıkıcı patlatma geri-alma yükü ──────────────────────────────────────

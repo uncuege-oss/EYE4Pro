@@ -6,7 +6,7 @@ using Kst.Acoustics.Core.Projects;
 
 namespace Kst.Acoustics.Core.Simulation;
 
-public sealed class RayTracingService
+public sealed partial class RayTracingService
 {
     // ─── ISO 9613-1 hava emilimi ─────────────────────────────────────────────
 
@@ -23,7 +23,7 @@ public sealed class RayTracingService
 
         double C     = -6.8346 * Math.Pow(T01 / T, 1.261) + 4.6151;
         double pvsat = Math.Pow(10, C);
-        double h     = (RH_percent / 100.0) * pvsat;
+        double h     = RH_percent * pvsat;
 
         double frO = 24 + 4.04e4 * h * (0.02 + h) / (0.391 + h);
         double frN = Math.Sqrt(T0 / T) * (9 + 280 * h * Math.Exp(-4.170 * (Math.Pow(T0 / T, 1.0 / 3.0) - 1)));
@@ -138,13 +138,23 @@ public sealed class RayTracingService
         ct.ThrowIfCancellationRequested();
         progress?.Report(1);
 
-        var triangles = BuildTriangles(project.Surfaces, categoryMaterials, project.SurfaceMaterials, ct);
-        progress?.Report(3);
-        var bvh       = BuildBvh(triangles, ct);
+        var geometry = PrepareGeometry(project, ct);
+        var materials = project.Surfaces.ToDictionary(s => s.Id, s => ResolveMaterial(s, project.SurfaceMaterials, categoryMaterials));
+        var scatteringByMaterial = materials.Values.Distinct().ToDictionary(m => m, m => new ScatteringSplit(m));
+        var triangles = new RayTriangle[geometry.Triangles.Length];
+        for (var i = 0; i < triangles.Length; i++)
+        {
+            if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
+            var face = geometry.Triangles[i];
+            var mat = materials[face.SurfaceId];
+            triangles[i] = new RayTriangle(face.SurfaceId, face.V0, face.V1, face.V2, face.Normal,
+                1 - mat.Alpha[0], 1 - mat.Alpha[1], 1 - mat.Alpha[2], 1 - mat.Alpha[3],
+                1 - mat.Alpha[4], 1 - mat.Alpha[5], 1 - mat.Alpha[6], 1 - mat.Alpha[7],
+                scatteringByMaterial[mat]);
+        }
+        var bvh = geometry.Bvh;
+        var surfaceTriangles = geometry.BySurface;
         progress?.Report(5);
-        // ISM görüntü-kaynak testleri yüzey başına üçgen grubunu kullanır. Üçgenler
-        // koşu boyunca değişmediğinden bir kez kur; her kaynakta yeniden kurma (B4).
-        var surfaceTriangles = BuildSurfaceTriangleMap(triangles, ct);
         var sources   = project.Sources;
         var receivers = project.Receivers;
 
@@ -176,6 +186,10 @@ public sealed class RayTracingService
         // yoksa üçgen bounding-box'ından tahmin edilir.
         var (rt60Est, volEst) = EstimateRT60Bands(triangles, unitScale, project.RoomVolume);
 
+        var grid = p.ReceiverGrid is { } definition
+            ? GridCapture.Create(definition, geometry, p.MaskGridOutsideRoom, ct) : null;
+        IReadOnlyList<AcousticPoint> captureReceivers = grid is null ? receivers : receivers.Concat(grid.Receivers).ToArray();
+
         var totalRays   = sources.Count * p.RayCount;
         var doneRays    = 0;
 
@@ -185,14 +199,15 @@ public sealed class RayTracingService
             var src          = source;
             var srcEchograms = echograms.Where(e => e.SourceId == src.Id).ToArray();
 
+            var captureEchograms = grid is null ? srcEchograms : srcEchograms.Concat(grid.Echograms).ToArray();
             var srcDir = DirectionFromAngles(src.DirectivityAzimuthDeg, src.DirectivityElevationDeg);
             var (speaker, sensGain) = ResolveSpeaker(src);
 
             // ISM — yapılandırılabilir mertebe
             if (p.IsmOrder >= 1)
                 AddIsmArrivals(src, srcDir, speaker, sensGain,
-                               project.Surfaces, categoryMaterials, project.SurfaceMaterials,
-                               triangles, bvh, surfaceTriangles, receivers, srcEchograms, p, speedOfSound, airAbs,
+                               project.Surfaces, materials,
+                               triangles, bvh, surfaceTriangles, captureReceivers, captureEchograms, p, speedOfSound, airAbs,
                                epsScale, ismOrder: p.IsmOrder, ct);
 
             // Stokastik ışın izleme
@@ -206,8 +221,8 @@ public sealed class RayTracingService
                     var dir = RandomOnSphere(rng);
                     Span<double> q = stackalloc double[8];
                     FillDirectivity(q, src, speaker, sensGain, dir, srcDir);
-                    TraceRay(src.Position, dir, q, triangles, bvh, receivers,
-                             srcEchograms, p, speedOfSound, airAbs, tailSeeds, epsScale, rng, ct);
+                    TraceRay(src.Position, dir, q, triangles, bvh, captureReceivers,
+                             captureEchograms, p, speedOfSound, airAbs, tailSeeds, epsScale, rng, ct, receivers.Count, grid);
 
                     var done = Interlocked.Increment(ref doneRays);
                     if (done % 500 == 0)
@@ -215,7 +230,7 @@ public sealed class RayTracingService
                 });
 
             // Geç-yansıma kuyruğunu toplayıp alıcı-başına zaman histogramı olarak yay (B1).
-            EmitReverbTail(tailSeeds, rt60Est, volEst, speedOfSound, unitScale, srcEchograms, p, srcSalt, ct);
+            EmitReverbTail(tailSeeds, rt60Est, airAbs, volEst, speedOfSound, unitScale, captureEchograms, p, srcSalt, ct);
         }
 
         foreach (var eg in echograms)
@@ -226,17 +241,7 @@ public sealed class RayTracingService
         progress?.Report(76);
 
         // ─── Izgara harita simülasyonu ────────────────────────────────────────
-        GridMapResult? gridMap = null;
-        if (p.ReceiverGrid is { } gridDef && triangles.Length > 0 && sources.Count > 0)
-        {
-            ct.ThrowIfCancellationRequested();
-            var maskOutsideRoom = p.MaskGridOutsideRoom &&
-                                  RoomVolumeCalculator.Estimate(project.Surfaces, project.Unit).Origin == RoomVolumeOrigin.ClosedMesh;
-            gridMap = RunGridSimulation(
-                gridDef, sources, project.Surfaces, categoryMaterials, project.SurfaceMaterials,
-                triangles, bvh, surfaceTriangles, p, speedOfSound, airAbs, rt60Est, volEst, unitScale,
-                maskOutsideRoom, ct);
-        }
+        var gridMap = grid?.BuildResult(p, progress, ct);
         progress?.Report(92);
 
         // Akustik parametreleri bir kez hesapla; hem Reliability analizi hem nihai
@@ -268,180 +273,6 @@ public sealed class RayTracingService
     }
 
     // ─── Izgara simülasyonu ───────────────────────────────────────────────────
-
-    private static GridMapResult? RunGridSimulation(
-        ReceiverGrid                       gridDef,
-        IReadOnlyList<AcousticPoint>       sources,
-        IReadOnlyList<ProjectSurface>      surfaces,
-        IReadOnlyDictionary<string,string> categoryMaterials,
-        IReadOnlyDictionary<string,string>? surfaceMaterials,
-        RayTriangle[]                      triangles,
-        BvhNode[]                          bvh,
-        Dictionary<int, RayTriangle[]>     surfaceTriangles,
-        SimulationParameters               p,
-        double                             speedOfSound,
-        double[]                           airAbs,
-        double[]                           rt60Est,
-        double                             volEst,
-        double                             unitScale,
-        bool                               maskOutsideRoom,
-        CancellationToken                  ct)
-    {
-        int cols = gridDef.Cols;
-        int rows = gridDef.Rows;
-        if (cols <= 0 || rows <= 0 || gridDef.TotalCells > 10_000) return null;
-
-        var epsScale = 1.0 / unitScale;   // geometri toleransı birim ölçeği (C2)
-
-        // Tüm hücreleri önce oluştur. Kapalı kabukta oda dışı hücreler
-        // simülasyona hiç sokulmaz; haritada NaN olarak kalır. Bu hem yanlış
-        // "duvar dışı RT" değerlerini hem de gereksiz O(ışın×hücre) işi önler.
-        var allPositions = new Point3D[rows * cols];
-        int idx = 0;
-        for (int r = 0; r < rows; r++)
-        {
-            ct.ThrowIfCancellationRequested();
-            double y = gridDef.YMin + r * gridDef.CellSize;
-            for (int c = 0; c < cols; c++)
-            {
-                double x   = gridDef.XMin + c * gridDef.CellSize;
-                allPositions[idx] = new Point3D(x, y, gridDef.PlaneZ);
-                idx++;
-            }
-        }
-
-        var activeFlatIndices = Enumerable.Range(0, allPositions.Length)
-            .Where(i => !maskOutsideRoom || IsPointInsideMesh(allPositions[i], triangles))
-            .ToArray();
-
-        // Izgara gerçekten bütünüyle oda dışında olabilir. Bu durumda bütün
-        // hücreleri tekrar aktif etmek dışarıda sahte RT/C80 üretirdi; doğrudan
-        // tamamı NaN bir harita döndür ve pahalı ışın döngüsünü atla.
-        if (activeFlatIndices.Length == 0)
-        {
-            var emptyRt60 = new double[rows, cols];
-            var emptyC80 = new double[rows, cols];
-            var emptyC50 = new double[rows, cols];
-            var emptySti = new double[rows, cols];
-            FillWithNaN(emptyRt60);
-            FillWithNaN(emptyC80);
-            FillWithNaN(emptyC50);
-            FillWithNaN(emptySti);
-            return new GridMapResult(gridDef, cols, rows, emptyRt60, emptyC80, emptyC50, emptySti);
-        }
-
-        var gridReceivers = new AcousticPoint[activeFlatIndices.Length];
-        var gridEchograms = new EchogramData[activeFlatIndices.Length];
-        for (var i = 0; i < activeFlatIndices.Length; i++)
-        {
-            var flat = activeFlatIndices[i];
-            var row = flat / cols;
-            var col = flat % cols;
-            var gid = 1_000_000 + flat;
-            gridReceivers[i] = new AcousticPoint(gid, $"G{row}_{col}", AcousticPointType.Receiver, allPositions[flat]);
-            gridEchograms[i] = new EchogramData(0, gid, "Tüm Kaynaklar", $"G{row}_{col}");
-        }
-
-        // Stokastik — azaltılmış ışın sayısı (harita için 1/5 yeterli), kaynak başına.
-        int gridRayCount = Math.Max(500, p.RayCount / 5);
-        var gridTailSeeds = new ConcurrentBag<TailSeed>();
-
-        // Her kaynağın katkısını AYNI grid echogramlarına topla (enerji süperpozisyonu);
-        // haritalanan RT/C80/C50/STI oran tabanlı olduğundan birleşik alanı yansıtır (C1).
-        foreach (var source in sources)
-        {
-            ct.ThrowIfCancellationRequested();
-            var srcDir = DirectionFromAngles(source.DirectivityAzimuthDeg, source.DirectivityElevationDeg);
-            var (speaker, sensGain) = ResolveSpeaker(source);
-
-            // ISM
-            if (p.IsmOrder >= 1)
-                AddIsmArrivals(source, srcDir, speaker, sensGain,
-                               surfaces, categoryMaterials, surfaceMaterials, triangles, bvh, surfaceTriangles,
-                               gridReceivers, gridEchograms, p, speedOfSound, airAbs, epsScale, ismOrder: 1, ct);
-
-            var gridSalt = unchecked(source.Id * 2_000_003 + 999_983);
-            Parallel.For(0, gridRayCount,
-                new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Environment.ProcessorCount },
-                i =>
-                {
-                    var rng = RayRng(p.Seed, unchecked(gridSalt + i));
-                    var dir = RandomOnSphere(rng);
-                    Span<double> q = stackalloc double[8];
-                    FillDirectivity(q, source, speaker, sensGain, dir, srcDir);
-                    TraceRay(source.Position, dir, q, triangles, bvh, gridReceivers,
-                             gridEchograms, p, speedOfSound, airAbs, gridTailSeeds, epsScale, rng, ct);
-                });
-        }
-
-        // Tüm kaynakların kuyruk tohumları tek histogramda (diffüz alan süperpozisyonu).
-        EmitReverbTail(gridTailSeeds, rt60Est, volEst, speedOfSound, unitScale, gridEchograms, p, 999_983, ct);
-
-        foreach (var eg in gridEchograms)
-        {
-            ct.ThrowIfCancellationRequested();
-            eg.SortArrivals();
-        }
-
-        // Akustik parametre hesabı
-        var rt60Map = new double[rows, cols];
-        var c80Map  = new double[rows, cols];
-        var c50Map  = new double[rows, cols];
-        var stiMap  = new double[rows, cols];
-        FillWithNaN(rt60Map);
-        FillWithNaN(c80Map);
-        FillWithNaN(c50Map);
-        FillWithNaN(stiMap);
-
-        var gridParams = p with { RayCount = gridRayCount };
-        for (int i = 0; i < gridEchograms.Length; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var ap  = AcousticParameterCalculator.Compute(gridEchograms[i], gridParams);
-            var flat = activeFlatIndices[i];
-            int row = flat / cols;
-            int col = flat % cols;
-            rt60Map[row, col] = ap.RT60_Mid;
-            var b1k = ap.Bands.FirstOrDefault(b => b.FrequencyHz == 1000);
-            c80Map[row, col] = b1k?.C80 ?? double.NaN;
-            c50Map[row, col] = b1k?.C50 ?? double.NaN;
-            stiMap[row, col] = ap.STI;
-        }
-
-        return new GridMapResult(gridDef, cols, rows, rt60Map, c80Map, c50Map, stiMap);
-    }
-
-    private static void FillWithNaN(double[,] values)
-    {
-        for (var row = 0; row < values.GetLength(0); row++)
-            for (var col = 0; col < values.GetLength(1); col++)
-                values[row, col] = double.NaN;
-    }
-
-    private static bool IsPointInsideMesh(Point3D point, RayTriangle[] triangles)
-    {
-        // Eksenlere paralel olmayan sabit yön; köşe/kenar üzerinden geçme
-        // olasılığını azaltır. Aynı düzlemdeki iki üçgenin ortak kenarında
-        // yinelenen t değerleri tek kesişim sayılır.
-        var direction = new Vector3D(1.0, 0.3713906763541037, 0.13750352374993502).Normalize();
-        var distances = new List<double>();
-        foreach (ref readonly var triangle in triangles.AsSpan())
-        {
-            if (RayTriangleIntersect(point, direction, in triangle, out var t) && t > 1e-7)
-                distances.Add(t);
-        }
-
-        if (distances.Count == 0) return false;
-        distances.Sort();
-        var unique = 1;
-        for (var i = 1; i < distances.Count; i++)
-        {
-            var tolerance = Math.Max(1e-7, Math.Abs(distances[i]) * 1e-9);
-            if (Math.Abs(distances[i] - distances[i - 1]) > tolerance)
-                unique++;
-        }
-        return (unique & 1) == 1;
-    }
 
     // ─── Kaynak yönelimi ─────────────────────────────────────────────────────
 
@@ -511,7 +342,7 @@ public sealed class RayTracingService
     {
         if (speaker is not null && sensitivityGain is not null)
         {
-            var (theta, phi) = LocalAngles(rayDir, srcDir, source.DirectivityRollDeg);
+            var (theta, phi) = LocalAngles(rayDir, srcDir, source.DirectivityAzimuthDeg, source.DirectivityRollDeg);
             for (var i = 0; i < 8; i++)
             {
                 var db = Math.Clamp(speaker.Balloons[i].GetAttenuation(theta, phi), -80.0, 20.0);
@@ -524,17 +355,14 @@ public sealed class RayTracingService
         dst.Fill(q);
     }
 
-    private static (double Theta, double Phi) LocalAngles(Vector3D rayDir, Vector3D forward, double rollDeg)
+    private static (double Theta, double Phi) LocalAngles(Vector3D rayDir, Vector3D forward, double azimuthDeg, double rollDeg)
     {
         var f = forward.Normalize();
         var r = rayDir.Normalize();
         if (f.Length < 1e-10 || r.Length < 1e-10) return (0, 0);
 
-        var upRef = Math.Abs(f.Z) > 0.95
-            ? new Vector3D(0, 1, 0)
-            : new Vector3D(0, 0, 1);
-
-        var right = GeometryMath.Cross(upRef, f).Normalize();
+        var azimuth = azimuthDeg * Math.PI / 180.0;
+        var right = new Vector3D(-Math.Sin(azimuth), Math.Cos(azimuth), 0);
         var up = GeometryMath.Cross(f, right).Normalize();
 
         if (Math.Abs(rollDeg) > 1e-9)
@@ -566,8 +394,7 @@ public sealed class RayTracingService
         AcousticLoudspeaker?               speaker,
         double[]?                          sensitivityGain,
         IReadOnlyList<ProjectSurface>      surfaces,
-        IReadOnlyDictionary<string,string> categoryMaterials,
-        IReadOnlyDictionary<string,string>? surfaceMaterials,
+        IReadOnlyDictionary<int, AcousticMaterial> materials,
         RayTriangle[]                      triangles,
         BvhNode[]                          bvh,
         Dictionary<int, RayTriangle[]>     surfaceTriangles,
@@ -586,10 +413,10 @@ public sealed class RayTracingService
         {
             ct.ThrowIfCancellationRequested();
             var surf = surfaces[si];
-            if (surf.Vertices.Count < 3) continue;
+            if (!surfaceTriangles.TryGetValue(surf.Id, out var surfTris) || surfTris.Length == 0) continue;
 
-            var mat = ResolveMaterial(surf, surfaceMaterials, categoryMaterials);
-            var n   = ComputeNormal(surf.Vertices[0], surf.Vertices[1], surf.Vertices[2]);
+            var mat = materials[surf.Id];
+            var n   = surfTris[0].Normal;
             var d   = GeometryMath.Dot(n, GeometryMath.ToVector(new Point3D(0,0,0), surf.Vertices[0]));
 
             var distSrc = GeometryMath.Dot(n, GeometryMath.ToVector(new Point3D(0,0,0), sourcePos)) - d;
@@ -599,8 +426,6 @@ public sealed class RayTracingService
                 sourcePos.X - 2 * distSrc * n.X,
                 sourcePos.Y - 2 * distSrc * n.Y,
                 sourcePos.Z - 2 * distSrc * n.Z);
-
-            if (!surfaceTriangles.TryGetValue(surf.Id, out var surfTris) || surfTris.Length == 0) continue;
 
             for (int ri = 0; ri < receivers.Count; ri++)
             {
@@ -616,22 +441,12 @@ public sealed class RayTracingService
 
                 var toRcvDir = new Vector3D(toRcv.X/toRcvLen, toRcv.Y/toRcvLen, toRcv.Z/toRcvLen);
 
-                IntersectBvh(imgSrc, toRcvDir, triangles, bvh, out var tSurf, out var surfHitIdx);
-                if (surfHitIdx < 0) continue;
-                // Sadece kendi yüzeyimize mi vurduk?
-                if (triangles[surfHitIdx].SurfaceId != surf.Id) continue;
-                double tHit = tSurf;
+                if (!HitReflector(imgSrc, toRcvDir, toRcvLen, surfTris, out double tHit)) continue;
 
                 var hitPt = new Point3D(
                     imgSrc.X + toRcvDir.X * tHit,
                     imgSrc.Y + toRcvDir.Y * tHit,
                     imgSrc.Z + toRcvDir.Z * tHit);
-
-                var tRcv = GeometryMath.Dot(toRcvDir, new Vector3D(
-                    rcv.Position.X - imgSrc.X,
-                    rcv.Position.Y - imgSrc.Y,
-                    rcv.Position.Z - imgSrc.Z));
-                if (tRcv < tHit - 1e-3 * epsScale) continue;
 
                 if (!IsPathClear(sourcePos, hitPt, surf.Id, triangles, bvh, epsScale)) continue;
                 if (!IsPathClear(hitPt, rcv.Position, surf.Id, triangles, bvh, epsScale)) continue;
@@ -656,10 +471,10 @@ public sealed class RayTracingService
                 if ((sj & 15) == 0) ct.ThrowIfCancellationRequested();
                 if (sj == si) continue;
                 var surf2 = surfaces[sj];
-                if (surf2.Vertices.Count < 3) continue;
+                if (!surfaceTriangles.TryGetValue(surf2.Id, out var surfTris2) || surfTris2.Length == 0) continue;
 
-                var mat2 = ResolveMaterial(surf2, surfaceMaterials, categoryMaterials);
-                var n2   = ComputeNormal(surf2.Vertices[0], surf2.Vertices[1], surf2.Vertices[2]);
+                var mat2 = materials[surf2.Id];
+                var n2   = surfTris2[0].Normal;
                 var d2v  = GeometryMath.Dot(n2, GeometryMath.ToVector(new Point3D(0,0,0), surf2.Vertices[0]));
 
                 var distImg = GeometryMath.Dot(n2, GeometryMath.ToVector(new Point3D(0,0,0), imgSrc)) - d2v;
@@ -669,8 +484,6 @@ public sealed class RayTracingService
                     imgSrc.X - 2 * distImg * n2.X,
                     imgSrc.Y - 2 * distImg * n2.Y,
                     imgSrc.Z - 2 * distImg * n2.Z);
-
-                if (!surfaceTriangles.TryGetValue(surf2.Id, out var surfTris2) || surfTris2.Length == 0) continue;
 
                 for (int ri = 0; ri < receivers.Count; ri++)
                 {
@@ -686,9 +499,7 @@ public sealed class RayTracingService
 
                     var toRcvDir = new Vector3D(toRcv.X/toRcvLen, toRcv.Y/toRcvLen, toRcv.Z/toRcvLen);
 
-                    IntersectBvh(imgSrc2, toRcvDir, triangles, bvh, out var tSurf2, out var surfHitIdx2);
-                    if (surfHitIdx2 < 0 || triangles[surfHitIdx2].SurfaceId != surf2.Id) continue;
-                    double tHit2 = tSurf2;
+                    if (!HitReflector(imgSrc2, toRcvDir, toRcvLen, surfTris2, out double tHit2)) continue;
 
                     var hitPt2 = new Point3D(
                         imgSrc2.X + toRcvDir.X * tHit2,
@@ -700,9 +511,7 @@ public sealed class RayTracingService
                     if (dir1Len < 1e-10) continue;
                     var dir1N = new Vector3D(dir1.X/dir1Len, dir1.Y/dir1Len, dir1.Z/dir1Len);
 
-                    IntersectBvh(imgSrc, dir1N, triangles, bvh, out var tSurf1, out var surfHitIdx1);
-                    if (surfHitIdx1 < 0 || triangles[surfHitIdx1].SurfaceId != surf.Id) continue;
-                    double tHit1 = tSurf1;
+                    if (!HitReflector(imgSrc, dir1N, dir1Len, surfTris, out double tHit1)) continue;
 
                     var hitPt1 = new Point3D(
                         imgSrc.X + dir1N.X * tHit1,
@@ -730,6 +539,16 @@ public sealed class RayTracingService
         }
     }
 
+    private static bool HitReflector(Point3D image, Vector3D direction, double segmentLength,
+        RayTriangle[] reflector, out double distance)
+    {
+        foreach (ref readonly var triangle in reflector.AsSpan())
+            if (RayTriangleIntersect(image, direction, in triangle, out distance) && distance < segmentLength)
+                return true;
+        distance = 0;
+        return false;
+    }
+
     private static void AddIsmArrival(
         EchogramData eg, double time, double totalDist,
         double[] airAbs, AcousticMaterial mat1, AcousticMaterial? mat2,
@@ -740,25 +559,29 @@ public sealed class RayTracingService
             ? rayCount * receiverRadius * receiverRadius / (4.0 * totalDist * totalDist)
             : 0.0;
 
-        double e0 = geometricScale * directivityQ[0] * AirFactor(airAbs[0], totalDist) * (1 - mat1.Alpha[0]);
-        double e1 = geometricScale * directivityQ[1] * AirFactor(airAbs[1], totalDist) * (1 - mat1.Alpha[1]);
-        double e2 = geometricScale * directivityQ[2] * AirFactor(airAbs[2], totalDist) * (1 - mat1.Alpha[2]);
-        double e3 = geometricScale * directivityQ[3] * AirFactor(airAbs[3], totalDist) * (1 - mat1.Alpha[3]);
-        double e4 = geometricScale * directivityQ[4] * AirFactor(airAbs[4], totalDist) * (1 - mat1.Alpha[4]);
-        double e5 = geometricScale * directivityQ[5] * AirFactor(airAbs[5], totalDist) * (1 - mat1.Alpha[5]);
-        double e6 = geometricScale * directivityQ[6] * AirFactor(airAbs[6], totalDist) * (1 - mat1.Alpha[6]);
-        double e7 = geometricScale * directivityQ[7] * AirFactor(airAbs[7], totalDist) * (1 - mat1.Alpha[7]);
+        double e0 = geometricScale * directivityQ[0] * AirFactor(airAbs[0], totalDist) * SpecularShare(mat1, 0);
+        double e1 = geometricScale * directivityQ[1] * AirFactor(airAbs[1], totalDist) * SpecularShare(mat1, 1);
+        double e2 = geometricScale * directivityQ[2] * AirFactor(airAbs[2], totalDist) * SpecularShare(mat1, 2);
+        double e3 = geometricScale * directivityQ[3] * AirFactor(airAbs[3], totalDist) * SpecularShare(mat1, 3);
+        double e4 = geometricScale * directivityQ[4] * AirFactor(airAbs[4], totalDist) * SpecularShare(mat1, 4);
+        double e5 = geometricScale * directivityQ[5] * AirFactor(airAbs[5], totalDist) * SpecularShare(mat1, 5);
+        double e6 = geometricScale * directivityQ[6] * AirFactor(airAbs[6], totalDist) * SpecularShare(mat1, 6);
+        double e7 = geometricScale * directivityQ[7] * AirFactor(airAbs[7], totalDist) * SpecularShare(mat1, 7);
 
         if (mat2 is not null)
         {
-            e0 *= 1 - mat2.Alpha[0]; e1 *= 1 - mat2.Alpha[1];
-            e2 *= 1 - mat2.Alpha[2]; e3 *= 1 - mat2.Alpha[3];
-            e4 *= 1 - mat2.Alpha[4]; e5 *= 1 - mat2.Alpha[5];
-            e6 *= 1 - mat2.Alpha[6]; e7 *= 1 - mat2.Alpha[7];
+            e0 *= SpecularShare(mat2, 0); e1 *= SpecularShare(mat2, 1);
+            e2 *= SpecularShare(mat2, 2); e3 *= SpecularShare(mat2, 3);
+            e4 *= SpecularShare(mat2, 4); e5 *= SpecularShare(mat2, 5);
+            e6 *= SpecularShare(mat2, 6); e7 *= SpecularShare(mat2, 7);
         }
 
+        if (e0 + e1 + e2 + e3 + e4 + e5 + e6 + e7 <= 0) return;
         eg.AddArrival(new EchogramArrival(time, e0, e1, e2, e3, e4, e5, e6, e7, dir.X, dir.Y, dir.Z));
     }
+
+    private static double SpecularShare(AcousticMaterial material, int band) =>
+        (1 - material.Alpha[band]) * (1 - ScatteringSplit.Coefficient(material, band));
 
     // ─── Tek ışın izleme ──────────────────────────────────────────────────────
 
@@ -776,7 +599,9 @@ public sealed class RayTracingService
         ConcurrentBag<TailSeed> tailSeeds,
         double           epsScale,
         Random           rng,
-        CancellationToken ct)
+        CancellationToken ct,
+        int pointCount,
+        GridCapture? grid)
     {
         double e0 = directivityQ[0], e1 = directivityQ[1], e2 = directivityQ[2], e3 = directivityQ[3];
         double e4 = directivityQ[4], e5 = directivityQ[5], e6 = directivityQ[6], e7 = directivityQ[7];
@@ -795,22 +620,35 @@ public sealed class RayTracingService
             if ((bounce & 15) == 0) ct.ThrowIfCancellationRequested();
             IntersectBvh(origin, dir, triangles, bvh, out var tMin, out var hitIdx);
 
-            if (hitIdx < 0) break;
-
-            var hitPoint = GeometryMath.Add(origin, dir * tMin);
-
             // bounce = bu segmentten önce gerçekleşen yansıma sayısı (= mertebe).
             // bounce 0 = direkt ses (ISM kapsamı dışı, daima kaydet).
             bool ismHandlesThis = bounce >= 1 && bounce <= p.IsmOrder && allSpecular;
 
             if (!ismHandlesThis)
             {
-                for (int ri = 0; ri < receivers.Count; ri++)
+                for (var ri = 0; ri < pointCount; ri++) RecordHit(ri);
+                if (grid is not null && grid.RowsForRay(origin, dir, tMin, p.ReceiverRadius,
+                        out var firstRow, out var lastRow, out var enter, out var exit))
+                {
+                    for (var row = firstRow; row <= lastRow; row++)
+                    {
+                        if (!grid.ColumnsForRow(origin, dir, row, enter, exit, p.ReceiverRadius, out var firstCol, out var lastCol))
+                            continue;
+                        var rowStart = row * grid.Cols;
+                        for (var col = firstCol; col <= lastCol; col++)
+                        {
+                            var active = grid.ActiveIndex[rowStart + col];
+                            if (active >= 0) RecordHit(pointCount + active);
+                        }
+                    }
+                }
+
+                void RecordHit(int ri)
                 {
                     var rcv = receivers[ri];
                     var eg  = echograms[ri];
                     var tHit = ReceiverHitDistance(origin, dir, tMin, rcv.Position, p.ReceiverRadius);
-                    if (tHit is null) continue;
+                    if (tHit is null) return;
 
                     var segDist = cumDist + tHit.Value;
                     var time    = segDist / speedOfSound;
@@ -828,29 +666,41 @@ public sealed class RayTracingService
                 }
             }
 
+            if (hitIdx < 0) break;
+            var hitPoint = GeometryMath.Add(origin, dir * tMin);
             cumDist += tMin;
+
+            ref var tri = ref triangles[hitIdx];
+            e0 *= tri.R0; e1 *= tri.R1; e2 *= tri.R2; e3 *= tri.R3;
+            e4 *= tri.R4; e5 *= tri.R5; e6 *= tri.R6; e7 *= tri.R7;
 
             // ── FIX #3: Geçiş mertebesi — istatistiksel diffüz kuyruk ────────
             // Işının taşıdığı enerjiyi ve geliş zamanını tohum olarak biriktir;
             // tüm tohumların kuyruğu döngü sonunda histogramda toplanır (B1).
             if (bounce >= p.TransitionOrder)
             {
-                tailSeeds.Add(new TailSeed(cumDist / speedOfSound, e0, e1, e2, e3, e4, e5, e6, e7));
+                tailSeeds.Add(new TailSeed(cumDist / speedOfSound,
+                    e0 * AirFactor(airAbs[0], cumDist), e1 * AirFactor(airAbs[1], cumDist),
+                    e2 * AirFactor(airAbs[2], cumDist), e3 * AirFactor(airAbs[3], cumDist),
+                    e4 * AirFactor(airAbs[4], cumDist), e5 * AirFactor(airAbs[5], cumDist),
+                    e6 * AirFactor(airAbs[6], cumDist), e7 * AirFactor(airAbs[7], cumDist)));
                 break;
             }
 
             if (Math.Max(Math.Max(e0, e1), Math.Max(Math.Max(e2, e3), Math.Max(Math.Max(e4, e5), Math.Max(e6, e7)))) < p.EnergyThreshold)
                 break;
 
-            ref var tri = ref triangles[hitIdx];
-            e0 *= tri.R0; e1 *= tri.R1; e2 *= tri.R2; e3 *= tri.R3;
-            e4 *= tri.R4; e5 *= tri.R5; e6 *= tri.R6; e7 *= tri.R7;
-
             var normal = tri.Normal;
             if (GeometryMath.Dot(dir, normal) > 0) normal = new Vector3D(-normal.X, -normal.Y, -normal.Z);
 
             // ── FIX #1: Lambert kosinüs ağırlıklı saçılım ────────────────────
-            bool diffuse = rng.NextDouble() < tri.Scattering;
+            var split = tri.Scattering!;
+            bool diffuse = rng.NextDouble() < split.DiffuseProbability;
+            if (split.SpectralWeights(diffuse) is { } weights)
+            {
+                e0 *= weights[0]; e1 *= weights[1]; e2 *= weights[2]; e3 *= weights[3];
+                e4 *= weights[4]; e5 *= weights[5]; e6 *= weights[6]; e7 *= weights[7];
+            }
             dir = diffuse
                 ? LambertHemisphere(normal, rng)
                 : GeometryMath.Reflect(dir, normal);
@@ -877,6 +727,7 @@ public sealed class RayTracingService
     private static void EmitReverbTail(
         IReadOnlyCollection<TailSeed> seeds,
         double[] rt60,
+        double[] airAbs,
         double   volume,
         double   speedOfSound,
         double   unitScale,
@@ -891,10 +742,10 @@ public sealed class RayTracingService
         const int    maxSteps = 200;     // max 3 saniye kuyruk
         const double binSec   = 0.0025;  // 2.5 ms toplama bini → STI faz hatası ihmal edilebilir
 
-        // Adım başı bozunma katsayısı q = exp(-13.8 × dt / RT60).
+        // Propagation during a tail step loses energy to both walls and air.
         Span<double> q = stackalloc double[8];
         for (int i = 0; i < 8; i++)
-            q[i] = Math.Exp(-AcousticConstants.SchroederDecayFactor * dt / rt60[i]);
+            q[i] = Math.Exp(-AcousticConstants.SchroederDecayFactor * dt / rt60[i]) * AirFactor(airAbs[i], speedOfSound * dt);
 
         // Enerji ölçekleme: ışının taşıdığı enerjiyi alıcı kesit alanına göre ölçekle.
         // Diffüz alan enerji yoğunluğu: E_rec = E_ray * (c * dt * pi * R^2) / (4 * V).
@@ -918,14 +769,18 @@ public sealed class RayTracingService
         // Kaynak düzeyinde bant×bin enerji histogramı (enerji alıcılar arasında aynı).
         var hist = new double[nBins * 8];
 
+        Span<double> initialFactor = stackalloc double[8];
+        for (var i = 0; i < 8; i++)
+            initialFactor[i] = (1 - Math.Exp(-AcousticConstants.SchroederDecayFactor * dt / rt60[i])) *
+                               AirFactor(airAbs[i], speedOfSound * dt * 0.5) * recFactor;
         Span<double> tailE = stackalloc double[8];
         foreach (var s in seeds)
         {
             ct.ThrowIfCancellationRequested();
-            tailE[0] = s.E0 * (1 - q[0]) * recFactor; tailE[1] = s.E1 * (1 - q[1]) * recFactor;
-            tailE[2] = s.E2 * (1 - q[2]) * recFactor; tailE[3] = s.E3 * (1 - q[3]) * recFactor;
-            tailE[4] = s.E4 * (1 - q[4]) * recFactor; tailE[5] = s.E5 * (1 - q[5]) * recFactor;
-            tailE[6] = s.E6 * (1 - q[6]) * recFactor; tailE[7] = s.E7 * (1 - q[7]) * recFactor;
+            tailE[0] = s.E0 * initialFactor[0]; tailE[1] = s.E1 * initialFactor[1];
+            tailE[2] = s.E2 * initialFactor[2]; tailE[3] = s.E3 * initialFactor[3];
+            tailE[4] = s.E4 * initialFactor[4]; tailE[5] = s.E5 * initialFactor[5];
+            tailE[6] = s.E6 * initialFactor[6]; tailE[7] = s.E7 * initialFactor[7];
 
             for (int n = 0; n < maxSteps; n++)
             {
@@ -1185,19 +1040,15 @@ public sealed class RayTracingService
         Point3D origin, Vector3D dir, double segLen,
         Point3D receiver, double radius)
     {
-        var len = Math.Sqrt(dir.X*dir.X + dir.Y*dir.Y + dir.Z*dir.Z) * segLen;
-        if (len < 1e-10) return null;
-
-        var ux = dir.X * segLen / len;
-        var uy = dir.Y * segLen / len;
-        var uz = dir.Z * segLen / len;
-
+        // Ray directions are normalized. Project on the half-line before
+        // testing the finite wall distance; open rays use the same test.
+        var ux = dir.X; var uy = dir.Y; var uz = dir.Z;
         var ox = receiver.X - origin.X;
         var oy = receiver.Y - origin.Y;
         var oz = receiver.Z - origin.Z;
 
         var tClose = ox*ux + oy*uy + oz*uz;
-        if (tClose < 0 || tClose > len) return null;
+        if (tClose < 0 || tClose > segLen) return null;
 
         var cx = origin.X + tClose*ux - receiver.X;
         var cy = origin.Y + tClose*uy - receiver.Y;
@@ -1251,240 +1102,127 @@ public sealed class RayTracingService
         return lists.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToArray());
     }
 
-    private static RayTriangle[] BuildTriangles(
-        IReadOnlyList<ProjectSurface>      surfaces,
-        IReadOnlyDictionary<string,string> categoryMaterials,
-        IReadOnlyDictionary<string,string>? surfaceMaterials = null,
-        CancellationToken                  ct = default)
-    {
-        var list = new List<RayTriangle>(surfaces.Count * 2);
+    // Cached topology contains no material coefficients. A concurrent run gets its
+    // own coefficient array and a complete immutable geometry snapshot.
+    private volatile PreparedGeometry? _preparedGeometry;
+    private sealed record PreparedGeometry(ProjectSurface[] Surfaces, SurfaceImportUnit Unit,
+        RayTriangle[] Triangles, BvhNode[] Bvh, Dictionary<int, RayTriangle[]> BySurface, Lazy<bool> IsClosed,
+        HashSet<int> InteriorPanels);
 
-        foreach (var surf in surfaces)
+    private PreparedGeometry PrepareGeometry(AcousticsProject project, CancellationToken ct)
+    {
+        var previous = _preparedGeometry;
+        if (previous != null && previous.Unit == project.Unit && previous.Surfaces.Length == project.Surfaces.Count)
+        {
+            var matches = true;
+            for (var i = 0; i < previous.Surfaces.Length && matches; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var face = project.Surfaces[i];
+                var snapshot = previous.Surfaces[i];
+                matches = face.Id == snapshot.Id && face.GeneratedPanelId == snapshot.GeneratedPanelId &&
+                          face.Vertices.SequenceEqual(snapshot.Vertices);
+            }
+            if (matches) return previous;
+        }
+        var snapshots = new ProjectSurface[project.Surfaces.Count];
+        var mesh = new List<RayTriangle>(snapshots.Length * 2);
+        for (var i = 0; i < snapshots.Length; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var verts = surf.Vertices;
-            if (verts.Count < 3) continue;
-
-            var mat = ResolveMaterial(surf, surfaceMaterials, categoryMaterials);
-
-            foreach (var (p0, p1, p2) in TriangulatePolygon(verts))
+            var source = project.Surfaces[i];
+            var face = snapshots[i] = source with { Vertices = source.Vertices.ToArray() };
+            foreach (var (a, b, c) in TriangulatePolygon(face.Vertices))
             {
-                if ((list.Count & 1023) == 0) ct.ThrowIfCancellationRequested();
-                var normal = ComputeNormal(p0, p1, p2);
-                list.Add(new RayTriangle(
-                    surf.Id,
-                    p0, p1, p2,
-                    normal,
-                    1 - mat.Alpha[0], 1 - mat.Alpha[1], 1 - mat.Alpha[2], 1 - mat.Alpha[3],
-                    1 - mat.Alpha[4], 1 - mat.Alpha[5], 1 - mat.Alpha[6], 1 - mat.Alpha[7],
-                    mat.ScatteringMid));
+                var normal = ComputeNormal(a, b, c);
+                if (normal.Length > 0)
+                    mesh.Add(new RayTriangle(face.Id, a, b, c, normal, 0, 0, 0, 0, 0, 0, 0, 0, null));
             }
         }
-
-        return list.ToArray();
+        var triangles = mesh.ToArray();
+        var bvh = BuildBvh(triangles, ct);
+        var unit = project.Unit;
+        var geometry = new PreparedGeometry(snapshots, unit, triangles, bvh, BuildSurfaceTriangleMap(triangles, ct),
+            new Lazy<bool>(() => RoomVolumeCalculator.Estimate(snapshots, unit).Origin == RoomVolumeOrigin.ClosedMesh),
+            snapshots.Where(s => s.GeneratedPanelId.HasValue).Select(s => s.Id).ToHashSet());
+        _preparedGeometry = geometry;
+        return geometry;
     }
 
-    /// Poligonu kulak-kesme (ear clipping) ile üçgenler; konkav poligonları ve NaN
+    /// Poligonu konturları koruyarak üçgenler; konkav poligonları ve NaN
     /// ayraçlı delik döngülerini destekler. Işın izleme dışında DXF ihracatı da kullanır
     /// (naif fan konkav zeminlerde hatalı yüzey üretir).
     public static IEnumerable<(Point3D, Point3D, Point3D)> TriangulatePolygon(IReadOnlyList<Point3D> verts)
     {
-        var outer = new List<Point3D>();
-        var holes = new List<List<Point3D>>();
-        var currentLoop = outer;
-
-        foreach (var v in verts)
+        var rings = new List<List<Point3D>> { new() };
+        foreach (var vertex in verts)
         {
-            if (double.IsNaN(v.X))
-            {
-                currentLoop = new List<Point3D>();
-                holes.Add(currentLoop);
-            }
-            else
-            {
-                currentLoop.Add(v);
-            }
+            if (double.IsNaN(vertex.X))
+                rings.Add([]);
+            else if (rings[^1].Count == 0 || rings[^1][^1] != vertex)
+                rings[^1].Add(vertex);
         }
-
-        // Boş delikleri temizle
-        holes.RemoveAll(h => h.Count < 3);
-
-        if (outer.Count == 3 && holes.Count == 0)
+        foreach (var ring in rings)
+            if (ring.Count > 1 && ring[0] == ring[^1]) ring.RemoveAt(ring.Count - 1);
+        var outer = rings[0];
+        if (outer.Count < 3) yield break;
+        var origin = outer[0];
+        var normal = new Vector3D(0, 0, 0);
+        for (var i = 1; i + 1 < outer.Count; i++)
+            normal += GeometryMath.Cross(GeometryMath.ToVector(origin, outer[i]), GeometryMath.ToVector(origin, outer[i + 1]));
+        if (normal.Length < 1e-14) yield break;
+        var axis = DominantAxis(normal);
+        if (rings.Count == 1 && outer.Count <= 4)
         {
-            yield return (outer[0], outer[1], outer[2]);
+            if (outer.Count == 3) { yield return (outer[0], outer[1], outer[2]); yield break; }
+            // A diagonal through the reflex vertex stays inside a concave quad.
+            var start = 0;
+            for (var i = 0; i < 4; i++)
+            {
+                var a = outer[(i + 3) % 4]; var b = outer[i]; var c = outer[(i + 1) % 4];
+                if (GeometryMath.Dot(GeometryMath.Cross(GeometryMath.ToVector(a, b), GeometryMath.ToVector(b, c)), normal) < 0)
+                { start = i; break; }
+            }
+            yield return (outer[start], outer[(start+1)%4], outer[(start+2)%4]);
+            yield return (outer[start], outer[(start+2)%4], outer[(start+3)%4]);
             yield break;
         }
 
-        var normal = ComputePolygonNormal(outer);
-        var axis = DominantAxis(normal);
-
-        var merged = MergeHoles(outer, holes, axis);
-
-        var points = merged.Select(v => ProjectTo2D(v, axis)).ToArray();
-        var indices = Enumerable.Range(0, merged.Count).ToList();
-        var ccw = SignedArea(points) > 0;
-
-        var guard = 0;
-        while (indices.Count > 3 && guard++ < merged.Count * merged.Count)
+        // Local coordinates keep all contours precise in georeferenced drawings.
+        var offset = ProjectTo2D(origin, axis);
+        var vertices = new Dictionary<(double, double), Point3D>();
+        var polygon = new TriangleNet.Geometry.Polygon();
+        for (var i = 0; i < rings.Count; i++)
         {
-            var earFound = false;
-
-            for (var i = 0; i < indices.Count; i++)
+            if (rings[i].Count < 3) continue;
+            var contour = new List<TriangleNet.Geometry.Vertex>(rings[i].Count);
+            foreach (var point in rings[i])
             {
-                var prev = indices[(i - 1 + indices.Count) % indices.Count];
-                var curr = indices[i];
-                var next = indices[(i + 1) % indices.Count];
-
-                if (!IsConvex(points[prev], points[curr], points[next], ccw)) continue;
-
-                var containsPoint = false;
-                foreach (var idx in indices)
-                {
-                    if (idx == prev || idx == curr || idx == next) continue;
-                    if (PointInTriangle(points[idx], points[prev], points[curr], points[next]))
-                    {
-                        containsPoint = true;
-                        break;
-                    }
-                }
-
-                if (containsPoint) continue;
-
-                yield return ccw 
-                    ? (merged[prev], merged[curr], merged[next]) 
-                    : (merged[next], merged[curr], merged[prev]);
-                indices.RemoveAt(i);
-                earFound = true;
-                break;
+                var (x, y) = ProjectTo2D(point, axis);
+                var local = (x - offset.x, y - offset.y);
+                vertices[local] = point;
+                contour.Add(new TriangleNet.Geometry.Vertex(local.Item1, local.Item2));
             }
-
-            if (!earFound)
-            {
-                // Fallback (Fan)
-                for (var i = 1; i < merged.Count - 1; i++)
-                    yield return (merged[0], merged[i], merged[i + 1]);
-                yield break;
-            }
+            polygon.Add(new TriangleNet.Geometry.Contour(contour), i > 0);
+        }
+        var mesh = new TriangleNet.Meshing.GenericMesher().Triangulate(polygon);
+        foreach (var triangle in mesh.Triangles)
+        {
+            var a = Lift(triangle.GetVertex(0)); var b = Lift(triangle.GetVertex(1)); var c = Lift(triangle.GetVertex(2));
+            var reversed = GeometryMath.Dot(GeometryMath.Cross(GeometryMath.ToVector(a, b), GeometryMath.ToVector(a, c)), normal) < 0;
+            yield return reversed ? (a, c, b) : (a, b, c);
         }
 
-        if (indices.Count == 3)
+        Point3D Lift(TriangleNet.Geometry.Vertex v)
         {
-            yield return ccw
-                ? (merged[indices[0]], merged[indices[1]], merged[indices[2]])
-                : (merged[indices[2]], merged[indices[1]], merged[indices[0]]);
-        }
-    }
-
-    private static List<Point3D> MergeHoles(List<Point3D> outer, List<List<Point3D>> holes, int axis)
-    {
-        if (holes.Count == 0) return outer;
-
-        var currentPoly = new List<Point3D>(outer);
-
-        var holeData = holes.Select(h => {
-            var pts2D = h.Select(p => ProjectTo2D(p, axis)).ToList();
-            var maxIdx = 0;
-            for (int i = 1; i < pts2D.Count; i++)
-                if (pts2D[i].x > pts2D[maxIdx].x) maxIdx = i;
-            return new { Hole3D = h, Pts2D = pts2D, MaxIdx = maxIdx, MaxX = pts2D[maxIdx].x };
-        }).OrderByDescending(h => h.MaxX).ToList();
-
-        foreach (var hd in holeData)
-        {
-            var m3D = hd.Hole3D[hd.MaxIdx];
-            var m2D = hd.Pts2D[hd.MaxIdx];
-            var cur2D = currentPoly.Select(p => ProjectTo2D(p, axis)).ToList();
-
-            int bestPIdx = -1;
-            double minDist = double.MaxValue;
-
-            for (int i = 0; i < cur2D.Count; i++)
+            if (vertices.TryGetValue((v.X, v.Y), out var original)) return original;
+            return axis switch
             {
-                var p2D = cur2D[i];
-                if (p2D.x < m2D.x) continue;
-
-                var isVisible = true;
-                for (int j = 0; j < cur2D.Count; j++)
-                {
-                    var e1 = cur2D[j];
-                    var e2 = cur2D[(j + 1) % cur2D.Count];
-                    if (SegmentsIntersect(m2D, p2D, e1, e2))
-                    {
-                        isVisible = false;
-                        break;
-                    }
-                }
-
-                if (isVisible)
-                {
-                    double d = (p2D.x - m2D.x) * (p2D.x - m2D.x) + (p2D.y - m2D.y) * (p2D.y - m2D.y);
-                    if (d < minDist)
-                    {
-                        minDist = d;
-                        bestPIdx = i;
-                    }
-                }
-            }
-
-            if (bestPIdx == -1)
-            {
-                for (int i = 0; i < cur2D.Count; i++)
-                {
-                    double d = (cur2D[i].x - m2D.x) * (cur2D[i].x - m2D.x) + (cur2D[i].y - m2D.y) * (cur2D[i].y - m2D.y);
-                    if (d < minDist)
-                    {
-                        minDist = d;
-                        bestPIdx = i;
-                    }
-                }
-            }
-
-            var newPoly = new List<Point3D>();
-            for (int i = 0; i <= bestPIdx; i++) newPoly.Add(currentPoly[i]);
-            for (int i = 0; i < hd.Hole3D.Count; i++)
-                newPoly.Add(hd.Hole3D[(hd.MaxIdx + i) % hd.Hole3D.Count]);
-            newPoly.Add(hd.Hole3D[hd.MaxIdx]);
-            newPoly.Add(currentPoly[bestPIdx]);
-            for (int i = bestPIdx + 1; i < currentPoly.Count; i++) newPoly.Add(currentPoly[i]);
-            currentPoly = newPoly;
+                0 => new Point3D(origin.X - (normal.Y*v.X + normal.Z*v.Y)/normal.X, origin.Y + v.X, origin.Z + v.Y),
+                1 => new Point3D(origin.X + v.X, origin.Y - (normal.X*v.X + normal.Z*v.Y)/normal.Y, origin.Z + v.Y),
+                _ => new Point3D(origin.X + v.X, origin.Y + v.Y, origin.Z - (normal.X*v.X + normal.Y*v.Y)/normal.Z)
+            };
         }
-        return currentPoly;
-    }
-
-    private static bool SegmentsIntersect((double x, double y) a, (double x, double y) b, (double x, double y) c, (double x, double y) d)
-    {
-        if ((Math.Abs(a.x - c.x) < 1e-9 && Math.Abs(a.y - c.y) < 1e-9) ||
-            (Math.Abs(a.x - d.x) < 1e-9 && Math.Abs(a.y - d.y) < 1e-9) ||
-            (Math.Abs(b.x - c.x) < 1e-9 && Math.Abs(b.y - c.y) < 1e-9) ||
-            (Math.Abs(b.x - d.x) < 1e-9 && Math.Abs(b.y - d.y) < 1e-9))
-            return false;
-
-        var d1 = Cross2D(c, d, a);
-        var d2 = Cross2D(c, d, b);
-        var d3 = Cross2D(a, b, c);
-        var d4 = Cross2D(a, b, d);
-
-        return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
-               ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
-    }
-
-    private static Vector3D ComputePolygonNormal(IReadOnlyList<Point3D> verts)
-    {
-        var nx = 0.0;
-        var ny = 0.0;
-        var nz = 0.0;
-
-        for (var i = 0; i < verts.Count; i++)
-        {
-            var current = verts[i];
-            var next = verts[(i + 1) % verts.Count];
-            nx += (current.Y - next.Y) * (current.Z + next.Z);
-            ny += (current.Z - next.Z) * (current.X + next.X);
-            nz += (current.X - next.X) * (current.Y + next.Y);
-        }
-
-        var normal = new Vector3D(nx, ny, nz);
-        return normal.Length < 1e-12 ? ComputeNormal(verts[0], verts[1], verts[2]) : normal.Normalize();
     }
 
     private static int DominantAxis(Vector3D n)
@@ -1503,53 +1241,12 @@ public sealed class RayTracingService
         _ => (p.X, p.Y)
     };
 
-    private static double SignedArea(IReadOnlyList<(double x, double y)> points)
-    {
-        var area = 0.0;
-        for (var i = 0; i < points.Count; i++)
-        {
-            var a = points[i];
-            var b = points[(i + 1) % points.Count];
-            area += a.x * b.y - b.x * a.y;
-        }
-        return area * 0.5;
-    }
-
-    private static bool IsConvex((double x, double y) a, (double x, double y) b, (double x, double y) c, bool ccw)
-    {
-        var cross = Cross2D(a, b, c);
-        return ccw ? cross > 1e-10 : cross < -1e-10;
-    }
-
-    private static bool PointInTriangle(
-        (double x, double y) p,
-        (double x, double y) a,
-        (double x, double y) b,
-        (double x, double y) c)
-    {
-        var d1 = Cross2D(p, a, b);
-        var d2 = Cross2D(p, b, c);
-        var d3 = Cross2D(p, c, a);
-        var hasNeg = d1 < -1e-10 || d2 < -1e-10 || d3 < -1e-10;
-        var hasPos = d1 > 1e-10 || d2 > 1e-10 || d3 > 1e-10;
-        return !(hasNeg && hasPos);
-    }
-
-    private static double Cross2D((double x, double y) a, (double x, double y) b, (double x, double y) c) =>
-        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-
     private static AcousticMaterial ResolveMaterial(
         ProjectSurface surface,
         IReadOnlyDictionary<string,string>? surfaceMaterials,
         IReadOnlyDictionary<string,string>? categoryMaterials)
     {
-        var id = MaterialResolver.ResolveMaterialId(surface, surfaceMaterials, categoryMaterials);
-        if (id is not null)
-        {
-            var m = MaterialDatabase.Instance.FindById(id) ?? MaterialLibrary.FindById(id);
-            if (m is not null) return m;
-        }
-        return MaterialLibrary.Default;
+        return MaterialResolver.Resolve(surface, surfaceMaterials, categoryMaterials).Material;
     }
 
     private static Vector3D ComputeNormal(Point3D a, Point3D b, Point3D c)
@@ -1569,13 +1266,40 @@ internal readonly record struct TailSeed(
     double E0, double E1, double E2, double E3,
     double E4, double E5, double E6, double E7);
 
+// One direction is sampled for all bands. The band/proposal ratios keep each
+// band's expected specular and diffuse energy equal to its material data.
+internal sealed class ScatteringSplit
+{
+    public double DiffuseProbability { get; }
+    private readonly double[]? _diffuseWeights;
+    private readonly double[]? _specularWeights;
+
+    public ScatteringSplit(AcousticMaterial material)
+    {
+        var sigma = Enumerable.Range(0, 8).Select(b => Coefficient(material, b)).ToArray();
+        if (sigma.All(v => v == sigma[0]))
+        {
+            DiffuseProbability = sigma[0];
+            return;
+        }
+        DiffuseProbability = sigma.Average();
+        _diffuseWeights = sigma.Select(v => v / DiffuseProbability).ToArray();
+        _specularWeights = sigma.Select(v => (1 - v) / (1 - DiffuseProbability)).ToArray();
+    }
+
+    public double[]? SpectralWeights(bool diffuse) => diffuse ? _diffuseWeights : _specularWeights;
+    public static double Coefficient(AcousticMaterial material, int band) =>
+        material.Scattering.Length == 0 ? 0 :
+        Math.Clamp(material.Scattering[Math.Min(band, material.Scattering.Length - 1)], 0, 1);
+}
+
 internal readonly struct RayTriangle(
     int      surfaceId,
     Point3D  v0, Point3D  v1, Point3D  v2,
     Vector3D normal,
     double r0, double r1, double r2, double r3,
     double r4, double r5, double r6, double r7,
-    double scattering)
+    ScatteringSplit? scattering)
 {
     public int      SurfaceId  { get; } = surfaceId;
     public Point3D  V0         { get; } = v0;
@@ -1593,5 +1317,5 @@ internal readonly struct RayTriangle(
     public double   R5         { get; } = r5;
     public double   R6         { get; } = r6;
     public double   R7         { get; } = r7;
-    public double   Scattering { get; } = scattering;
+    public ScatteringSplit? Scattering { get; } = scattering;
 }

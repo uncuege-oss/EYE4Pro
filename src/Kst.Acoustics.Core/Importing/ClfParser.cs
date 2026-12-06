@@ -27,10 +27,10 @@ public static class ClfParser
     /// </summary>
     public static AcousticLoudspeaker ParseCf1Lines(string[] lines, string fallbackId)
     {
-        var config = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bool hasGeneral = false;
         
         string manufacturer = "Unknown";
-        string model = "Unknown";
+        string model = fallbackId;
         int resolution = 10; // CF1 varsayılan olarak genelde 10 derecedir.
 
         // Basit Ini Parser Mantığı
@@ -53,15 +53,18 @@ public static class ClfParser
             {
                 currentSection = line.Substring(1, line.Length - 2).Trim();
                 
+                currentBandIndex = -1;
+                if (currentSection.Equals("General", StringComparison.OrdinalIgnoreCase)) hasGeneral = true;
+
                 // Örneğin [Band 1] gibi bölümleri yakala
                 if (currentSection.StartsWith("Band", StringComparison.OrdinalIgnoreCase))
                 {
                     var parts = currentSection.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length > 1 && int.TryParse(parts[1], out int bIdx))
+                    if (parts.Length == 2 && int.TryParse(parts[1], out int bIdx) && bIdx is >= 1 and <= 8)
                     {
                         currentBandIndex = bIdx;
-                        if (!bandsData.ContainsKey(currentBandIndex))
-                            bandsData[currentBandIndex] = new List<double>();
+                        if (!bandsData.TryAdd(currentBandIndex, []))
+                            throw new InvalidDataException($"CF1 dosyasında {bIdx}. bant birden fazla tanımlanmış.");
                     }
                 }
                 continue;
@@ -78,16 +81,17 @@ public static class ClfParser
                 {
                     if (key.Equals("Manufacturer", StringComparison.OrdinalIgnoreCase)) manufacturer = val;
                     else if (key.Equals("Model", StringComparison.OrdinalIgnoreCase)) model = val;
-                    else if (key.Equals("Resolution", StringComparison.OrdinalIgnoreCase) && int.TryParse(val, out int r)) resolution = r;
+                    else if (key.Equals("Resolution", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!int.TryParse(val, out resolution) || resolution <= 0 || 180 % resolution != 0)
+                            throw new InvalidDataException("CF1 açı çözünürlüğü pozitif olmalı ve 180° değerini tam bölmeli.");
+                    }
                 }
                 else if (currentBandIndex >= 0 && key.Equals("Sensitivity", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (double.TryParse(val, NumberStyles.Any, CultureInfo.InvariantCulture, out double sens))
-                    {
-                        // 1. band 63 Hz ise 8'e kadar map et.
-                        if (currentBandIndex >= 1 && currentBandIndex <= 8)
-                            sensitivities[currentBandIndex - 1] = sens;
-                    }
+                    if (!double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out double sens) || !double.IsFinite(sens))
+                        throw new InvalidDataException($"CF1 {currentBandIndex}. bant duyarlılığı geçersiz.");
+                    sensitivities[currentBandIndex - 1] = sens;
                 }
             }
             else if (currentBandIndex >= 0)
@@ -96,13 +100,14 @@ public static class ClfParser
                 var parts = line.Split(new[] { ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var p in parts)
                 {
-                    if (double.TryParse(p, NumberStyles.Any, CultureInfo.InvariantCulture, out double v))
-                    {
-                        bandsData[currentBandIndex].Add(v);
-                    }
+                    if (!double.TryParse(p, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || !double.IsFinite(v))
+                        throw new InvalidDataException($"CF1 {currentBandIndex}. bantta sayısal yönlülük değeri bekleniyor.");
+                    bandsData[currentBandIndex].Add(v);
                 }
             }
         }
+
+        if (!hasGeneral) throw new InvalidDataException("CF1 dosyasında [General] başlığı bulunamadı.");
 
         // Balonları oluştur
         var balloons = new DirectivityBalloon[8];
@@ -114,19 +119,12 @@ public static class ClfParser
             var dataArray = new double[rows, cols];
             int bandKey = i + 1; // CF1'de band index genelde 1'den başlar (63Hz)
 
-            if (bandsData.TryGetValue(bandKey, out var flatData) && flatData.Count >= rows * cols)
-            {
-                int idx = 0;
-                for (int r = 0; r < rows; r++)
-                {
-                    for (int c = 0; c < cols; c++)
-                    {
-                        dataArray[r, c] = flatData[idx++];
-                    }
-                }
-            }
-            // Veri yoksa veya eksikse varsayılan 0 (omnidirectional) kalır.
-            
+            if (!bandsData.TryGetValue(bandKey, out var flatData) || flatData.Count != rows * cols)
+                throw new InvalidDataException($"CF1 {bandKey}. bantta {rows * cols} yönlülük değeri bekleniyor. Okunan: {flatData?.Count ?? 0}.");
+            for (var r = 0; r < rows; r++)
+                for (var c = 0; c < cols; c++)
+                    dataArray[r, c] = flatData[r * cols + c];
+
             balloons[i] = new DirectivityBalloon(resolution, dataArray);
         }
 

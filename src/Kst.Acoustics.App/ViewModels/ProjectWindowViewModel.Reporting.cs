@@ -16,15 +16,33 @@ public sealed partial class ProjectWindowViewModel
     }
     private string _reportFullText = "Simülasyon sonuçları üretildikten sonra rapor oluşturulur.";
 
+    private bool _canExportGeneratedReport;
+    private bool CanExportReport() => _canExportGeneratedReport && HasCurrentSimulationResult && LastResult?.Parameters.IsPreview == false;
+
+    private void SetReportExportable(bool value)
+    {
+        _canExportGeneratedReport = value;
+        ExportReportCommand.NotifyCanExecuteChanged();
+    }
+
     [RelayCommand]
     public void GenerateReport()
     {
+        SetReportExportable(false);
         if (_lastResult == null)
         {
             ReportFullText = "Lütfen önce bir simülasyon çalıştırın.";
             return;
         }
 
+        if (IsSimulationResultStale || _lastResult.IsStale || _lastResult.Parameters.IsPreview)
+        {
+            var reason = _lastResult.IsStale || IsSimulationResultStale
+                ? $"ESKİ — {_lastResult.StaleReason ?? "girdiler değişti"}"
+                : "HIZLI ÖNİZLEME";
+            ReportFullText = $"Sonuç Durumu: {reason}\nHesap zamanı: {_lastResult.ComputedAt.ToLocalTime():dd.MM.yyyy HH:mm}\nUygunluk için güncel ayarlarla rapor hesabını çalıştırın.";
+            return;
+        }
         var sb = new StringBuilder();
         var criteria = RoomTypeRegistry.All.FirstOrDefault(c => c.Type == _project.SelectedRoomType) ?? RoomTypeRegistry.All[0];
         var (minRt, maxRt) = criteria.GetTargetRtMid(RoomVolume);
@@ -33,7 +51,7 @@ public sealed partial class ProjectWindowViewModel
         sb.AppendLine("                EYE4PRO ACOUSTICS - ANALİZ RAPORU               ");
         sb.AppendLine("================================================================");
         sb.AppendLine($"Proje Adı:  {_project.Name}");
-        sb.AppendLine($"Tarih:      {DateTime.Now:dd.MM.yyyy HH:mm}");
+        sb.AppendLine($"Hesap zamanı: {_lastResult.ComputedAt.ToLocalTime():dd.MM.yyyy HH:mm}");
         sb.AppendLine($"Salon Tipi: {criteria.DisplayName}");
         sb.AppendLine($"Hacim:      {RoomVolume:F1} m³");
         sb.AppendLine($"Hedef RT60: {minRt:F2} - {maxRt:F2} s");
@@ -70,6 +88,8 @@ public sealed partial class ProjectWindowViewModel
         }
 
         var allBandParams = new List<BandParameters>();
+        var mids = new Dictionary<(int Source, int Receiver), double>();
+        bool duplicatePair = false;
 
         for (var echogramIndex = 0; echogramIndex < _lastResult.Echograms.Count; echogramIndex++)
         {
@@ -77,13 +97,15 @@ public sealed partial class ProjectWindowViewModel
             var ap = _lastResult.ComputedParameters is { Count: > 0 } computed && echogramIndex < computed.Count
                 ? computed[echogramIndex]
                 : AcousticParameterCalculator.Compute(echogram, _lastResult.Parameters);
+            if (!mids.TryAdd((echogram.SourceId, echogram.ReceiverId), ap.RT60_Mid)) duplicatePair = true;
             sb.AppendLine($">> KAYNAK: {echogram.SourceLabel} → ALICI: {echogram.ReceiverLabel}");
+            sb.AppendLine($"   STI (ekogram tahmini): {FormatFinite(ap.STI, "F2")}");
             sb.AppendLine("   Frekans (Hz) | RT60 (s) | C80 (dB) | Ts (ms) | LF (%) ");
             sb.AppendLine("   -------------|----------|----------|---------|--------");
 
             foreach (var b in ap.Bands)
             {
-                sb.AppendLine($"   {b.FrequencyHz,12} | {b.RT60,8:F2} | {b.C80,8:F1} | {b.Ts,7:F1} | {b.LF,6:P0}");
+                sb.AppendLine($"   {b.FrequencyHz,12} | {FormatFinite(b.RT60, "F2"),8} | {FormatFinite(b.C80, "F1"),8} | {FormatFinite(b.Ts, "F1"),7} | {FormatFinite(b.LF, "P0"),6}");
                 allBandParams.Add(b);
             }
             sb.AppendLine();
@@ -95,8 +117,10 @@ public sealed partial class ProjectWindowViewModel
         sb.AppendLine("================================================================");
         
         var freqs = new[] { 63, 125, 250, 500, 1000, 2000, 4000, 8000 };
-        var avgRtMid = 0.0;
-        var midCount = 0;
+        var expectedPairs = (from source in SourcePoints from receiver in ReceiverPoints select (source.Id, receiver.Id)).ToHashSet();
+        var covered = expectedPairs.Count(pair => mids.TryGetValue(pair, out var rt) && double.IsFinite(rt));
+        var complete = !duplicatePair && expectedPairs.Count > 0 && mids.Count == expectedPairs.Count && covered == expectedPairs.Count;
+        var avgRtMid = complete ? mids.Values.Average() : double.NaN;
 
         foreach (var f in freqs)
         {
@@ -107,15 +131,10 @@ public sealed partial class ProjectWindowViewModel
                 var avgC80 = AverageFinite(bandValues.Select(b => b.C80));
                 sb.AppendLine($"{f,7} Hz Ortalama RT60: {FormatFinite(avgRt, "F2")} s, C80: {FormatFinite(avgC80, "F1")} dB");
 
-                if ((f == 500 || f == 1000) && double.IsFinite(avgRt))
-                {
-                    avgRtMid += avgRt;
-                    midCount++;
-                }
             }
         }
         
-        avgRtMid = midCount > 0 ? avgRtMid / midCount : double.NaN;
+        sb.AppendLine($"İki orta bandı geçerli kaynak–alıcı çifti: {covered}/{expectedPairs.Count}");
         sb.AppendLine("----------------------------------------------------------------");
         sb.AppendLine($"ORTALAMA RT60 (500-1k Hz): {FormatFinite(avgRtMid, "F2")} s");
         sb.AppendLine();
@@ -128,37 +147,29 @@ public sealed partial class ProjectWindowViewModel
         if (!double.IsFinite(avgRtMid))
         {
             sb.AppendLine("DURUM: VERİ EKSİK");
-            sb.AppendLine("Sonuç: 500 Hz ve 1 kHz RT60 ortalaması hesaplanamadı.");
+            sb.AppendLine("Her kaynak–alıcı çifti için 500 Hz ve 1 kHz çınlama süreleri birlikte gerekli.");
         }
         else
         {
             bool isOk = avgRtMid >= minRt && avgRtMid <= maxRt;
-        if (isOk)
-        {
-            sb.AppendLine("DURUM: UYGUN");
-            sb.AppendLine($"Sonuç: Ortalama RT60 ({avgRtMid:F2}s), hedef aralığında ({minRt:F2}-{maxRt:F2}s).");
-        }
-        else
-        {
-            sb.AppendLine("DURUM: UYGUN DEĞİL");
-            if (avgRtMid < minRt)
-                sb.AppendLine($"Sonuç: Oda çok 'Kuru' (RT düşük). Hedef en az {minRt:F2}s olmalı.");
-            else
-                sb.AppendLine($"Sonuç: Oda çok 'Çınlamalı' (RT yüksek). Hedef en fazla {maxRt:F2}s olmalı.");
-        }
+            sb.AppendLine(isOk ? "DURUM: UYGUN" : "DURUM: UYGUN DEĞİL");
+            sb.AppendLine($"Ortalama RT60 {avgRtMid:F2} s. Hedef aralık {minRt:F2}–{maxRt:F2} s.");
         }
         sb.AppendLine("================================================================");
         sb.AppendLine();
 
 
         ReportFullText = sb.ToString();
+        SetReportExportable(complete);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanExportReport))]
     private async Task ExportReport()
     {
         try
         {
+            if (!CanExportReport()) return;
+            var preparedReport = ReportFullText;
             var path = await PickSavePathAsync(
                 "Akustik raporu kaydedin",
                 $"Acoustic_Report_{SanitizeFileName(_project.Name)}.txt",
@@ -170,7 +181,12 @@ public sealed partial class ProjectWindowViewModel
                 return;
             }
 
-            await File.WriteAllTextAsync(path, ReportFullText);
+            if (!CanExportReport() || ReportFullText != preparedReport)
+            {
+                StatusMessage = "Hesap değişti. Güncel raporu yeniden seçin.";
+                return;
+            }
+            await File.WriteAllTextAsync(path, preparedReport);
             StatusMessage = $"Rapor kaydedildi: {Path.GetFileName(path)}";
         }
         catch (Exception ex)
@@ -196,7 +212,7 @@ public sealed partial class ProjectWindowViewModel
             }
 
             var exporter = new Kst.Acoustics.Core.Exporting.DxfExportService();
-            exporter.Export(path, _workingSurfaces);
+            exporter.Export(path, _workingSurfaces, _project.Unit);
             StatusMessage = $"DXF modeli kaydedildi: {Path.GetFileName(path)}";
         }
         catch (Exception ex)

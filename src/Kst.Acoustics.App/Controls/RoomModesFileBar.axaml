@@ -1,0 +1,34 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Kst.Acoustics.App.ViewModels" x:Class="Kst.Acoustics.App.Controls.RoomModesFileBar"
+             x:DataType="vm:RoomModesViewModel">
+    <UserControl.Styles>
+        <Style Selector="WrapPanel > Button"><Setter Property="Margin" Value="0,0,4,3"/></Style>
+    </UserControl.Styles>
+    <StackPanel Spacing="2" Background="#142334" Margin="0">
+        <WrapPanel Margin="8,5,4,0">
+            <TextBox Text="{Binding ScenarioName, Mode=TwoWay}" Width="120" Margin="0,0,4,3" PlaceholderText="Senaryo adı" AutomationProperties.Name="Senaryo adı"/>
+            <Button Content="Senaryo aç…" Command="{Binding OpenScenarioCommand}"/>
+            <Button Content="Kaydet…" Command="{Binding SaveScenarioCommand}"/>
+            <Button Content="Tüm modlar CSV…" Command="{Binding ExportModesCsvCommand}"/>
+            <Button Content="Panel CSV…" Command="{Binding ExportDiffuserCsvCommand}"/>
+            <Button Content="Panel DXF…" Command="{Binding ExportDiffuserDxfCommand}"/>
+        </WrapPanel>
+        <Expander Header="Senaryoları karşılaştır" Padding="5,1" Margin="4,0">
+            <ScrollViewer MaxHeight="140" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="3">
+                    <Button Content="Mevcut senaryoyu ekle" Command="{Binding CaptureScenarioCommand}"/>
+                    <ItemsControl ItemsSource="{Binding ComparisonScenarios}">
+                        <ItemsControl.ItemTemplate><DataTemplate>
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" Margin="2">
+                                <StackPanel><TextBlock Text="{Binding Name}" FontWeight="Bold"/><TextBlock Text="{Binding Summary}" TextWrapping="Wrap"/></StackPanel>
+                                <Button Grid.Column="1" Content="Uygula" Command="{Binding $parent[UserControl].((vm:RoomModesViewModel)DataContext).RestoreScenarioCommand}" CommandParameter="{Binding}"/>
+                                <Button Grid.Column="2" Content="Kaldır" Command="{Binding $parent[UserControl].((vm:RoomModesViewModel)DataContext).RemoveScenarioCommand}" CommandParameter="{Binding}"/>
+                            </Grid>
+                        </DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+        </Expander>
+        <TextBlock Margin="8,0" Text="{Binding FileStatus}" FontSize="11" TextWrapping="Wrap" MaxLines="2"/>
+    </StackPanel>
+</UserControl>

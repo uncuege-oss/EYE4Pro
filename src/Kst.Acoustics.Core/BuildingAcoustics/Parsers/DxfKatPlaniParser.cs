@@ -211,7 +211,8 @@ public class DxfKatPlaniParser
                 Bitis         = a.Bit,
                 Genislik      = a.GenislikM,
                 Yukseklik     = yukseklik,
-                EsikYuksekligiM = a.EsikYuksekligiM
+                EsikYuksekligiM = a.EsikYuksekligiM,
+                EsikYuksekligiBelirtildi = a.EsikYuksekligiBelirtildi
             });
         }
     }

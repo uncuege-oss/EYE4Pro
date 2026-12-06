@@ -25,7 +25,6 @@ namespace Kst.Acoustics.Core.BuildingAcoustics.Reports;
 public class MimariAkustikRaporServisi
 {
     private readonly BinaAkustikRaporServisi _tabloServisi = new();
-    private readonly YonetmelikUyumServisi _uyum = new();
     private readonly SinifAtamaServisi _sinifServisi = new();
     private readonly CozumOnerisiServisi _oneriServisi = new();
 
@@ -38,8 +37,9 @@ public class MimariAkustikRaporServisi
 
         // HTML, metin ve Excel aynı kanonik sonuç koleksiyonunu kullanır. Böylece tesisat,
         // reverberasyon ve sentetik darbe seçimleri de bütün formatlarda aynı davranır.
-        var tumSatirlar = _tabloServisi.TabloVerisiOlustur(proje, haricTutulanBolmeIdleri);
         var fizikselHaricIdleri = FizikselBolmeIdleriniGenislet(proje, haricTutulanBolmeIdleri);
+        var tumSatirlar = _tabloServisi.TabloVerisiOlustur(proje)
+            .Where(s => !fizikselHaricIdleri.Contains(s.SonucId)).ToList();
         var icBolme = tumSatirlar.Where(s => s.SonucTuru == AkustikRaporSonucTuru.HavaSesi).ToList();
         var disCephe = tumSatirlar.Where(s => s.SonucTuru == AkustikRaporSonucTuru.DisCephe).ToList();
         var darbeSatirlari = tumSatirlar.Where(s => s.SonucTuru == AkustikRaporSonucTuru.DarbeSesi).ToList();
@@ -48,12 +48,7 @@ public class MimariAkustikRaporServisi
         var reverberasyonSatirlari = tumSatirlar.Where(s =>
             s.SonucTuru == AkustikRaporSonucTuru.Reverberasyon).ToList();
 
-        var darbeBolmeleri = new KatlarArasiDarbeYoluServisi()
-            .DegerlendirilmisDarbeBolmeleri(proje)
-            .Where(b => fizikselHaricIdleri.Contains(b.Id) != true)
-            .ToList();
-
-        var sinifSonucu = _sinifServisi.BinaSinifiDegerlendir(proje, fizikselHaricIdleri);
+        var sinifSonucu = _sinifServisi.BinaSinifiDegerlendir(proje);
 
         sb.Append(HtmlBas(proje));
 
@@ -284,7 +279,7 @@ public class MimariAkustikRaporServisi
         sb.Append(SinifBolumu(sinifSonucu, hedefSinif));
 
         // ── 14. ÇÖZÜM ÖNERİLERİ ─────────────────────────────────────────────
-        sb.Append(OneriBolumu(proje, fizikselHaricIdleri, darbeBolmeleri));
+        sb.Append(OneriBolumu(tumSatirlar));
 
         // ── 15. EK: STANDART LİSTESİ ────────────────────────────────────────
         sb.Append("""
@@ -472,28 +467,30 @@ public class MimariAkustikRaporServisi
         return sb.ToString();
     }
 
-    private string OneriBolumu(BinaProje proje, ISet<Guid>? haric, IReadOnlyList<Bolme> darbeBolmeleri)
+    private string OneriBolumu(IReadOnlyList<RaporSatiri> satirlar)
     {
         var sb = new StringBuilder();
         var oneriler = new List<(string Yer, CozumOnerisi Oneri)>();
-
-        void Topla(Bolme b, string yer)
+        foreach (var s in satirlar.Where(s => s.Durum == nameof(UyumDurumu.Kaldi)))
         {
-            var marj = _uyum.HesaplaMarjDb(proje.BinaSinifi, proje.AkustikPerformansSinifi, b, proje.DisGurultuDb);
-            if (double.IsNaN(marj) || marj >= 0) return;
-            foreach (var o in _oneriServisi.OnerileriGetir(b, -marj))
-                oneriler.Add((yer, o));
+            var yer = $"Kat {s.Kat} / {s.Mekan} / {s.Bolme}";
+            if (s.SonucTuru == AkustikRaporSonucTuru.DisCephe && s.IcGurultuKarariVerilebilir &&
+                s.IcGurultuDb is double ic && s.IcHedefDb is double hedef && ic > hedef)
+                oneriler.Add((yer, new CozumOnerisi { Uyari = true, OneriAdi = "İç gürültü hedefi",
+                    Aciklama = $"İç düzey {ic:F1} dBA, hedef {hedef:F1} dBA. {ic - hedef:F1} dB aşım için baskın bantları, açıklıkları ve oda soğurmasını inceleyin." }));
+            if (s.IlgiliBolme is { } bolme)
+            {
+                var gereken = s.DahaDusukDahaIyi ? s.Deger - s.LimitDeger : s.LimitDeger - s.Deger;
+                if (gereken > 0)
+                    foreach (var oneri in _oneriServisi.OnerileriGetir(bolme, gereken))
+                        oneriler.Add((yer, oneri));
+            }
+            else
+                oneriler.Add((yer, new CozumOnerisi { Uyari = true, OneriAdi = s.SonucTuruEtiketi,
+                    Aciklama = s.SonucTuru == AkustikRaporSonucTuru.Reverberasyon
+                        ? $"Hesaplanan {s.Deger:F2} s, hedef {s.LimitDeger:F2} s. Mekanın soğurma alanını gözden geçirin."
+                        : $"Düzey {s.Deger:F1} dBA, hedef {s.LimitDeger:F1} dBA. Ekipmanın ses gücünü ve iletim yollarını inceleyin." }));
         }
-
-        foreach (var kat in proje.Katlar)
-            foreach (var m in kat.Mekanlar)
-                foreach (var b in m.Bolmeler)
-                {
-                    if (haric?.Contains(b.Id) == true || b.YapiElemani == null) continue;
-                    Topla(b, $"{m.Ad} / {b.Ad}");
-                }
-        foreach (var b in darbeBolmeleri)
-            Topla(b, b.Ad);
 
         sb.Append("""
             <section>
@@ -501,7 +498,12 @@ public class MimariAkustikRaporServisi
             """);
         if (oneriler.Count == 0)
         {
-            sb.Append("<p class=\"bos\">Hedef sınıf sınır değerini sağlamayan eleman bulunmuyor; ek önlem önerisi gerekmemiştir.</p>");
+            var metin = satirlar.Any(s => s.Durum == nameof(UyumDurumu.Kaldi))
+                ? "Sınırı aşan sonuçlar için projeye özel akustik çözüm gereklidir."
+                : satirlar.Any(s => s.Durum == nameof(UyumDurumu.VeriEksik))
+                    ? "Eksik verileri tamamlayarak önlem ihtiyacını yeniden değerlendirin."
+                    : "Seçilen sonuçlarda sınır aşımı bulunmuyor.";
+            sb.Append($"<p class=\"bos\">{metin}</p>");
         }
         else
         {
@@ -561,6 +563,7 @@ public class MimariAkustikRaporServisi
             if (!kanonikHaricIdleri.Contains(RaporSonucIdleri.DisCephe(mekan.Id)) &&
                 !cepheler.Any(b => kanonikHaricIdleri.Contains(b.Id)))
                 continue;
+            sonuc.Add(RaporSonucIdleri.DisCephe(mekan.Id));
             foreach (var cephe in cepheler)
                 sonuc.Add(cephe.Id);
         }

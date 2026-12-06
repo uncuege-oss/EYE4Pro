@@ -14,6 +14,9 @@ public class DiffuserDesignInput
 
     public double WellWidthMm { get; set; } = 70;
 
+    // QRD only. One period has N clear wells, N-1 dividers and half a divider at each outer edge.
+    public double DividerThicknessMm { get; set; }
+
     public double PanelHeightMm { get; set; } = 600;
 
     public double MaxDepthLimitMm { get; set; } = 250;

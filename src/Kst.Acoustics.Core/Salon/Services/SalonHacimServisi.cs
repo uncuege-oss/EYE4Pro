@@ -78,7 +78,7 @@ public static class SalonHacimServisi
         }
 
         // Düşümler hacmi tüketmişse (uç parametreler) plan hacmine geri düş.
-        return v > 1e-6 ? v : alan * h;
+        return Math.Max(0, v);
     }
 
     /// 3D üretimle aynı küme: görünür katmandaki Zemin tipli (veya katmansız) kapalı öğeler.

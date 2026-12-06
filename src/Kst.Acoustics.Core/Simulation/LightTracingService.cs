@@ -20,9 +20,12 @@ public static class LightTracingService
         IReadOnlyDictionary<string, string>? categoryMaterials = null,
         int                           rayCount        = 2000,
         int                           maxBounces      = 5,
-        int                           maxDisplayPaths = 300)
+        int                           maxDisplayPaths = 300,
+        CancellationToken             cancellationToken = default,
+        IReadOnlyDictionary<string, string>? surfaceMaterials = null)
     {
-        var tris = Triangulate(surfaces);
+        cancellationToken.ThrowIfCancellationRequested();
+        var tris = Triangulate(surfaces, cancellationToken);
         if (tris.Length == 0)
             return new LightTracingResult(
                 new Dictionary<int, double>(), [], [], mirrorIds, 0, 0);
@@ -38,7 +41,7 @@ public static class LightTracingService
         var mirrorTris      = tris.Where(t => mirrorIds.Contains(t.SurfaceId)).ToArray();
         var mirrorAreas     = mirrorTris.Select(TriArea).ToArray();
         var totalMirrorArea = mirrorAreas.Sum();
-        var reflectanceBySurface = BuildReflectanceMap(surfaces, categoryMaterials ?? new Dictionary<string, string>());
+        var reflectanceBySurface = BuildReflectanceMap(surfaces, surfaceMaterials, categoryMaterials);
 
         var surfHitMap = new Dictionary<int, double>();
         var hitPoints  = new List<LightHitPoint>(rayCount);
@@ -49,14 +52,14 @@ public static class LightTracingService
         int saved    = 0;
         int seedCtr  = Environment.TickCount;
 
-        Parallel.For(0, rayCount,
+        Parallel.For(0, rayCount, new ParallelOptions { CancellationToken = cancellationToken },
             () => new Random(Interlocked.Increment(ref seedCtr)),
             (_, _, rng) =>
             {
                 var (segs, hitId, hitPt, hitWeight, mirrorBounceCount) =
                     Trace(source, rng, tris, mirrorTris, mirrorAreas, totalMirrorArea,
                           receiverTris, receiverAreas, totalReceiverArea, mirrorIds,
-                          reflectanceBySurface, maxBounces);
+                          reflectanceBySurface, maxBounces, cancellationToken);
 
                 bool validReceiver = hitId.HasValue &&
                                       (receiverIds.Count > 0
@@ -106,13 +109,14 @@ public static class LightTracingService
             double            totalReceiverArea,
             IReadOnlySet<int> mirrorIds,
             IReadOnlyDictionary<int, double> reflectanceBySurface,
-            int               maxBounces)
+            int               maxBounces,
+            CancellationToken ct)
     {
         if (mirrorTris.Length > 0 && receiverTris.Length > 0 && totalMirrorArea > 0 && totalReceiverArea > 0 && maxBounces >= 1 &&
             TryTraceSpecularMirror(origin, rng, allTris,
                 mirrorTris, mirrorAreas, totalMirrorArea,
                 receiverTris, receiverAreas, totalReceiverArea,
-                reflectanceBySurface,
+                reflectanceBySurface, ct,
                 out var mirrorSegs, out var mirrorHitId, out var mirrorHitPoint, out var mirrorHitWeight))
         {
             return (mirrorSegs, mirrorHitId, mirrorHitPoint, mirrorHitWeight, 1);
@@ -146,7 +150,7 @@ public static class LightTracingService
 
         for (int b = 0; b <= maxBounces; b++)
         {
-            if (!Nearest(pos, dir, allTris, out var t, out var ti))
+            if (!Nearest(pos, dir, allTris, ct, out var t, out var ti))
                 return (segs.Count > 0 ? segs : null, null, default, 0, mirrorBounceCount);
 
             var tri    = allTris[ti];
@@ -171,24 +175,7 @@ public static class LightTracingService
 
             var n      = Normal(tri);
             var dot    = dir.X * n.X + dir.Y * n.Y + dir.Z * n.Z;
-            var specDir = Normalize(new Vec3(dir.X - 2*dot*n.X, dir.Y - 2*dot*n.Y, dir.Z - 2*dot*n.Z));
-
-            if (receiverTris.Length > 0 && totalReceiverArea > 0 && rng.NextDouble() < 0.65)
-            {
-                var pt2 = SampleTriPoint(rng, receiverTris, receiverAreas, totalReceiverArea);
-                dir = Normalize(new Vec3(pt2.X - hitPt.X, pt2.Y - hitPt.Y, pt2.Z - hitPt.Z));
-            }
-            // %30 ihtimalle başka bir ayna yüzeyine doğru yeniden biasla →
-            // 2. mertebe yansıma yollarının bulunma olasılığını artırır.
-            else if (mirrorTris.Length > 0 && totalMirrorArea > 0 && rng.NextDouble() < 0.30)
-            {
-                var pt2 = SampleTriPoint(rng, mirrorTris, mirrorAreas, totalMirrorArea);
-                dir = Normalize(new Vec3(pt2.X - hitPt.X, pt2.Y - hitPt.Y, pt2.Z - hitPt.Z));
-            }
-            else
-            {
-                dir = specDir;
-            }
+            dir = Normalize(new Vec3(dir.X - 2*dot*n.X, dir.Y - 2*dot*n.Y, dir.Z - 2*dot*n.Z));
             pos = hitPt;
         }
 
@@ -206,6 +193,7 @@ public static class LightTracingService
         double[] receiverAreas,
         double totalReceiverArea,
         IReadOnlyDictionary<int, double> reflectanceBySurface,
+        CancellationToken ct,
         out List<RaySegment>? segs,
         out int? hitId,
         out Point3D hitPoint,
@@ -236,7 +224,7 @@ public static class LightTracingService
                 mirrorPoint.Y - source.Y,
                 mirrorPoint.Z - source.Z));
 
-            if (!Nearest(source, toMirror, allTris, out var tMirror, out var mirrorHitIndex))
+            if (!Nearest(source, toMirror, allTris, ct, out var tMirror, out var mirrorHitIndex))
                 continue;
 
             var mirrorHitTri = allTris[mirrorHitIndex];
@@ -262,7 +250,7 @@ public static class LightTracingService
                 continue;
 
             var offsetMirrorPoint = Add(mirrorPoint, reflected, 1e-5);
-            if (!Nearest(offsetMirrorPoint, reflected, allTris, out var tReceiver, out var receiverHitIndex))
+            if (!Nearest(offsetMirrorPoint, reflected, allTris, ct, out var tReceiver, out var receiverHitIndex))
                 continue;
 
             var receiverHitTri = allTris[receiverHitIndex];
@@ -367,29 +355,18 @@ public static class LightTracingService
 
     private static IReadOnlyDictionary<int, double> BuildReflectanceMap(
         IReadOnlyList<ProjectSurface> surfaces,
-        IReadOnlyDictionary<string, string> categoryMaterials)
+        IReadOnlyDictionary<string, string>? surfaceMaterials,
+        IReadOnlyDictionary<string, string>? categoryMaterials)
     {
         var result = new Dictionary<int, double>();
         foreach (var surface in surfaces)
         {
-            var material = ResolveMaterial(surface.Category, categoryMaterials);
+            var material = MaterialResolver.Resolve(surface, surfaceMaterials, categoryMaterials).Material;
             var alpha = MidBandAlpha(material);
             result[surface.Id] = Math.Clamp(1.0 - alpha, 0.02, 1.0);
         }
 
         return result;
-    }
-
-    private static AcousticMaterial ResolveMaterial(
-        string category,
-        IReadOnlyDictionary<string, string> categoryMaterials)
-    {
-        if (categoryMaterials.TryGetValue(category, out var id))
-            return MaterialDatabase.Instance.FindById(id)
-                   ?? MaterialLibrary.FindById(id)
-                   ?? MaterialLibrary.Default;
-
-        return MaterialLibrary.Default;
     }
 
     private static double MidBandAlpha(AcousticMaterial material)
@@ -439,12 +416,15 @@ public static class LightTracingService
 
     // ── Kesişim ───────────────────────────────────────────────────────────────
 
-    private static bool Nearest(Point3D o, Vec3 d, LTri[] tris, out double tMin, out int idx)
+    private static bool Nearest(Point3D o, Vec3 d, LTri[] tris, CancellationToken ct, out double tMin, out int idx)
     {
         tMin = double.MaxValue; idx = -1;
         for (int i = 0; i < tris.Length; i++)
+        {
+            if ((i & 1023) == 0) ct.ThrowIfCancellationRequested();
             if (MT(o, d, tris[i], out var t) && t > 1e-5 && t < tMin)
             { tMin = t; idx = i; }
+        }
         return idx >= 0;
     }
 
@@ -497,14 +477,14 @@ public static class LightTracingService
         return l < Eps ? new Vec3(0, 0, 1) : new Vec3(v.X/l, v.Y/l, v.Z/l);
     }
 
-    private static LTri[] Triangulate(IReadOnlyList<ProjectSurface> surfaces)
+    private static LTri[] Triangulate(IReadOnlyList<ProjectSurface> surfaces, CancellationToken ct)
     {
         var buf = new List<LTri>();
         foreach (var surf in surfaces)
         {
-            var v = surf.Vertices;
-            for (int i = 1; i < v.Count - 1; i++)
-                buf.Add(new LTri(v[0], v[i], v[i+1], surf.Id));
+            ct.ThrowIfCancellationRequested();
+            foreach (var (a, b, c) in RayTracingService.TriangulatePolygon(surf.Vertices))
+                buf.Add(new LTri(a, b, c, surf.Id));
         }
         return buf.ToArray();
     }

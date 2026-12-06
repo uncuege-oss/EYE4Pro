@@ -144,7 +144,7 @@
                                                    Foreground="White" FontSize="9" FontWeight="Bold"/>
                                     </Border>
                                     <ComboBox Grid.Column="1"
-                                              SelectedItem="{Binding KaynakDerecesi, Mode=TwoWay}"
+                                              Tag="Kaynak sınıfı" SelectedItem="{Binding KaynakDerecesi, Mode=TwoWay}"
                                               ItemsSource="{Binding KaynakSecenekleri}"
                                               HorizontalAlignment="Stretch"
                                               Background="#0E1E2E" Foreground="White"
@@ -160,7 +160,7 @@
                                                    Foreground="White" FontSize="9" FontWeight="Bold"/>
                                     </Border>
                                     <ComboBox Grid.Column="1"
-                                              SelectedItem="{Binding AliciSinifi, Mode=TwoWay}"
+                                              Tag="Alıcı sınıfı" SelectedItem="{Binding AliciSinifi, Mode=TwoWay}"
                                               ItemsSource="{Binding AliciSecenekleri}"
                                               HorizontalAlignment="Stretch"
                                               Background="#0E1E2E" Foreground="White"

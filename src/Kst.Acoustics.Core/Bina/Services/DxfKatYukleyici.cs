@@ -263,7 +263,7 @@ public class DxfKatYukleyici
             if (kat.Odalar.Count == 0) local.Add("Kapalı oda sınırı bulunamadı; bu katın geometrisi eksik.");
             local.Add("Katların yatay hizası oda sınırına göre yapıldı; akslarla kontrol edin.");
             kat.IceriAktarimNotlari = local;
-            notes.AddRange(local.Select(n => $"{kat.Ad}: {n}"));
+            notes.AddRange(local.Where(n => n != UnitWarning).Select(n => $"{kat.Ad}: {n}"));
             katlar.Add(kat);
         }
         katlar.Reverse();

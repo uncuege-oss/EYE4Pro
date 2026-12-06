@@ -130,6 +130,7 @@ public sealed partial class ProjectWindowViewModel
             var project = BuildCurrentProject();
             var preserveBackup = PathEquals(path, _backupPreservationPath);
             await _projectFileService.SaveAsync(path, project, preserveBackup);
+            Kst.Acoustics.App.Views.M01ProjectHistory.Remember(path);
             _savedFilePath = path;
             _backupPreservationPath = null;
             PublishSavedSnapshot(project, path);
@@ -193,6 +194,7 @@ public sealed partial class ProjectWindowViewModel
             RoomVolume        = RoomVolume,
             VolumeOrigin      = VolumeOrigin,
             LastResult        = LastResult,
+            AlternateSimulationResult = _alternateResult,
             SimulationSettings = BuildStoredSimulationSettings(),
             PanelKonfigurasyon = ClonePanelConfiguration(PanelKonfigurasyon),
             ImportWarnings    = _project.ImportWarnings.ToArray()

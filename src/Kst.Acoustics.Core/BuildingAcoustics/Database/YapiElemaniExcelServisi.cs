@@ -20,7 +20,7 @@ public static class YapiElemaniExcelServisi
         "R100_3", "R125_3", "R160_3", "R200_3", "R250_3", "R315_3", "R400_3", "R500_3",
         "R630_3", "R800_3", "R1000_3", "R1250_3", "R1600_3", "R2000_3", "R2500_3", "R3150_3",
         "Hafiflik",
-        "YapisalRtSn"
+        "YapisalRtSn", "R50_3", "R63_3", "R80_3"
     ];
 
     public static void ExportToExcel(string filePath, IReadOnlyList<YapiElemani> elemanlar)
@@ -98,6 +98,16 @@ public static class YapiElemaniExcelServisi
                 eleman.Hafiflik = hafiflik;
             // YapisalRtSn kolonu (45): boş ise 0 (varsayılan 0.5s davranışı korunur)
             eleman.YapisalRtSn = GetDouble(row.Cell(45), 0);
+            if (!row.Cell(46).IsEmpty() || !row.Cell(47).IsEmpty() || !row.Cell(48).IsEmpty())
+            {
+                for (int col = 46; col <= 48; col++)
+                {
+                    var cell = row.Cell(col);
+                    if (cell.IsEmpty() || !cell.TryGetValue<double>(out var db) || !double.IsFinite(db))
+                        throw new FormatException($"{ad}: 50, 63 ve 80 Hz beyanı için üç sayısal değer gerekir.");
+                    eleman.RDusukFrekans.Add(db);
+                }
+            }
 
             if (yuzeyKutlesi > 0)
             {
@@ -221,6 +231,9 @@ public static class YapiElemaniExcelServisi
             ws.Cell(row, 28 + i).Value = eleman.RThirdOctave.Count > i ? eleman.RThirdOctave[i] : "";
         ws.Cell(row, 44).Value = eleman.Hafiflik.ToString();
         ws.Cell(row, 45).Value = eleman.YapisalRtSn;
+        if (eleman.RDusukFrekans.Count == 3)
+            for (int i = 0; i < 3; i++)
+                ws.Cell(row, 46 + i).Value = eleman.RDusukFrekans[i];
     }
 
     private static double GetDouble(IXLCell cell, double fallback)

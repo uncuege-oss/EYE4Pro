@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="using:Kst.Acoustics.App.Controls" x:Class="Kst.Acoustics.App.Controls.RoomModePressureView"
+             x:Name="Surface" x:DataType="local:RoomModePressureView">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Background="#0C1624">
+        <WrapPanel Margin="4">
+            <ComboBox x:Name="AxisPicker" SelectedIndex="0" SelectionChanged="OnAxisChanged" AutomationProperties.Name="Basınç görünümü">
+                <ComboBoxItem Content="Oda yüzeyleri"/><ComboBoxItem Content="X kesiti"/>
+                <ComboBoxItem Content="Y kesiti"/><ComboBoxItem Content="Z kesiti"/>
+            </ComboBox>
+            <Button Content="Sığdır" Margin="4,0" Click="OnFit"/>
+        </WrapPanel>
+        <Grid x:Name="SliceBar" Grid.Row="1" IsVisible="False" Margin="6,0" ColumnDefinitions="*,Auto">
+            <Slider x:Name="PositionSlider" Minimum="0" Maximum="1" Value="0.5" SmallChange="0.01"
+                    ValueChanged="OnSliceMoved" AutomationProperties.Name="Kesit konumu"/>
+            <TextBlock Grid.Column="1" x:Name="CoordinateLabel" VerticalAlignment="Center" FontSize="12"/>
+        </Grid>
+        <local:RoomModePressureControl Grid.Row="2" x:Name="Map" Points="{Binding #Surface.Points}" Mode="{Binding #Surface.Mode}"
+                 RoomLengthX="{Binding #Surface.RoomLengthX}" RoomLengthY="{Binding #Surface.RoomLengthY}" RoomLengthZ="{Binding #Surface.RoomLengthZ}"
+                 ToolTip.Tip="Sol tuşla taşıyın, sağ tuşla döndürün. Tekerlek yakınlaştırır."/>
+        <WrapPanel Grid.Row="3" Margin="5,2">
+            <TextBlock Text="● −1 negatif" Foreground="#58A1DC" Margin="0,0,9,0" FontSize="11"/>
+            <TextBlock Text="● 0 düğüm" Foreground="#A5AFB4" Margin="0,0,9,0" FontSize="11"/>
+            <TextBlock Text="● +1 pozitif" Foreground="#E05C5C" FontSize="11"/>
+        </WrapPanel>
+    </Grid>
+</UserControl>

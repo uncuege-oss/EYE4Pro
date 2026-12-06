@@ -35,15 +35,30 @@ public static class RoomVolumeCalculator
     {
         ArgumentNullException.ThrowIfNull(surfaces);
 
+        if (surfaces.Any(s => s.GeneratedPanelId.HasValue))
+            surfaces = surfaces.Where(s => !s.GeneratedPanelId.HasValue).ToArray();
         var metersPerUnit = ProjectScalingService.GetMetersPerUnit(unit);
 
         if (TryBuildOrientedComponents(surfaces, metersPerUnit, out var components))
         {
-            // Bağlantısız kapalı kabuklar birbirinin ters global yönünde olabilir. Her
-            // bağlı bileşenin mutlak hacmini ayrı toplamak, bu bileşenlerin birbirini
-            // sayısal olarak iptal etmesini engeller.
-            var meshVolume = components.Sum(component =>
-                Math.Abs(SignedVolume(component, metersPerUnit)));
+            double meshVolume = 0;
+            var shells = components.Select(faces =>
+            {
+                var points = faces.SelectMany(s => s.Vertices).ToArray();
+                var min = new Point3D(points.Min(p => p.X), points.Min(p => p.Y), points.Min(p => p.Z));
+                var max = new Point3D(points.Max(p => p.X), points.Max(p => p.Y), points.Max(p => p.Z));
+                return (Faces: faces, Min: min, Max: max);
+            }).ToArray();
+            foreach (var shell in shells)
+            {
+                // Separate rooms add, a nested solid subtracts, and an air cavity in that solid adds.
+                var depth = shells.Count(other => !ReferenceEquals(shell.Faces, other.Faces)
+                    && shell.Min.X >= other.Min.X && shell.Min.Y >= other.Min.Y && shell.Min.Z >= other.Min.Z
+                    && shell.Max.X <= other.Max.X && shell.Max.Y <= other.Max.Y && shell.Max.Z <= other.Max.Z
+                    && RoomPointLocator.IsInside(shell.Faces[0].Vertices[0], other.Faces));
+                var magnitude = Math.Abs(SignedVolume(shell.Faces, metersPerUnit));
+                meshVolume += depth % 2 == 0 ? magnitude : -magnitude;
+            }
             if (double.IsFinite(meshVolume) && meshVolume > 1e-6)
                 return new RoomVolumeEstimate(meshVolume, RoomVolumeOrigin.ClosedMesh);
         }
@@ -54,24 +69,22 @@ public static class RoomVolumeCalculator
     private static double SignedVolume(IReadOnlyList<ProjectSurface> surfaces, double metersPerUnit)
     {
         var signedVolume = 0.0;
+        var anchor = surfaces[0].Vertices[0];
         foreach (var surface in surfaces)
         {
             var verts = surface.Vertices;
             if (verts.Count < 3) continue;
 
-            var origin = ScaleVector(verts[0], metersPerUnit);
+            var origin = GeometryMath.ToVector(anchor, verts[0]) * metersPerUnit;
             for (var i = 1; i < verts.Count - 1; i++)
             {
-                var b = ScaleVector(verts[i], metersPerUnit);
-                var c = ScaleVector(verts[i + 1], metersPerUnit);
+                var b = GeometryMath.ToVector(anchor, verts[i]) * metersPerUnit;
+                var c = GeometryMath.ToVector(anchor, verts[i + 1]) * metersPerUnit;
                 signedVolume += GeometryMath.Dot(origin, GeometryMath.Cross(b, c)) / 6.0;
             }
         }
         return signedVolume;
     }
-
-    private static Vector3D ScaleVector(Point3D p, double factor) =>
-        new(p.X * factor, p.Y * factor, p.Z * factor);
 
     private static double BoundingBoxVolume(IReadOnlyList<ProjectSurface> surfaces, double metersPerUnit)
     {
@@ -190,6 +203,26 @@ public static class RoomVolumeCalculator
 
         components = orientedComponents;
         return true;
+    }
+
+    public static IReadOnlyDictionary<int, int> CountOpenEdgesBySurface(IReadOnlyList<ProjectSurface> surfaces, SurfaceImportUnit unit)
+    {
+        var scale = ProjectScalingService.GetMetersPerUnit(unit);
+        var edges = new Dictionary<(Point3D, Point3D), List<int>>();
+        foreach (var face in surfaces.Where(s => !s.GeneratedPanelId.HasValue))
+        {
+            for (int i = 0; i < face.Vertices.Count; i++)
+            {
+                var a = Round(Scale(face.Vertices[i], scale));
+                var b = Round(Scale(face.Vertices[(i + 1) % face.Vertices.Count], scale));
+                if (!IsFinite(a) || !IsFinite(b) || a == b) continue;
+                var edge = ComparePoints(a, b) < 0 ? (a, b) : (b, a);
+                if (!edges.TryGetValue(edge, out var faces)) edges[edge] = faces = [];
+                faces.Add(face.Id);
+            }
+        }
+        return edges.Values.Where(faces => faces.Count != 2).SelectMany(faces => faces.Distinct())
+            .GroupBy(id => id).ToDictionary(g => g.Key, g => g.Count());
     }
 
     private static int ComparePoints(Point3D a, Point3D b)

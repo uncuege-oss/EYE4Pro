@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Globalization;
+using Kst.Acoustics.Core.Bina.Models;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Avalonia;
@@ -24,9 +26,16 @@ public sealed class MimariKatmanSecimWindow : Window
     private readonly ListBox _liste = new();
     private readonly TextBox _ara = new() { PlaceholderText = "Katman ara…" };
     private readonly TextBlock _durum = Label("Önizleme hazırlanıyor…", "#A8C5D9");
+    private readonly TextBlock _kaynakUyarisi = Label("", "#BFA56C");
     private readonly TextBlock _sayac = Label("", "#A8C5D9");
     private readonly Button _uret = Button("Üret", true);
-    private readonly MimariKatmanOnizlemeCanvas _canvas = new();
+    private readonly MimariKatmanOnizlemeCanvas _canvas = new() { OlcekCubuguGoster = true };
+    private readonly TextBlock _olcum = Label("", "#D9CF99");
+    private readonly TextBox _deger = new() { Width = 145, PlaceholderText = "m / çizim birimi" };
+    private readonly Button _cetvel = Button("Cetvel");
+    private readonly Button _uygula = Button("Ölçeği uygula");
+    private BinaKat? _onizleme;
+    private double? _elleOlcek, _mesafe, _gosterilenOlcek;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private int _revision;
     private bool _bulk, _busy, _closed;
@@ -85,7 +94,7 @@ public sealed class MimariKatmanSecimWindow : Window
         hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new Thickness(4, 9, 4, 4); Grid.SetRow(hint, 4); layerPanel.Children.Add(hint);
         body.Children.Add(layerPanel);
 
-        var preview = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        var preview = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto") };
         Grid.SetColumn(preview, 1); body.Children.Add(preview);
         var toolbar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(6, 0, 0, 7) };
         var info = Label("Fare tekerleği: yakınlaştır  ·  Sürükle: kaydır", "#779EBB");
@@ -94,14 +103,39 @@ public sealed class MimariKatmanSecimWindow : Window
         preview.Children.Add(toolbar);
         var border = new Border { BorderBrush = Brush.Parse("#244354"), BorderThickness = new Thickness(1), Child = _canvas };
         Grid.SetRow(border, 1); preview.Children.Add(border);
-        var sourceWarning = Label(cizim.UnitWarning ?? "Katmanları açıp kapatmak kaynak dosyayı değiştirmez.", "#BFA56C");
-        sourceWarning.TextWrapping = TextWrapping.Wrap; sourceWarning.Margin = new Thickness(4, 8);
-        Grid.SetRow(sourceWarning, 2); preview.Children.Add(sourceWarning);
+        _kaynakUyarisi.TextWrapping = TextWrapping.Wrap; _kaynakUyarisi.Margin = new Thickness(4, 8);
+        Grid.SetRow(_kaynakUyarisi, 2); preview.Children.Add(_kaynakUyarisi);
+
+        var olcekPaneli = new StackPanel { Spacing = 3 };
+        var araclar = new WrapPanel { Orientation = Orientation.Horizontal };
+        _cetvel.Click += (_, _) =>
+        {
+            _deger.Text = "";
+            if (_canvas.CetvelEtkin) _canvas.CetveliTemizle();
+            else _canvas.CetveliBaslat();
+        };
+        _canvas.CetvelDegisti += mesafe =>
+        {
+            _mesafe = mesafe;
+            _cetvel.Content = _canvas.CetvelEtkin ? "Cetveli kapat" : "Cetvel";
+            _deger.IsEnabled = !_canvas.CetvelEtkin || mesafe.HasValue;
+            _olcum.Text = mesafe.HasValue ? $"Ölçülen uzunluk {mesafe:G6} m. Düzeltmek için gerçek uzunluğu girin."
+                 : _canvas.IkinciNoktaBekleniyor ? "İkinci noktayı seçin." : _canvas.CetvelEtkin ? "İlk noktayı seçin." : "";
+            _deger.PlaceholderText = mesafe.HasValue ? "Gerçek uzunluk (m)" : "m / çizim birimi";
+        };
+        _uygula.Click += (_, _) => OlcegiUygula();
+        _deger.KeyDown += (_, e) => { if (e.Key == Key.Enter) { OlcegiUygula(); e.Handled = true; } };
+        _deger.TextChanged += (_, _) => DugmeleriGuncelle();
+        var otomatik = Button("Otomatik ölçek");
+        otomatik.Click += (_, _) => OlcekSec(null);
+        araclar.Children.Add(_cetvel); araclar.Children.Add(_deger); araclar.Children.Add(_uygula); araclar.Children.Add(otomatik);
+        olcekPaneli.Children.Add(araclar); olcekPaneli.Children.Add(_olcum);
+        Grid.SetRow(olcekPaneli, 3); preview.Children.Add(olcekPaneli);
 
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(20, 12, 16, 16) };
         _durum.TextWrapping = TextWrapping.Wrap; _durum.VerticalAlignment = VerticalAlignment.Center; footer.Children.Add(_durum);
         var cancel = Button("Vazgeç"); cancel.Click += (_, _) => Close(null); Grid.SetColumn(cancel, 1); footer.Children.Add(cancel);
-        _uret.IsEnabled = false; _uret.MinWidth = 110; _uret.Click += (_, _) => Close(AcikAdlar()); Grid.SetColumn(_uret, 2); footer.Children.Add(_uret);
+        _uret.IsEnabled = false; _uret.MinWidth = 110; _uret.Click += (_, _) => Close(_onizleme); Grid.SetColumn(_uret, 2); footer.Children.Add(_uret);
         Grid.SetRow(footer, 2); root.Children.Add(footer); Content = root;
         _ara.TextChanged += (_, _) => ListeyiSuz();
         _timer.Tick += async (_, _) => { _timer.Stop(); await OnizlemeYenileAsync(); };
@@ -114,6 +148,39 @@ public sealed class MimariKatmanSecimWindow : Window
         Closed += (_, _) => { _closed = true; _timer.Stop(); foreach (var row in _satirlar) row.PropertyChanged -= KatmanDegisti; };
         KeyDown += (_, e) => { if (e.Key == Key.Escape) { Close(null); e.Handled = true; } };
         ListeyiSuz(); SayaciYenile();
+    }
+
+    private void OlcegiUygula()
+    {
+        if (_onizleme is null) return;
+        var metin = _deger.Text?.Trim().Replace(',', '.');
+        if (double.TryParse(metin, NumberStyles.Float, CultureInfo.InvariantCulture, out double giris))
+        {
+            double olcek = _mesafe is double mesafe
+                ? (_elleOlcek ?? _cizim.OtomatikMetreBirim) * giris / mesafe : giris;
+            if (double.IsFinite(olcek) && olcek is >= 1e-12 and <= 1e9)
+            {
+                OlcekSec(olcek);
+                return;
+            }
+        }
+        _olcum.Text = "Geçerli, pozitif bir ölçü girin.";
+    }
+
+    private void OlcekSec(double? olcek)
+    {
+        _elleOlcek = olcek;
+        _deger.Text = "";
+        YenilemePlanla();
+    }
+
+    private void DugmeleriGuncelle()
+    {
+        bool hazir = _onizleme is not null;
+        bool girisVar = !string.IsNullOrWhiteSpace(_deger.Text);
+        _cetvel.IsEnabled = hazir;
+        _uygula.IsEnabled = hazir && girisVar;
+        _uret.IsEnabled = hazir && !girisVar;
     }
 
     private void EkranaYerlestir()
@@ -162,7 +229,13 @@ public sealed class MimariKatmanSecimWindow : Window
     private void YenilemePlanla()
     {
         if (_closed) return;
-        _revision++; SayaciYenile(); _uret.IsEnabled = false;
+        _revision++;
+        _onizleme = null;
+        _canvas.CetveliTemizle();
+        _olcum.Text = "";
+        _deger.Text = "";
+        SayaciYenile();
+        DugmeleriGuncelle();
         _durum.Text = "Önizleme güncelleniyor…";
         _timer.Stop(); _timer.Start();
     }
@@ -173,17 +246,22 @@ public sealed class MimariKatmanSecimWindow : Window
         _busy = true;
         int version = _revision;
         var selected = AcikAdlar();
+        var olcek = _elleOlcek;
         try
         {
-            var snapshot = await Task.Run(() => _cizim.HamKatOlustur(selected));
+            var snapshot = await Task.Run(() => _cizim.HamKatOlustur(selected, olcek));
             if (_closed || version != _revision) return;
+            _kaynakUyarisi.Text = snapshot.UnitWarning ?? $"Otomatik ölçek · 1 çizim birimi = {_cizim.OtomatikMetreBirim:G8} m";
             _canvas.CizimiGoster(snapshot);
+            if (_gosterilenOlcek != olcek) _canvas.Sigdir();
+            _gosterilenOlcek = olcek;
             var detection = snapshot.HamTespitSegmentler.Where(s => double.IsFinite(s.A.X) && double.IsFinite(s.A.Y) &&
                 double.IsFinite(s.B.X) && double.IsFinite(s.B.Y) && (s.A.X != s.B.X || s.A.Y != s.B.Y)).ToList();
             bool hasGeometry = detection.Count > 0 &&
                 detection.Max(s => Math.Max(s.A.X, s.B.X)) - detection.Min(s => Math.Min(s.A.X, s.B.X)) > 1e-6 &&
                 detection.Max(s => Math.Max(s.A.Y, s.B.Y)) - detection.Min(s => Math.Min(s.A.Y, s.B.Y)) > 1e-6;
-            _uret.IsEnabled = hasGeometry;
+            _onizleme = hasGeometry ? snapshot : null;
+            DugmeleriGuncelle();
             _durum.Text = hasGeometry
                 ? $"{snapshot.HamSegmentler.Count:N0} çizgi · {snapshot.HamMetinler.Count:N0} yazı. Hazır olduğunuzda Üret'e basın."
                 : "Açık katmanlarda üretilecek çizgi yok. Duvar ve plan katmanlarını açın.";

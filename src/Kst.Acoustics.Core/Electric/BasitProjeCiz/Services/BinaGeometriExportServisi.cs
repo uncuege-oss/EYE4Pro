@@ -120,21 +120,22 @@ public static class BinaGeometriExportServisi
 
         string hedef = Path.Combine(
             Path.GetDirectoryName(e4p12Yolu) ?? "",
-            Path.GetFileNameWithoutExtension(e4p12Yolu) + ".e4bina.json");
+            Path.GetFileNameWithoutExtension(e4p12Yolu) + ".e4bina");
+        string mevcutYol = !File.Exists(hedef) && File.Exists(hedef + ".json") ? hedef + ".json" : hedef;
 
-        if (File.Exists(hedef))
+        if (File.Exists(mevcutYol))
         {
-            var mevcut = BinaGeometriServisi.Ac(hedef);
+            var mevcut = BinaGeometriServisi.Ac(mevcutYol);
             if (mevcut.KaynakModul == "M12" &&
                 !string.IsNullOrWhiteSpace(mevcut.KaynakArtifactKimligi) &&
                 mevcut.KaynakArtifactKimligi == geo.KaynakArtifactKimligi)
             {
-                proje.BinaGeometriYolu = hedef;
+                proje.BinaGeometriYolu = mevcutYol;
                 proje.BinaGeometriRevizyon = mevcut.GeometriRevizyon;
                 // Yol/revizyon hangi dosyaya aitse gömülü kopya da o dosyanın
                 // içeriği olmalı; M50'de yapılmış güncellemeler korunur.
                 proje.BinaGeometriKopya = mevcut;
-                return $"Mevcut bina geometrisi bağlandı: {Path.GetFileName(hedef)} (Rev. {mevcut.GeometriRevizyon}).";
+                return $"Mevcut bina geometrisi bağlandı: {Path.GetFileName(mevcutYol)} (Rev. {mevcut.GeometriRevizyon}).";
             }
 
             // Kaynak kimliği uyuşmuyorsa başka projeye ait yan dosyayı koru.
@@ -160,7 +161,7 @@ public static class BinaGeometriExportServisi
     {
         var dizin = Path.GetDirectoryName(hedef) ?? "";
         var dosyaAdi = Path.GetFileName(hedef);
-        const string sonEk = ".e4bina.json";
+        const string sonEk = ".e4bina";
         var kok = dosyaAdi.EndsWith(sonEk, StringComparison.OrdinalIgnoreCase)
             ? dosyaAdi[..^sonEk.Length]
             : Path.GetFileNameWithoutExtension(dosyaAdi);

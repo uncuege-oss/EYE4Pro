@@ -54,6 +54,7 @@ public static class MekanKlonServisi
             Sinif             = m.Sinif,
             Alan              = m.Alan,
             Yukseklik         = m.Yukseklik,
+            TabanKotuOverrideM = m.TabanKotuOverrideM,
             Poligon           = m.Poligon.Select(p => new Point2D(p.X, p.Y)).ToList(),
             RT60              = m.RT60,
             KaynakDerecesi    = m.KaynakDerecesi,
@@ -104,6 +105,7 @@ public static class MekanKlonServisi
         Genislik = a.Genislik,
         Yukseklik = a.Yukseklik,
         EsikYuksekligiM = a.EsikYuksekligiM,
+        EsikYuksekligiBelirtildi = a.EsikYuksekligiBelirtildi,
         YapiElemani = a.YapiElemani,
     };
 
@@ -114,6 +116,7 @@ public static class MekanKlonServisi
         Tip = m.Tip,
         DneDb = m.DneDb,
         DneThirdOctave = new List<double>(m.DneThirdOctave),
+        DneDusukFrekans = new List<double>(m.DneDusukFrekans),
     };
 
     private static Junction Klonla(Junction j) => new()

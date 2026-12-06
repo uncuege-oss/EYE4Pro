@@ -380,7 +380,7 @@ public static class EK2SiniflandirmaServisi
     private static bool ContainsAny(string metin, params string[] anahtarlar) =>
         anahtarlar.Any(metin.Contains);
 
-    private static string Normalize(string? text)
+    internal static string Normalize(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return "";
         return text

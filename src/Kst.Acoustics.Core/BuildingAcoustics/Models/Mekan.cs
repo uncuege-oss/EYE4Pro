@@ -67,7 +67,7 @@ public class Mekan : INotifyPropertyChanged
 
     /// M2 — Kullanım tipi metninden 4 ana akustik sınıfa eşleme.
     /// Aynı zamanda MekanKullanimiHelper.Parse ile tutarlı olmalı.
-    private static MekanSinifi TureteMekanSinifi(string kullanim)
+    internal static MekanSinifi TureteMekanSinifi(string kullanim)
     {
         var tip = MekanKullanimiHelper.Parse(kullanim);
         return tip switch
@@ -178,6 +178,7 @@ public class Mekan : INotifyPropertyChanged
     }
 
     public double Hacim => Alan * Yukseklik; // m3
+    public double? TabanKotuOverrideM { get; set; }
 
     /// UX — Düşey birleşim toplam hacmi. Bu mekan bir birleşime dahilse,
     /// birleşimdeki TÜM üyelerin Hacim toplamı. Hiçbir birleşime dahil değilse null.

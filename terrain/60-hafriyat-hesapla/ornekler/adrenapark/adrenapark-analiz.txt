@@ -1,0 +1,32 @@
+ADRENAPARK — MEVCUT ARAZİ KOT OKUMA VE YÜZEY ÖZETİ
+
+Kaynak: C:\Users\Mehmet UNCU\Desktop\Adrenapark\021026ADRENAPARK (3).DWG
+İşleme tarihi: 5 Kasım 2026
+Kaynak dosya değiştirilmeden AutoCAD ile geçici DXF kopyasına dönüştürüldü.
+DWG/DXF çizim birimi: metre (INSUNITS=Meters); ölçek 1 birim = 1 m.
+
+MEVCUT ARAZİ İÇİN SEÇİLEN KATMANLAR
+EĞRI_100M, EĞRI_10M, EĞRI_1M, EĞRI_25M, EĞRI_2M, EĞRI_5M, EĞRI_ARA
+
+Yapı, tesisat, terasman ve NKOT katmanları mevcut zemin yüzeyine alınmadı.
+*_MKOT yazı etiketleri de alınmadı: konturların geometrik Elevation değerleri yeterli.
+
+OKUNAN GEOMETRİ
+6.074 kotlu kontur; 77.286 kontur köşesi.
+Kotu çözülemeyen kontur: 0.
+En düşük kot: 969,00 m. En yüksek kot: 1.015,00 m. Kot farkı: 46,00 m.
+Kot kaynağı: Polyline2D düzlem kotu (Elevation).
+
+ÜRETİLEN TIN
+77.515 düğüm; 155.000 üçgen.
+Üçgenlerin yatay izdüşüm alanı: 497.838,681 m².
+Bu alan veri noktalarının dışbükey zarfıdır; tapu/parsel veya hafriyat sınırı değildir.
+Yüzey ara noktalarda Delaunay doğrusal interpolasyonuyla oluşturulmuştur.
+Gerçek mevcut arazi artifact'ı adrenapark-mevcut.e4arazi.json dosyasıdır.
+Kontur köşeleri adrenapark-kotlar.csv dosyasındadır (metre; nokta ondalık ayırıcı).
+
+TASARIM İÇİN DURUM
+Bu dosyada ölçülen mevcut yüzey korunur; hedef kot veya hafriyat sınırı varsayılmamıştır.
+Hafriyat Hesapla'da bu dosya açılıp platform sınırı ve hedef kot tanımlanabilir.
+Yarma-dolgu hesabı seçilen tasarım bölgesi üzerinden yapılmalıdır.
+Kaynak DWG, seçilen katmanlar ve birim bilgisi dosyanın Kaynak alanında korunur.

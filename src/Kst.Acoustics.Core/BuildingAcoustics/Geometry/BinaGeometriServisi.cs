@@ -25,6 +25,7 @@ public class BinaGeometriServisi
 
         foreach (var kat in proje.Katlar.AsEnumerable().Reverse())
         {
+            tabanZ = kat.TabanKotuM ?? tabanZ;
             if (sadeceBuKatNo.HasValue && kat.KatNo != sadeceBuKatNo.Value)
             {
                 tabanZ += kat.KatYuksekligi;
@@ -35,6 +36,7 @@ public class BinaGeometriServisi
 
             foreach (var mekan in kat.Mekanlar)
             {
+                var mekanTabani = mekan.TabanKotuOverrideM ?? tabanZ;
                 if (mekan.Poligon.Count >= 3)
                 {
                     // UX — Isı haritası: mekanın Doseme/Tavan kategorisini en zayıf bölme marjına göre belirle.
@@ -52,7 +54,7 @@ public class BinaGeometriServisi
                             currentId++,
                             $"{mekan.Ad} Döşeme",
                             dosemeKat,
-                            mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, tabanZ)).ToList()));
+                            mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, mekanTabani)).ToList()));
                     }
 
                     if (!DosemeAcikMi(proje, kat, mekan, asagiBak: false))
@@ -61,7 +63,7 @@ public class BinaGeometriServisi
                             currentId++,
                             $"{mekan.Ad} Tavan",
                             tavanKat,
-                            mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, tabanZ + mekan.Yukseklik)).ToList()));
+                            mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, mekanTabani + mekan.Yukseklik)).ToList()));
                     }
                 }
 
@@ -92,7 +94,7 @@ public class BinaGeometriServisi
                     // B4 — CSG duvar panelleri (pencere/kapı boşlukları çıkarılmış) + açıklık yüzeyleri
                     var tumYuzeyler = ekstruzyon.Mekani3DyeCevir(
                         new Mekan { Bolmeler = new System.Collections.ObjectModel.ObservableCollection<Bolme> { bolme }, Poligon = new List<Point2D>(), Yukseklik = mekan.Yukseklik },
-                        tabanZ, off);
+                        mekanTabani, off);
 
                     foreach (var y in tumYuzeyler)
                     {

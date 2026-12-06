@@ -1,290 +1,559 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using MathNet.Numerics.LinearAlgebra;
 
 namespace Kst.Acoustics.Core.SoundInsulation;
 
 public static class SoundInsulationCalculator
 {
-    private const double C0 = 343.0; // Speed of sound in air (m/s)
-    private const double Rho0 = 1.21; // Density of air (kg/m3)
-
-    // Fiziksel üst sınır: sonlu eleman boyutu, kenar/sızıntı yolları ve laboratuvar ölçüm
-    // tabanı nedeniyle gerçek bir bina elemanı bandı bu değeri pratikte aşmaz. Ampirik
-    // modelin yüksek frekansta sınırsız büyümesine karşı güvenlik ağı.
-    private const double MaxRealisticTl = 85.0; // dB
-
-    // Coincidence çukurundan kütle kanununa toparlanmanın tamamlandığı bant genişliği (oktav).
+    private const double C0 = 343.0;
+    private const double Rho0 = 1.21;
+    private const double MaxRealisticTl = 85.0;
     private const double CoincidenceRecoveryOctaves = 0.75;
-
-    // Coincidence çukurunun pratik üst sınırı (en derin). Sonsuz panelde çok düşük sönümlü
-    // malzemeler (cam η≈0.002, çelik η≈0.0001) için formül -20..-35 dB verir; gerçek 1/3
-    // oktav ölçümlerinde çukur 10-15 dB ile sınırlıdır (sonlu boyut, kenar sönümü).
     private const double MaxCoincidenceDipDb = -15.0;
+    private static readonly int[] HybridTmmBands = SoundInsulationConstants.ThirdOctaveBands
+        .Where(frequency => frequency < 700).ToArray();
 
-    public static CompositeResult CalculateComposite(List<CompositeElement> elements)
+    public static CompositeResult CalculateComposite(List<CompositeElement> elements) =>
+        CalculateComposite(elements, null);
+
+    public static CompositeResult CalculateComposite(List<CompositeElement> elements,
+        IReadOnlyList<IReadOnlyDictionary<int, double>>? spectra)
     {
-        var totalArea = elements.Sum(e => e.Area);
-        var compositeTl = new Dictionary<int, double>();
-        
-        // Calculate each part separately
-        var partResults = elements.Select(e => new { e.Area, Result = Calculate(e.Assembly) }).ToList();
+        if (spectra is not null && elements.Count != spectra.Count)
+            throw new ArgumentException("Bileşen ve bant eğrisi sayıları eşleşmiyor.", nameof(spectra));
 
-        foreach (var f in SoundInsulationConstants.ThirdOctaveBands)
+        var totalArea = elements.Sum(e => e.Area);
+        var bands = new Dictionary<int, double>();
+        var contributions = new Dictionary<int, double[]>();
+        var warnings = new List<string>();
+        if (elements.Count == 0)
+            warnings.Add("Kompozit hesap için en az bir bileşen gerekir.");
+        for (int i = 0; i < elements.Count; i++)
         {
-            double totalTauS = 0;
-            foreach (var part in partResults)
+            if (!double.IsFinite(elements[i].Area) || elements[i].Area <= 0)
+                warnings.Add($"{i + 1}. bileşen ({elements[i].Assembly.Name}) için alan sonlu ve pozitif olmalıdır.");
+        }
+        if (!double.IsFinite(totalArea))
+            warnings.Add("Toplam alan hesaplanamadı.");
+        var resolved = new List<CompositeElement>(elements.Count);
+        var canRate = true;
+        if (warnings.Count == 0)
+        {
+            var curves = new IReadOnlyDictionary<int, double>[elements.Count];
+            for (int i = 0; i < elements.Count; i++)
             {
-                if (part.Result.TransmissionLossValues.TryGetValue(f, out double tl))
+                var element = elements[i];
+                if (element.MeasuredSpectrum is { } measured)
+                    curves[i] = measured;
+                else
                 {
-                    double tau = Math.Pow(10, -tl / 10.0);
-                    totalTauS += tau * part.Area;
+                    var computed = element.ComputedResult ?? Calculate(element.Assembly);
+                    if (spectra is not null && !ReferenceEquals(spectra[i], computed.TransmissionLossValues))
+                    {
+                        var supplied = new Dictionary<int, double>(spectra[i]);
+                        computed = computed with { TransmissionLossValues = supplied,
+                            RwRating = computed.RwRating is { IsEligible: true } ? RwRatingCalculator.Calculate(supplied) : computed.RwRating };
+                    }
+                    element = element with { ComputedResult = computed };
+                    curves[i] = computed.TransmissionLossValues;
+                    var label = $"{i + 1}. bileşen ({element.Assembly.Name})";
+                    warnings.AddRange(computed.Warnings.Select(warning => $"{label} · {warning}"));
+                    if (computed.IsPreview || computed.RwRating is null or { IsEligible: false })
+                    {
+                        canRate = false;
+                        warnings.Add($"{label} tek sayı derecelendirmesine uygun olmadığı için kompozit Rw, STC ve OITC verilemez.");
+                    }
                 }
+                resolved.Add(element);
             }
-            
-            double avgTau = totalArea > 0 ? totalTauS / totalArea : 1.0;
-            compositeTl[f] = -10 * Math.Log10(Math.Max(avgTau, 1e-12));
+            var missing = new List<int>();
+            foreach (int frequency in SoundInsulationConstants.ThirdOctaveBands)
+            {
+                var losses = curves.Select(s => s.TryGetValue(frequency, out var value) ? value : double.NaN).ToArray();
+                if (losses.Any(value => !double.IsFinite(value) || value < 0))
+                {
+                    missing.Add(frequency);
+                    continue;
+                }
+
+                // Aynı ağırlıklı ortalama, yüksek kayıplarda üstel alt taşmayı önlemek için ölçeklenir.
+                var minLoss = losses.Min();
+                var powers = losses.Select((loss, i) => Math.Exp(
+                    Math.Log(elements[i].Area) - Math.Log(totalArea) - (loss - minLoss) * Math.Log(10) / 10)).ToArray();
+                var power = powers.Sum();
+                if (!double.IsFinite(power) || power <= 0)
+                {
+                    missing.Add(frequency);
+                    continue;
+                }
+                bands[frequency] = Math.Max(0, minLoss - 10 * Math.Log10(power));
+                contributions[frequency] = powers.Select(value => value / power).ToArray();
+            }
+            if (missing.Count > 0)
+                warnings.Add($"En az bir bileşende geçerli değer bulunmayan bantlar ({string.Join(", ", missing)} Hz) hesaplanamadı.");
         }
 
-        var rating = RwRatingCalculator.Calculate(compositeTl);
-        return new CompositeResult(elements, compositeTl, rating, totalArea);
+        var rating = canRate ? RwRatingCalculator.Calculate(bands) : new RwRatingResult(0, 0, 0, []) { IsEligible = false };
+        return new CompositeResult(resolved.Count == 0 ? [.. elements] : resolved, bands, rating,
+            double.IsFinite(totalArea) && totalArea > 0 ? totalArea : 0)
+        {
+            Warnings = warnings,
+            ContributionShares = contributions
+        };
     }
 
-    public static SoundInsulationResult Calculate(WallAssembly assembly)
+    public static SoundInsulationResult Calculate(WallAssembly assembly, bool preview = false,
+        CancellationToken cancellationToken = default) =>
+        CalculateWithOverlay(assembly, false, preview, cancellationToken).Result;
+
+    public static (SoundInsulationResult Result, SoundInsulationResult? Overlay) CalculateWithOverlay(
+        WallAssembly assembly, bool overlay, bool preview = false, CancellationToken cancellationToken = default)
     {
-        var tlValues = new Dictionary<int, double>();
-        var warnings = new List<string>();
-        var criticalFreqs = new Dictionary<string, double>();
-        double mainMamResonance = 0;
+        ArgumentNullException.ThrowIfNull(assembly);
+        cancellationToken.ThrowIfCancellationRequested();
+        assembly = assembly.Snapshot();
+        var errors = Validate(assembly);
+        if (errors.Count > 0)
+            return (new SoundInsulationResult(assembly, [], errors, ReliabilityScore: 0) { IsPreview = preview }, null);
 
+        var leaves = GroupLeaves(assembly);
+        var resonances = GetResonanceFrequencies(leaves);
+        var critical = GetCriticalFrequencies(leaves);
+        var empiricalCapped = new List<int>();
+        var empirical = assembly.Method != CalculationMethod.TMM
+            ? CalculateEmpiricalBands(assembly, leaves, resonances, preview, empiricalCapped, cancellationToken)
+            : null;
+        var limitedBands = new List<int>();
+        Dictionary<int, double>? tmm = null;
+        if (assembly.Method == CalculationMethod.Hybrid && !overlay)
+            tmm = TransferMatrixCalculator.CalculateBands(assembly, HybridTmmBands, preview, cancellationToken, out limitedBands);
+        else if (assembly.Method == CalculationMethod.TMM || overlay)
+            tmm = TransferMatrixCalculator.Calculate(assembly, preview, cancellationToken, out limitedBands);
+        if (tmm is not null)
+        {
+            foreach (var frequency in tmm.Where(pair => !double.IsFinite(pair.Value) || pair.Value < 0)
+                .Select(pair => pair.Key).ToArray())
+                tmm.Remove(frequency);
+        }
+        var bands = assembly.Method switch
+        {
+            CalculationMethod.TMM => tmm!,
+            CalculationMethod.Hybrid => BlendBands(tmm!, empirical!),
+            _ => empirical!
+        };
+
+        SoundInsulationResult MakeResult(WallAssembly design, Dictionary<int, double> values)
+        {
+            var warnings = new List<string>();
+            var quality = new List<string>();
+            double score = 100;
+            void Deduct(int amount, string reason)
+            {
+                score -= amount;
+                quality.Add($"−{amount} · {reason}");
+            }
+            if (design.Method == CalculationMethod.TMM) Deduct(10, "TMM model varsayımları");
+            if (design.Method == CalculationMethod.Hybrid) Deduct(5, "Hibrit model varsayımları");
+            bool isGlazing = GlazingReference.IsGlassAssembly(design);
+            var reference = isGlazing ? GlazingReference.Match(design) : null;
+            if (isGlazing)
+            {
+                warnings.Add("Cam eğrisi model tahminidir. Panel boyutu, çevre mesnetleri, sızdırmazlık ve montaj sönümü tanımlanmadı.");
+                Deduct(10, "Cam panel boyutu ve montaj kayıpları doğrulanmadı");
+            }
+            if (preview)
+                warnings.Add("Önizleme eğrisi. Tek sayı değerlendirmesi için tam hesabı çalıştırın.");
+            if (leaves.Count == 0)
+            {
+                warnings.Add("Masif yaprak bulunmuyor. Eğri yalnız gözenekli malzeme örneğini gösterir.");
+                Deduct(45, "Masif yaprak yok");
+            }
+            if (leaves.Count > 2)
+            {
+                warnings.Add(design.Method == CalculationMethod.TMM
+                    ? "Üç veya daha fazla yaprak (Triple Leaf). Gösterilen rezonanslar eşdeğer kütle ve hava yayı modelinden hesaplanır."
+                    : "Üç veya daha fazla yaprak (Triple Leaf). Ampirik bölüm iç yaprağın kütlesini ve hava yaylarını kullanır. İç yaprağın eğilme rijitliği ile sönümü frekans eğrisine girmez. İç levha malzemesi karşılaştırmaları için tam TMM seçin.");
+                Deduct(design.Method == CalculationMethod.TMM ? 5 : 20, "Çok yapraklı sistem yaklaşımı");
+            }
+            if (HasBridge(design))
+            {
+                if (design.Method == CalculationMethod.TMM)
+                {
+                    warnings.Add("TMM mekanik köprü iletimini hesaplamaz. Bağlantı ve dikme aralığı bu eğriye etki etmez.");
+                    Deduct(10, "Mekanik köprü TMM dışında");
+                }
+                else if (design.Method == CalculationMethod.Hybrid)
+                {
+                    warnings.Add("Mekanik köprüleme 300 Hz'e kadar uygulanmaz. 300–700 Hz arasında ampirik katkıyla artar ve 700 Hz'den itibaren tam uygulanır.");
+                    Deduct(5, "Mekanik köprü kısmi bant kapsamında");
+                }
+            }
+            else if (!string.Equals(design.ConnectionType, "None", StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add(leaves.Count < 2 ? "Mekanik köprüleme için en az iki ayrı yaprak gerekir."
+                    : "Dikme aralığı sıfır olduğu için mekanik köprüleme kapalı.");
+            }
+            if (design.Method == CalculationMethod.Hybrid)
+                warnings.Add("Hibrit yöntem 300 Hz'e kadar TMM, 700 Hz'den itibaren ampirik hesap kullanır.");
+            var limited = limitedBands.Where(f => design.Method == CalculationMethod.TMM ||
+                (design.Method == CalculationMethod.Hybrid && f < 700)).ToArray();
+            if (limited.Length > 0)
+            {
+                warnings.Add($"TMM örnekleme üst sınırına ulaşılan bantlar: {string.Join(", ", limited)} Hz. Dar rezonanslarda sayısal belirsizlik artabilir.");
+                Deduct(5, "TMM örnekleme sınırı");
+            }
+            var tmmLimits = (tmm ?? []).Where(pair => pair.Value >= TransferMatrixCalculator.MaximumReportedLoss &&
+                (design.Method == CalculationMethod.TMM || design.Method == CalculationMethod.Hybrid && pair.Key < 700))
+                .Select(pair => pair.Key).ToArray();
+            var empiricalLimits = empiricalCapped.Where(f => design.Method == CalculationMethod.Empirical ||
+                design.Method == CalculationMethod.Hybrid && f > 300).ToArray();
+            if (tmmLimits.Length > 0)
+                warnings.Add($"TMM raporlama sınırı {TransferMatrixCalculator.MaximumReportedLoss:F0} dB: {string.Join(", ", tmmLimits)} Hz.");
+            if (empiricalLimits.Length > 0)
+                warnings.Add($"Ampirik raporlama sınırı {MaxRealisticTl:F0} dB: {string.Join(", ", empiricalLimits)} Hz.");
+            var capped = empiricalLimits.Concat(tmmLimits).Distinct().Order().ToArray();
+            if (capped.Length > 0)
+            {
+                warnings.Add("İşaretli bantlar raporlama sınırında. Tek sayı değerleri sınırlandırılmış eğriye dayanır.");
+                Deduct(5, "Raporlama sınırına ulaşan bantlar");
+            }
+            if (design.Method != CalculationMethod.TMM &&
+                (design.Layers.TakeWhile(layer => layer.IsAirGap).Any(layer => layer.HasPorousFill) ||
+                 design.Layers.Reverse().TakeWhile(layer => layer.IsAirGap).Any(layer => layer.HasPorousFill)))
+                warnings.Add("Yaprakların dışındaki gözenekli kaplamalar ampirik kavite hesabına dahil edilmez.");
+            if (design.Method != CalculationMethod.Empirical &&
+                leaves.Any(leaf => leaf.Parts.Count > 1))
+            {
+                warnings.Add("Bitişik elastik katılar TMM'de izotrop ve tam bağlı kabul edilir.");
+                if (leaves.Any(leaf => leaf.Parts.Count > 1 && leaf.Parts.Any(part => part.Layer.Material.YoungModulus == 0)))
+                    warnings.Add("Elastik modülü eksik bitişik katmanda kayma aktarımı yaklaşık temsil edilir.");
+            }
+            var missing = SoundInsulationConstants.ThirdOctaveBands.Where(f => !values.ContainsKey(f)).ToArray();
+            if (missing.Length > 0)
+            {
+                warnings.Add($"Sayısal yakınsama veya pasiflik sınırı nedeniyle şu bantlar hesaplanamadı: {string.Join(", ", missing)} Hz.");
+                Deduct(25, "Eksik frekans bantları");
+            }
+            var countedSources = new HashSet<(string Id, string Source, string Reference, string Reliability)>();
+            var missingElastic = new HashSet<string>();
+            var missingFlow = new HashSet<string>();
+            var missingLengths = new HashSet<string>();
+            for (int i = 0; i < design.Layers.Count; i++)
+            {
+                var layer = design.Layers[i];
+                var material = layer.Material;
+                if (layer.IsAirGap && !layer.HasPorousFill) continue;
+                string identity = string.IsNullOrWhiteSpace(material.Id) ? material.Name : material.Id;
+                if (countedSources.Add((identity, material.Source, material.Reference, material.Reliability)))
+                {
+                    if (string.Equals(material.Source, "Estimated", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(material.Source, "Tahmini", StringComparison.OrdinalIgnoreCase))
+                        Deduct(5, $"{material.Name} · tahmini kaynak");
+                    if (string.Equals(material.Reliability, "Düşük", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(material.Reliability, "Low", StringComparison.OrdinalIgnoreCase))
+                        Deduct(8, $"{material.Name} · düşük veri güvenilirliği");
+                    else if (string.Equals(material.Reliability, "Orta", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(material.Reliability, "Medium", StringComparison.OrdinalIgnoreCase))
+                        Deduct(3, $"{material.Name} · orta veri güvenilirliği");
+                }
+                if (!layer.IsAirGap && material.YoungModulus == 0 && missingElastic.Add(identity))
+                {
+                    Deduct(8, $"{material.Name} · eksik elastik modül");
+                    warnings.Add($"{i + 1}. katman ({material.Name}): elastik modül eksik. Kütle yaklaşımı kullanıldı.");
+                }
+                if (!layer.HasPorousFill)
+                    continue;
+                if (material.FlowResistivity == 0 && missingFlow.Add(identity))
+                {
+                    Deduct(12, $"{material.Name} · eksik akış özdirenci");
+                    warnings.Add($"{i + 1}. katman ({material.Name}): akış özdirenci eksik. Varsayılan 1.000 Pa·s/m² kullanıldı.");
+                }
+                if (design.Method != CalculationMethod.Empirical &&
+                    (material.ViscousLengthUm == 0 || material.ThermalLengthUm == 0) && missingLengths.Add(identity))
+                {
+                    Deduct(3, $"{material.Name} · tahmini JCA uzunluğu");
+                    warnings.Add($"{i + 1}. katman ({material.Name}): eksik JCA karakteristik uzunlukları tahmin edildi.");
+                }
+            }
+            var rating = preview || leaves.Count == 0 ? null : RwRatingCalculator.Calculate(values);
+            var glazingAssessment = (Mismatch: false, Status: string.Empty);
+            if (isGlazing)
+            {
+                glazingAssessment = preview
+                    ? (false, "Cam önizlemesi. Referans karşılaştırması için tam hesap gerekir.")
+                    : reference?.Assess(values, rating) ?? (false, "Bu cam düzeni için eşleşen ürün referansı yok. Model tahmini montaj ve ürün ölçümüyle doğrulanmalıdır.");
+                if (glazingAssessment.Mismatch)
+                {
+                    warnings.Add(glazingAssessment.Status);
+                    Deduct(20, "Cam modelinin yayımlı referanstan bant veya derece sapması");
+                }
+            }
+            return new SoundInsulationResult(design, values, warnings, resonances.FirstOrDefault(), critical,
+                rating, Math.Max(0, score))
+            {
+                IsPreview = preview, IsGlazing = isGlazing, GlazingReference = reference,
+                GlazingValidity = glazingAssessment.Status, HasGlazingReferenceMismatch = glazingAssessment.Mismatch,
+                CappedBands = capped, QualityFactors = quality,
+                ResonanceFrequencies = resonances
+            };
+        }
+
+        var result = MakeResult(assembly, bands);
+        var overlaid = overlay && assembly.Method != CalculationMethod.TMM
+            ? MakeResult(assembly with { Method = CalculationMethod.TMM }, tmm!)
+            : null;
+        return (result, overlaid);
+    }
+
+    private static List<string> Validate(WallAssembly assembly)
+    {
+        var errors = new List<string>();
         if (assembly.Layers.Count == 0)
+            errors.Add("Sistemde katman bulunamadı.");
+        if (!Enum.IsDefined(assembly.Method))
+            errors.Add("Hesap yöntemi geçersiz.");
+        if (!double.IsFinite(assembly.StudSpacing) || assembly.StudSpacing < 0)
+            errors.Add("Dikme aralığı negatif veya sonlu olmayan bir değer olamaz.");
+        else if (HasBridge(assembly) && assembly.Method != CalculationMethod.TMM &&
+                 (assembly.StudSpacing < 0.2 || assembly.StudSpacing > 1.2))
+            errors.Add("Mekanik köprü modeli için dikme aralığı 200–1.200 mm olmalıdır. 0 mm bağlantıyı kapatır.");
+        if (!new[] { "None", "Direct", "ResilientChannel", "Clips" }.Contains(
+            assembly.ConnectionType, StringComparer.OrdinalIgnoreCase))
+            errors.Add("Bağlantı türü geçersiz.");
+        if (assembly.Layers.Count > 0 && assembly.Layers.All(layer => layer.IsAirGap) &&
+            !(assembly.Method == CalculationMethod.TMM && assembly.Layers.Any(layer => layer.HasPorousFill)))
+            errors.Add("Sistemde masif (kütleli) katman bulunamadı.");
+        for (int i = 0; i < assembly.Layers.Count; i++)
         {
-            warnings.Add("Sistemde katman bulunamadı.");
-            return new SoundInsulationResult(assembly, tlValues, warnings);
+            var layer = assembly.Layers[i];
+            var m = layer.Material;
+            var label = $"{i + 1}. katman ({m?.Name})";
+            if (m is null || !double.IsFinite(layer.Thickness) || layer.Thickness <= 0)
+            {
+                errors.Add($"{label}: malzeme ve pozitif, sonlu kalınlık gerekir.");
+                continue;
+            }
+            if (layer.HasPorousFill && !layer.IsAirGap)
+                errors.Add($"{label}: gözenekli dolgu bir boşluk katmanı olmalıdır.");
+            if (!double.IsFinite(layer.SurfaceMass) || m.Density < 0)
+                errors.Add($"{label}: yoğunluk ve katman kütlesi sonlu olmalıdır.");
+            if (!layer.IsAirGap && (!(m.Density > 0) ||
+                !double.IsFinite(m.YoungModulus) || m.YoungModulus < 0 ||
+                !double.IsFinite(m.PoissonRatio) || m.PoissonRatio <= -1 || m.PoissonRatio >= 0.5 ||
+                !double.IsFinite(m.LossFactor) || m.LossFactor < 0))
+                errors.Add($"{label}: yoğunluk veya elastik özellikler geçersiz.");
+            if (layer.HasPorousFill && (!double.IsFinite(m.FlowResistivity) || m.FlowResistivity < 0 ||
+                !(m.Porosity > 0 && m.Porosity <= 1) || !double.IsFinite(m.Tortuosity) || m.Tortuosity < 1 ||
+                !double.IsFinite(m.ViscousLengthUm) || m.ViscousLengthUm < 0 ||
+                !double.IsFinite(m.ThermalLengthUm) || m.ThermalLengthUm < 0))
+                errors.Add($"{label}: gözenekli malzeme parametreleri geçersiz.");
         }
+        if (!double.IsFinite(assembly.TotalThickness))
+            errors.Add("Toplam kalınlık sonlu olmalıdır.");
+        return errors;
+    }
 
-        // ── Hesap yöntemi yönlendirmesi (TMM / Hybrid / Empirical) ────────────
-        if (assembly.Method == CalculationMethod.TMM)
+    private static Dictionary<int, double> BlendBands(Dictionary<int, double> tmm, Dictionary<int, double> empirical)
+    {
+        var merged = new Dictionary<int, double>();
+        foreach (int frequency in SoundInsulationConstants.ThirdOctaveBands)
         {
-            return CalculateTmm(assembly);
+            if (frequency <= 300)
+            {
+                if (tmm.TryGetValue(frequency, out var value)) merged[frequency] = value;
+            }
+            else if (frequency >= 700)
+            {
+                if (empirical.TryGetValue(frequency, out var value)) merged[frequency] = value;
+            }
+            else if (tmm.TryGetValue(frequency, out var low) && empirical.TryGetValue(frequency, out var high))
+            {
+                double t = (frequency - 300) / 400.0;
+                double weight = t * t * (3 - 2 * t);
+                merged[frequency] = (1 - weight) * low + weight * high;
+            }
         }
-        if (assembly.Method == CalculationMethod.Hybrid)
-        {
-            return CalculateHybrid(assembly);
-        }
+        return merged;
+    }
 
-        if (!assembly.Layers.Any(l => !l.IsAirGap))
-        {
-            warnings.Add("Sistemde masif (kütleli) katman bulunamadı. Yalnızca dolgu/boşluk katmanları ses yalıtımı sağlamaz.");
-        }
+    private sealed record Leaf(List<(SoundInsulationLayer Layer, int Index)> Parts, double CavityAfter, double FillAfter,
+        double FillEffectAfter)
+    {
+        public double Mass { get; } = Parts.Sum(part => part.Layer.SurfaceMass);
+        public (double Rigidity, double LossFactor) Bending { get; } = BondedBending(Parts);
+        public double CriticalFrequency => Bending.Rigidity > 0
+            ? C0 * C0 / (2 * Math.PI) * Math.Sqrt(Mass / Bending.Rigidity) : 0;
+    }
 
-        // Identify and group layers by gaps
-        var leafGroups = new List<List<SoundInsulationLayer>>();
-        var gaps = new List<SoundInsulationLayer>();
-        
-        var currentGroup = new List<SoundInsulationLayer>();
-        foreach (var layer in assembly.Layers)
+    // Unit-width cylindrical bending, isotropic perfectly bonded layers.
+    // Extensional-stiffness neutral axis, then the parallel-axis integral of E/(1-nu²).
+    private static (double Rigidity, double LossFactor) BondedBending(List<(SoundInsulationLayer Layer, int Index)> parts)
+    {
+        double z = 0, area = 0, firstMoment = 0;
+        foreach (var (layer, _) in parts)
         {
+            var m = layer.Material;
+            double axial = m.YoungModulus / (1 - m.PoissonRatio * m.PoissonRatio) * layer.Thickness;
+            firstMoment += axial * (z + layer.Thickness / 2);
+            area += axial;
+            z += layer.Thickness;
+        }
+        if (area <= 0) return (0, 0);
+        double neutralAxis = firstMoment / area, rigidity = 0, lossRigidity = 0;
+        z = 0;
+        foreach (var (layer, _) in parts)
+        {
+            var m = layer.Material;
+            double t = layer.Thickness, offset = z + t / 2 - neutralAxis;
+            double bending = m.YoungModulus / (1 - m.PoissonRatio * m.PoissonRatio) * t * (t * t / 12 + offset * offset);
+            rigidity += bending;
+            lossRigidity += m.LossFactor * bending;
+            z += t;
+        }
+        return (rigidity, lossRigidity / rigidity);
+    }
+
+    private static List<Leaf> GroupLeaves(WallAssembly assembly)
+    {
+        var leaves = new List<Leaf>();
+        List<(SoundInsulationLayer Layer, int Index)> parts = [];
+        double depth = 0, filled = 0, effect = 0;
+        for (int i = 0; i < assembly.Layers.Count; i++)
+        {
+            var layer = assembly.Layers[i];
             if (layer.IsAirGap)
             {
-                if (currentGroup.Count > 0) leafGroups.Add(currentGroup);
-                currentGroup = new List<SoundInsulationLayer>();
-                gaps.Add(layer);
+                if (parts.Count == 0) continue;
+                depth += layer.Thickness;
+                if (layer.HasPorousFill)
+                {
+                    filled += layer.Thickness;
+                    var material = layer.Material;
+                    var flow = Math.Max(material.FlowResistivity, 1000.0);
+                    var factor = Math.Sqrt(material.Porosity / material.Tortuosity);
+                    effect += layer.Thickness * Math.Clamp((1.5 + 2 * Math.Log10(flow / 5000)) * factor, 0, 6);
+                }
+                continue;
+            }
+
+            if (depth > 0)
+            {
+                leaves.Add(new Leaf(parts, depth, filled, effect));
+                parts = [];
+                depth = filled = effect = 0;
+            }
+            if (parts.Count > 0 && SameSolid(parts[^1].Layer.Material, layer.Material))
+            {
+                var last = parts[^1];
+                parts[^1] = (last.Layer with { Thickness = last.Layer.Thickness + layer.Thickness }, last.Index);
             }
             else
-            {
-                currentGroup.Add(layer);
-            }
+                parts.Add((layer, i + 1));
         }
-        if (currentGroup.Count > 0) leafGroups.Add(currentGroup);
-
-        // Analysis of findings
-        if (leafGroups.Count == 1)
-        {
-            // Single Wall
-            var layers = leafGroups[0];
-            foreach (var f in SoundInsulationConstants.ThirdOctaveBands)
-            {
-                tlValues[f] = Math.Min(MaxRealisticTl, CalculateLeafGroupTL(layers, f));
-            }
-            
-            // Add critical frequencies for report
-            for (int i = 0; i < layers.Count; i++)
-            {
-                var l = layers[i];
-                var fc = l.Material.EstimateCriticalFrequency(l.Thickness);
-                if (fc > 0) 
-                {
-                    string key = layers.Count > 1 ? $"{i + 1}. {l.Material.Name}" : l.Material.Name;
-                    criticalFreqs[key] = fc;
-                }
-            }
-        }
-        else if (leafGroups.Count == 2)
-        {
-            // Double Wall (Standard)
-            var m1Layers = leafGroups[0];
-            var m2Layers = leafGroups[1];
-            var gap = gaps[0];
-            
-            double m1 = m1Layers.Sum(l => l.SurfaceMass);
-            double m2 = m2Layers.Sum(l => l.SurfaceMass);
-            mainMamResonance = CalculateMAMResonance(m1, m2, gap.Thickness);
-
-            foreach (var f in SoundInsulationConstants.ThirdOctaveBands)
-            {
-                tlValues[f] = Math.Min(MaxRealisticTl, CalculateDoubleLayerTL(assembly, m1Layers, m2Layers, gap, f, mainMamResonance));
-            }
-        }
-        else
-        {
-            // Triple Leaf or more (Warning and Approximation)
-            warnings.Add("Üç veya daha fazla yapraklı sistemler (Triple Leaf) tespit edildi. Bu sistemlerde rezonans etkileri daha karmaşıktır; sonuçlar kütle kanunu sınırlarına yaklaşabilir.");
-            
-            // Simplified: calculate as double wall using first and last groups, then apply Triple Leaf penalty
-            var first = leafGroups.First();
-            var last = leafGroups.Last();
-            var totalGap = gaps.Sum(g => g.Thickness);
-            var m1 = first.Sum(l => l.SurfaceMass);
-            var m2 = last.Sum(l => l.SurfaceMass);
-            mainMamResonance = CalculateMAMResonance(m1, m2, totalGap);
-
-            // Tüm boşlukları temsil eden sentetik tek boşluk: kalınlık = toplam boşluk.
-            // ESKİ TUTARSIZLIK: f0 totalGap ile, ama CalculateDoubleLayerTL'ye gaps[0] geçiliyordu
-            // (kavite d'si, f_l ve fillBonus tek boşluğa göre). Artık ikisi de totalGap kullanır.
-            // Poröz dolgu bilgisi varsa dolgulu boşluğu temsilci alır.
-            var representativeGap = (gaps.FirstOrDefault(g => g.HasPorousFill) ?? gaps[0])
-                with { Thickness = totalGap };
-
-            foreach (var f in SoundInsulationConstants.ThirdOctaveBands)
-            {
-                double baseTl = CalculateDoubleLayerTL(assembly, first, last, representativeGap, f, mainMamResonance);
-                // Triple leaf effect: often 5-10 dB worse at low-mid frequencies than same mass in double leaf
-                tlValues[f] = Math.Min(MaxRealisticTl, Math.Max(CalculateMassLaw(assembly.TotalSurfaceMass, f), baseTl - 6.0));
-            }
-        }
-
-        var rwRating = RwRatingCalculator.Calculate(tlValues);
-
-        // Calculate Reliability Score
-        double score = 100;
-        if (leafGroups.Count > 2) score -= 20; // Triple leaf is approximate
-        if (warnings.Any(w => w.Contains("masif"))) score -= 50;
-        foreach (var l in assembly.Layers)
-        {
-            if (l.Material is not null && string.Equals(l.Material.Source, "Estimated", StringComparison.OrdinalIgnoreCase))
-                score -= 5;
-        }
-
-        return new SoundInsulationResult(assembly, tlValues, warnings, mainMamResonance, criticalFreqs, rwRating, Math.Max(0, score));
+        if (parts.Count > 0)
+            leaves.Add(new Leaf(parts, 0, 0, 0));
+        return leaves;
     }
 
-    // ── TMM yolu ──────────────────────────────────────────────────────────
-    private static SoundInsulationResult CalculateTmm(WallAssembly assembly)
+    internal static bool SameSolid(SoundInsulationMaterial a, SoundInsulationMaterial b) =>
+        a.Density == b.Density && a.YoungModulus == b.YoungModulus &&
+        a.PoissonRatio == b.PoissonRatio && a.LossFactor == b.LossFactor;
+
+    private static double[] GetResonanceFrequencies(List<Leaf> leaves)
     {
-        var warnings = new List<string>();
-        var criticalFreqs = new Dictionary<string, double>();
-
-        var tl = TransferMatrixCalculator.Calculate(assembly);
-
-        // Bilgilendirici: kritik frekanslar (TL'i değiştirmez, raporlama için)
-        foreach (var layer in assembly.Layers.Where(l => !l.IsAirGap))
+        int count = leaves.Count - 1;
+        if (count < 1)
+            return [];
+        if (count == 1)
         {
-            var fc = layer.Material.EstimateCriticalFrequency(layer.Thickness);
-            if (fc > 0)
-                criticalFreqs[$"{layer.Material.Name} (TMM)"] = fc;
+            double frequency = Math.Sqrt(Rho0 * C0 * C0 / leaves[0].CavityAfter *
+                (1 / leaves[0].Mass + 1 / leaves[1].Mass)) / (2 * Math.PI);
+            return double.IsFinite(frequency) && frequency > 0 ? [frequency] : [];
         }
 
-        // Çift cidar için MAM bilgi notu
-        double mam = 0;
-        var leafGroups = GroupLeaves(assembly, out var gaps);
-        if (leafGroups.Count == 2)
+        // B Bᵀ: her satır bir hava yayının kütle-normalize bağlantısıdır.
+        // Rijit öteleme modu dışarıda kalır; pozitif özdeğerler açısal frekansın karesidir.
+        var springs = leaves.Take(count).Select(leaf => Rho0 * C0 * C0 / leaf.CavityAfter).ToArray();
+        var matrix = Matrix<double>.Build.Dense(count, count);
+        for (int i = 0; i < count; i++)
         {
-            double m1 = leafGroups[0].Sum(l => l.SurfaceMass);
-            double m2 = leafGroups[1].Sum(l => l.SurfaceMass);
-            mam = CalculateMAMResonance(m1, m2, gaps[0].Thickness);
+            matrix[i, i] = springs[i] * (1 / leaves[i].Mass + 1 / leaves[i + 1].Mass);
+            if (i + 1 < count)
+                matrix[i, i + 1] = matrix[i + 1, i] =
+                    -Math.Sqrt(springs[i] * springs[i + 1]) / leaves[i + 1].Mass;
         }
+        if (matrix.Enumerate().Any(value => !double.IsFinite(value)))
+            return [];
+        return matrix.Evd(Symmetricity.Symmetric).EigenValues
+            .Where(value => value.Real > 0 && double.IsFinite(value.Real))
+            .Select(value => Math.Sqrt(value.Real) / (2 * Math.PI)).Order().ToArray();
+    }
 
-        if (assembly.StudSpacing > 0 && !string.Equals(assembly.ConnectionType, "None", StringComparison.OrdinalIgnoreCase))
-            warnings.Add("TMM modunda mekanik köprüleme yalnız sınırlı yansıtılır; bağlantı etkisi sonradan empirical eklemeyle uygulanır.");
-
-        var rw = RwRatingCalculator.Calculate(tl);
-
-        double score = 90; // TMM doğru parametrelerle daha iyi; default 90
-        foreach (var l in assembly.Layers)
+    private static Dictionary<string, double> GetCriticalFrequencies(List<Leaf> leaves)
+    {
+        var result = new Dictionary<string, double>();
+        for (int i = 0; i < leaves.Count; i++)
         {
-            if (l.Material is null) continue;
-            if (l.HasPorousFill && l.Material.FlowResistivity <= 0)
+            var leaf = leaves[i];
+            var frequency = leaf.CriticalFrequency;
+            if (double.IsFinite(frequency) && frequency > 0)
             {
-                score -= 15;
-                warnings.Add($"Poröz katman '{l.Material.Name}' için akış direnci (σ) tanımlanmamış; TMM tahmini doğruluğu düşer.");
+                string label = leaf.Parts.Count == 1 ? leaf.Parts[0].Layer.Material.Name : "tam bağlı bileşik levha";
+                result.Add($"{i + 1}. yaprak · {label}", frequency);
             }
-            if (string.Equals(l.Material.Source, "Estimated", StringComparison.OrdinalIgnoreCase))
-                score -= 5;
         }
-
-        return new SoundInsulationResult(assembly, tl, warnings, mam, criticalFreqs, rw, Math.Max(0, score));
+        return result;
     }
 
-    // ── Hybrid yolu (düşük freq TMM, yüksek freq empirical, geçişte interp) ──
-    private static SoundInsulationResult CalculateHybrid(WallAssembly assembly)
+    private static Dictionary<int, double> CalculateEmpiricalBands(WallAssembly assembly, List<Leaf> leaves,
+        IReadOnlyList<double> resonances, bool preview, List<int> capped, CancellationToken cancellationToken)
     {
-        var empirical = Calculate(assembly with { Method = CalculationMethod.Empirical });
-        var tmm = TransferMatrixCalculator.Calculate(assembly);
-
-        const int crossoverHz = 500;
-        const int bandWidthHz = 200;
-
-        var merged = new Dictionary<int, double>();
-        foreach (var f in SoundInsulationConstants.ThirdOctaveBands)
+        var result = new Dictionary<int, double>();
+        if (leaves.Count == 0)
+            return result;
+        var totalMass = leaves.Sum(leaf => leaf.Mass);
+        var depth = leaves.Sum(leaf => leaf.CavityAfter);
+        var fillFraction = depth > 0 ? leaves.Sum(leaf => leaf.FillAfter) / depth : 0;
+        var fillEffect = depth > 0 ? leaves.Sum(leaf => leaf.FillEffectAfter) / depth : 0;
+        double PointLoss(double frequency) => leaves.Count == 1
+            ? CalculateLeafGroupTL(leaves[0], frequency)
+            : CalculateMultiLeafTL(assembly, leaves, frequency, totalMass, depth, fillFraction, fillEffect, resonances);
+        foreach (int frequency in SoundInsulationConstants.ThirdOctaveBands)
         {
-            double tlTmm = tmm.TryGetValue(f, out var v1) ? v1 : 0;
-            double tlEmp = empirical.TransmissionLossValues.TryGetValue(f, out var v2) ? v2 : 0;
-
-            // Yumuşak smoothstep ağırlığı: <300 Hz tam TMM, >700 Hz tam empirical
-            double low = crossoverHz - bandWidthHz;
-            double high = crossoverHz + bandWidthHz;
-            double t = Math.Clamp((f - low) / (double)(high - low), 0, 1);
-            double w = t * t * (3 - 2 * t); // smoothstep
-            merged[f] = (1 - w) * tlTmm + w * tlEmp;
-        }
-
-        var warnings = new List<string>(empirical.Warnings)
-        {
-            "Hybrid mod: ≤300 Hz TMM, ≥700 Hz empirical, ara bantta yumuşak geçiş uygulandı.",
-        };
-        var rw = RwRatingCalculator.Calculate(merged);
-        return new SoundInsulationResult(
-            assembly, merged, warnings,
-            empirical.MassAirMassResonance,
-            empirical.CriticalFrequencies,
-            rw,
-            (empirical.ReliabilityScore + 90) / 2);
-    }
-
-    private static List<List<SoundInsulationLayer>> GroupLeaves(
-        WallAssembly assembly, out List<SoundInsulationLayer> gaps)
-    {
-        var groups = new List<List<SoundInsulationLayer>>();
-        gaps = new List<SoundInsulationLayer>();
-        var current = new List<SoundInsulationLayer>();
-        foreach (var layer in assembly.Layers)
-        {
-            if (layer.IsAirGap)
+            cancellationToken.ThrowIfCancellationRequested();
+            double loss = preview ? PointLoss(frequency) : AverageEmpiricalBand(frequency, PointLoss);
+            if (double.IsFinite(loss) && loss >= 0)
             {
-                if (current.Count > 0) groups.Add(current);
-                current = new List<SoundInsulationLayer>();
-                gaps.Add(layer);
+                if (loss >= MaxRealisticTl) capped.Add(frequency);
+                result.Add(frequency, Math.Min(MaxRealisticTl, loss));
             }
-            else current.Add(layer);
         }
-        if (current.Count > 0) groups.Add(current);
-        return groups;
+        return result;
     }
 
-    private static double CalculateSingleLayerTL(SoundInsulationLayer layer, double f, double fc)
+    private static double AverageEmpiricalBand(int frequency, Func<double, double> pointLoss)
     {
-        double massTL = CalculateMassLaw(layer.SurfaceMass, f);
+        var (lower, upper) = SoundInsulationConstants.ThirdOctaveEdges(frequency);
+        // Smooth plate and resonance functions are inexpensive. Composite Simpson averages transmitted power.
+        const int intervals = 32;
+        double sum = 0;
+        for (int i = 0; i <= intervals; i++)
+        {
+            double loss = pointLoss(lower + (upper - lower) * i / intervals);
+            if (!double.IsFinite(loss) || loss < 0) return double.NaN;
+            int weight = i == 0 || i == intervals ? 1 : i % 2 == 0 ? 2 : 4;
+            sum += weight * Math.Pow(10, -loss / 10);
+        }
+        return Math.Max(0, -10 * Math.Log10(sum / (3 * intervals)));
+    }
+
+    private static double CalculateLeafGroupTL(Leaf leaf, double f)
+    {
+        double massTL = CalculateMassLaw(leaf.Mass, f);
+        double fc = leaf.CriticalFrequency;
 
         // Kritik frekans yoksa (elastik veri yok / poröz katman) saf kütle kanunu.
         if (fc <= 0 || f < fc * 0.5)
@@ -293,7 +562,7 @@ public static class SoundInsulationCalculator
         }
 
         // Coincidence çukur derinliği (Bies & Hansen): R(fc) ≈ R_mass + 10·log10(η) + 5, negatif.
-        double eta = Math.Clamp(layer.Material.LossFactor, 1e-4, 0.5);
+        double eta = Math.Clamp(leaf.Bending.LossFactor, 1e-4, 0.5);
         double dipDepth = Math.Max(MaxCoincidenceDipDb, 10 * Math.Log10(eta) + 5.0);
 
         if (f < fc)
@@ -322,122 +591,47 @@ public static class SoundInsulationCalculator
         return Math.Max(0, 20 * Math.Log10(ms * f) - 47);
     }
 
-    private static double CalculateMAMResonance(double m1, double m2, double d)
+    private static double CalculateMultiLeafTL(WallAssembly assembly, List<Leaf> leaves, double f,
+        double totalMass, double depth, double fillFraction, double fillEffect, IReadOnlyList<double> resonances)
     {
-        if (m1 <= 0 || m2 <= 0 || d <= 0) return 0;
-        // f0 = 60 * sqrt( (m1 + m2) / (d * m1 * m2) ) where d is in meters
-        return 60.0 * Math.Sqrt((m1 + m2) / (d * m1 * m2));
+        var first = leaves[0];
+        var last = leaves[^1];
+        double effectiveFrequency = Math.Min(f, C0 / (2 * Math.PI * depth));
+        double fillBonus = resonances.Count > 0
+            ? fillEffect * Math.Clamp(Math.Log2(f / resonances[0]), 0, 2) / 2 : 0;
+        double cavityGain = 20 * Math.Log10(Math.Max(effectiveFrequency * depth, 1e-9)) - 19;
+        double outerLoss = CalculateLeafGroupTL(first, f) + CalculateLeafGroupTL(last, f);
+        double baseline = Math.Max(CalculateMassLaw(totalMass, f), outerLoss + cavityGain + fillBonus - (leaves.Count > 2 ? 6 : 0));
+
+        // Ayrı rezonanslar ortak düşük frekans yaklaşımında Gauss çentikleriyle temsil edilir.
+        var dip = resonances.Sum(mode =>
+        {
+            var octaves = Math.Log2(f / mode);
+            return (12 - 5 * fillFraction) * Math.Exp(-octaves * octaves / (2 * 0.30 * 0.30));
+        });
+        double idealLoss = Math.Max(0, baseline - dip);
+        if (!HasBridge(assembly))
+            return idealLoss;
+
+        double bridgeLoss = CalculateBridgeTL(assembly, first.Mass, last.Mass, f);
+        double totalTau = Math.Pow(10, -idealLoss / 10) + Math.Pow(10, -bridgeLoss / 10);
+        return totalTau > 1 + 1e-12 ? double.NaN : Math.Max(0, -10 * Math.Log10(totalTau));
     }
 
-    private static double CalculateDoubleLayerTL(
-        WallAssembly assembly,
-        IReadOnlyList<SoundInsulationLayer> m1Layers,
-        IReadOnlyList<SoundInsulationLayer> m2Layers,
-        SoundInsulationLayer? gapLayer,
-        double f,
-        double f0)
-    {
-        double m1 = m1Layers.Sum(l => l.SurfaceMass);
-        double m2 = m2Layers.Sum(l => l.SurfaceMass);
-        double d = gapLayer?.Thickness ?? 0.01;
-        double r1 = CalculateLeafGroupTL(m1Layers, f);
-        double r2 = CalculateLeafGroupTL(m2Layers, f);
-        double rSum = CalculateMassLaw(m1 + m2, f);
-
-        // Ayrıştırılmış kavite yükselişi (Sharp, SI sabit -19; codex §9).
-        // Sınırlayıcı frekans f_l = c/(2π·d): boşluk derinliği akustik dalga boyu mertebesine
-        // ulaşınca kavite katkısı doygunlaşır (§A — eski f_l'siz model 186 dB üretiyordu).
-        var fillBonus = CalculatePorousFillBonus(gapLayer, f, f0);
-        double fLimit = C0 / (2.0 * Math.PI * Math.Max(d, 1e-3));
-        double fEff = Math.Min(f, fLimit);
-        double rCavity = r1 + r2 + 20.0 * Math.Log10(Math.Max(fEff * d, 1e-9)) - 19.0 + fillBonus;
-
-        // Taban: f0 altında yapraklar birlikte hareket eder (toplam kütle kanunu); f0 üstünde
-        // ayrıştırılmış kavite yükselişi baskındır.
-        double baseline = Math.Max(rSum, rCavity);
-
-        // Dar mass-air-mass rezonans çentiği: log-frekansta Gauss, f0'da en derin, ±~1/3 oktavda
-        // toparlanır. ESKİ HATA: f0·0.7..f0·1.4 arası DÜZ ceza, rezonans bandının kenarlarını da
-        // (örn. f0=120 iken 100 ve 160 Hz) cezalandırıp ayrıştırılmış ideali gerçek-dışı düşük
-        // tutuyordu → RC/Clips ile Direct arasındaki fark kapanıyordu. Poröz dolgu çentiği
-        // söndürür (sığ); boş hava boşluğunda derin.
-        double rIdeal = baseline;
-        if (f0 > 0)
-        {
-            double dipDepth = (gapLayer?.HasPorousFill ?? false) ? 7.0 : 12.0;
-            double oct = Math.Log2(f / f0);
-            const double sigma = 0.30; // ~1/3 oktav yarı-genişlik
-            double notch = dipDepth * Math.Exp(-(oct * oct) / (2.0 * sigma * sigma));
-            rIdeal = Math.Max(5, baseline - notch);
-        }
-
-        // Apply bridging effect
-        if (assembly.StudSpacing > 0 && !string.Equals(assembly.ConnectionType, "None", StringComparison.OrdinalIgnoreCase))
-        {
-            double rBridge = CalculateBridgeTL(assembly, m1, m2, f);
-            // Combine paths: tau_tot = tau_ideal + tau_bridge
-            return -10 * Math.Log10(Math.Pow(10, -rIdeal / 10.0) + Math.Pow(10, -rBridge / 10.0));
-        }
-
-        return rIdeal;
-    }
-
-    private static double CalculateLeafGroupTL(IReadOnlyList<SoundInsulationLayer> layers, double f)
-    {
-        if (layers.Count == 0) return 0;
-        if (layers.Count == 1)
-        {
-            var layer = layers[0];
-            var fc = layer.Material.EstimateCriticalFrequency(layer.Thickness);
-            return CalculateSingleLayerTL(layer, f, fc);
-        }
-
-        var totalMass = layers.Sum(l => l.SurfaceMass);
-        var tl = CalculateMassLaw(totalMass, f);
-        foreach (var layer in layers)
-        {
-            var fc = layer.Material.EstimateCriticalFrequency(layer.Thickness);
-            if (fc > 0 && f >= fc * 0.8 && f <= fc * 1.2)
-            {
-                var dip = Math.Clamp(10 * Math.Log10(Math.Max(layer.Material.LossFactor, 1e-6)) + 5, -25, 0);
-                tl += dip / layers.Count;
-            }
-        }
-        return Math.Max(5, tl);
-    }
-
-    private static double CalculatePorousFillBonus(SoundInsulationLayer? gapLayer, double f, double f0)
-    {
-        if (gapLayer is null || !gapLayer.HasPorousFill || f <= f0) return 0;
-
-        var flow = Math.Max(gapLayer.Material.FlowResistivity, 1000.0);
-        var porosity = Math.Clamp(gapLayer.Material.Porosity, 0.1, 1.0);
-        var tortuosity = Math.Clamp(gapLayer.Material.Tortuosity, 1.0, 5.0);
-        var flowBonus = 1.5 + (2.0 * Math.Log10(flow / 5000.0));
-        var materialFactor = Math.Sqrt(porosity / tortuosity);
-        var freqFactor = Math.Clamp(Math.Log2(f / f0), 0.0, 2.0) / 2.0;
-
-        return Math.Clamp(flowBonus * materialFactor * freqFactor, 0.0, 6.0);
-    }
+    private static bool HasBridge(WallAssembly assembly) => assembly.Layers.Count > 2 && assembly.IsDoubleWall &&
+        assembly.StudSpacing > 0 && !string.Equals(assembly.ConnectionType, "None", StringComparison.OrdinalIgnoreCase);
 
     private static double CalculateBridgeTL(WallAssembly assembly, double m1, double m2, double f)
     {
-        // Yapı-kaynaklı (köprü) iletim platosu: dikmeler üstünden by-pass yolu. Yaprakların
-        // kütle kanunu mertebesinde, bağlantı tipi platoyu yukarı kaydırır (ayrıştırma arttıkça).
-        // ESKİ KALİBRASYON: Direct=-5 platoyu çok düşük tutuyordu → ince çelik-stud duvar
-        // (MAM-sınırlı, ideal ~39) yanlışlıkla Rw 28'e çöküyordu. Çelik stud gerçekte bu tip
-        // duvarı yalnız birkaç dB düşürür; köprü esas yüksek-frekans platosunu sınırlar.
         double baseBridge = 20 * Math.Log10(f * (m1 + m2)) - 50;
-        var spacingFactor = assembly.StudSpacing > 0
-            ? 10.0 * Math.Log10(0.6 / Math.Clamp(assembly.StudSpacing, 0.2, 1.2))
-            : 0.0;
-
-        double offset = assembly.ConnectionType switch
+        // Birim genişlikteki eş köprülerin sayısı 1/aralık ile değişir.
+        double spacingFactor = 10 * Math.Log10(assembly.StudSpacing / 0.6);
+        double offset = assembly.ConnectionType.ToUpperInvariant() switch
         {
-            "Direct" => 6.0,             // çelik stud doğrudan vidalı (tipik baz durum)
-            "ResilientChannel" => 16.0,  // esnek profil ile yarı ayrıştırma
-            "Clips" => 24.0,             // akustik klips / bağımsız karkas
-            _ => 0.0
+            "DIRECT" => 6,
+            "RESILIENTCHANNEL" => 16,
+            "CLIPS" => 24,
+            _ => 0
         };
         return baseBridge + offset + spacingFactor;
     }

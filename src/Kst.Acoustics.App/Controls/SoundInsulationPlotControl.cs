@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Kst.Acoustics.Core.SoundInsulation;
 
@@ -10,10 +12,35 @@ namespace Kst.Acoustics.App.Controls;
 
 public sealed class SoundInsulationPlotControl : Control
 {
-    private const double PadL = 50, PadR = 20, PadT = 20, PadB = 40;
+    private const double Left = 48, Right = 16, Top = 24, Bottom = 31;
+    private static readonly IBrush BackgroundBrush = new SolidColorBrush(Color.Parse("#111923"));
+    private static readonly IBrush MutedBrush = new SolidColorBrush(Color.Parse("#ABBFD1"));
+    private static readonly IPen GridPen = new Pen(new SolidColorBrush(Color.Parse("#2A3A4B")));
+    private static readonly IPen MainPen = new Pen(new SolidColorBrush(Color.Parse("#66DEED")), 2);
+    private static readonly IPen FacadePen = new Pen(new SolidColorBrush(Color.Parse("#D6A2FF")), 2, DashStyle.Dash);
+    private static readonly IPen GlassPen = new Pen(new SolidColorBrush(Color.Parse("#F6C987")), 2, DashStyle.DashDot);
+    private static readonly IPen OverlayPen = new Pen(new SolidColorBrush(Color.Parse("#79D9A2")), 1.5, DashStyle.Dash);
+    private static readonly IPen ReferencePen = new Pen(new SolidColorBrush(Color.Parse("#FFCC77")), 1, DashStyle.Dash);
+    private static readonly IPen CriticalPen = new Pen(new SolidColorBrush(Color.Parse("#ED8D88")), 1, DashStyle.Dot);
+    private static readonly IPen ResonancePen = new Pen(new SolidColorBrush(Color.Parse("#FFAD83")), 1, DashStyle.Dash);
+    private static readonly IPen[] ComparisonPens =
+        [new Pen(new SolidColorBrush(Color.Parse("#9AABFF")), 1.6), new Pen(new SolidColorBrush(Color.Parse("#F5A2D3")), 1.6)];
+    private static readonly int[] ReferenceBands =
+        [100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150];
+    private static readonly int[] ReferenceOffsets = [-19, -16, -13, -10, -7, -4, -1, 0, 1, 2, 3, 4, 4, 4, 4, 4];
+    private int? _hoverFrequency;
 
     public static readonly StyledProperty<SoundInsulationResult?> ResultProperty =
         AvaloniaProperty.Register<SoundInsulationPlotControl, SoundInsulationResult?>(nameof(Result));
+    public static readonly StyledProperty<CompositeResult?> FacadeProperty =
+        AvaloniaProperty.Register<SoundInsulationPlotControl, CompositeResult?>(nameof(Facade));
+    public CompositeResult? Facade { get => GetValue(FacadeProperty); set => SetValue(FacadeProperty, value); }
+    public static readonly StyledProperty<int?> WorstFacadeBandProperty =
+        AvaloniaProperty.Register<SoundInsulationPlotControl, int?>(nameof(WorstFacadeBand));
+    public int? WorstFacadeBand { get => GetValue(WorstFacadeBandProperty); set => SetValue(WorstFacadeBandProperty, value); }
+    public static readonly StyledProperty<bool> ShowGlassReferenceProperty =
+        AvaloniaProperty.Register<SoundInsulationPlotControl, bool>(nameof(ShowGlassReference));
+    public bool ShowGlassReference { get => GetValue(ShowGlassReferenceProperty); set => SetValue(ShowGlassReferenceProperty, value); }
 
     public static readonly StyledProperty<SoundInsulationResult?> OverlayResultProperty =
         AvaloniaProperty.Register<SoundInsulationPlotControl, SoundInsulationResult?>(nameof(OverlayResult));
@@ -21,10 +48,11 @@ public sealed class SoundInsulationPlotControl : Control
     public static readonly StyledProperty<string> OverlayLabelProperty =
         AvaloniaProperty.Register<SoundInsulationPlotControl, string>(nameof(OverlayLabel), "TMM");
 
-    static SoundInsulationPlotControl()
-    {
-        AffectsRender<SoundInsulationPlotControl>(ResultProperty, OverlayResultProperty, OverlayLabelProperty);
-    }
+    public static readonly StyledProperty<IReadOnlyList<SoundInsulationResult>?> ComparisonResultsProperty =
+        AvaloniaProperty.Register<SoundInsulationPlotControl, IReadOnlyList<SoundInsulationResult>?>(nameof(ComparisonResults));
+
+    static SoundInsulationPlotControl() => AffectsRender<SoundInsulationPlotControl>(
+        ResultProperty, OverlayResultProperty, OverlayLabelProperty, ComparisonResultsProperty, FacadeProperty, WorstFacadeBandProperty, ShowGlassReferenceProperty);
 
     public SoundInsulationResult? Result
     {
@@ -44,178 +72,207 @@ public sealed class SoundInsulationPlotControl : Control
         set => SetValue(OverlayLabelProperty, value);
     }
 
+    public IReadOnlyList<SoundInsulationResult>? ComparisonResults
+    {
+        get => GetValue(ComparisonResultsProperty);
+        set => SetValue(ComparisonResultsProperty, value);
+    }
+
     public override void Render(DrawingContext ctx)
     {
-        var w = Bounds.Width;
-        var h = Bounds.Height;
-        if (w < 100 || h < 100) return;
+        double width = Bounds.Width - Left - Right;
+        double height = Bounds.Height - Top - Bottom;
+        ctx.FillRectangle(BackgroundBrush, new Rect(Bounds.Size));
+        if (width < 45 || height < 50)
+            return;
 
-        // Background
-        ctx.FillRectangle(new SolidColorBrush(Color.Parse("#111111")), new Rect(0, 0, w, h));
-
-        var plotW = w - PadL - PadR;
-        var plotH = h - PadT - PadB;
-
-        var result = Result;
-        if (result == null || result.TransmissionLossValues.Count == 0)
+        var comparisons = ComparisonResults?.Take(ComparisonPens.Length).ToArray() ?? [];
+        var calibrated = ShowGlassReference ? Result?.GlazingReference?.CalibratedThirdOctaveBands : null;
+        var levels = new[] { Result, OverlayResult }.OfType<SoundInsulationResult>()
+            .Concat(comparisons).SelectMany(result => result.TransmissionLossValues.Values)
+            .Concat(Facade?.TransmissionLossValues.Values.AsEnumerable() ?? [])
+            .Concat(calibrated?.Values ?? [])
+            .Where(double.IsFinite).ToArray();
+        double max = levels.Length > 0 ? Math.Max(40, Math.Ceiling(levels.Max() / 10) * 10) : 80;
+        double min = levels.Length > 0 ? Math.Min(0, Math.Floor(levels.Min() / 10) * 10) : 0;
+        if (Result?.RwRating is { IsValid: true } rating)
+            max = Math.Max(max, Math.Ceiling((rating.Rw + 4.0) / 10) * 10);
+        double step = Math.Max(10, Math.Ceiling((max - min) / 70) * 10);
+        for (double value = min; value <= max; value += step)
         {
-            DrawAxes(ctx, plotW, plotH, 0, 80);
+            double y = Y(value, height, min, max);
+            ctx.DrawLine(GridPen, new Point(Left, y), new Point(Left + width, y));
+            DrawLabel(ctx, value.ToString("0", CultureInfo.CurrentCulture), new Point(Left - 6, y - 7), MutedBrush, true);
+        }
+
+        var ticks = width < 220 ? new[] { 125, 500, 2000 } : new[] { 125, 250, 500, 1000, 2000, 4000 };
+        foreach (int frequency in ticks)
+        {
+            double x = X(frequency, width);
+            ctx.DrawLine(GridPen, new Point(x, Top), new Point(x, Top + height));
+            DrawLabel(ctx, frequency >= 1000 ? $"{frequency / 1000}k" : frequency.ToString(), new Point(x - 8, Top + height + 4), MutedBrush);
+        }
+
+        var caption = _hoverFrequency is { } selectedBand && Result?.TransmissionLossValues.TryGetValue(selectedBand, out double loss) == true
+            ? $"{selectedBand} Hz · {loss:F1} dB" : "Ana duvar R (dB)";
+        DrawLabel(ctx, caption, new Point(8, 4), MutedBrush);
+        DrawLabel(ctx, "Hz", new Point(Left + width - 10, Top + height + 4), MutedBrush);
+        if (levels.Length == 0)
+        {
+            DrawLabel(ctx, "Bant sonucu bekleniyor", new Point(Left + 4, Top + 10), MutedBrush);
             return;
         }
 
-        var tlData = result.TransmissionLossValues;
-        double maxTl = Math.Max(80, tlData.Values.Max() + 10);
-        DrawAxes(ctx, plotW, plotH, 0, maxTl);
-
-        // Draw TL Curve
-        var bands = SoundInsulationConstants.ThirdOctaveBands;
-        var points = new List<Point>();
-        for (int i = 0; i < bands.Count; i++)
+        using (ctx.PushClip(new Rect(Left, Top, width, height)))
         {
-            if (tlData.TryGetValue(bands[i], out double tl))
+            if (Result is { } primary)
             {
-                double x = XForFrequency(bands[i], plotW);
-                double y = PadT + plotH - (tl / maxTl) * plotH;
-                points.Add(new Point(x, Math.Clamp(y, PadT, PadT + plotH)));
-            }
-        }
-
-        if (points.Count > 1)
-        {
-            var pen = new Pen(new SolidColorBrush(Color.Parse("#00FFFF")), 2);
-            for (int i = 0; i < points.Count - 1; i++)
-                ctx.DrawLine(pen, points[i], points[i + 1]);
-
-            // Draw points
-            var dotBrush = new SolidColorBrush(Color.Parse("#00FFFF"));
-            foreach (var p in points)
-                ctx.DrawEllipse(dotBrush, null, p, 3, 3);
-        }
-
-        // Overlay seri (TMM karşılaştırma)
-        var overlay = OverlayResult;
-        if (overlay != null && overlay.TransmissionLossValues.Count > 0)
-        {
-            var olPoints = new List<Point>();
-            for (int i = 0; i < bands.Count; i++)
-            {
-                if (overlay.TransmissionLossValues.TryGetValue(bands[i], out double tl))
+                DrawCurve(ctx, primary.TransmissionLossValues, MainPen, width, height, min, max);
+                foreach (int band in primary.CappedBands)
+                    if (primary.TransmissionLossValues.TryGetValue(band, out var capped))
+                        ctx.DrawEllipse(ReferencePen.Brush, null, new Point(X(band, width), Y(capped, height, min, max)), 3.0, 3.0);
+                if (primary.RwRating is { IsValid: true } rw)
                 {
-                    double x = XForFrequency(bands[i], plotW);
-                    double y = PadT + plotH - (tl / maxTl) * plotH;
-                    olPoints.Add(new Point(x, Math.Clamp(y, PadT, PadT + plotH)));
+                    var contour = ReferenceBands.Select((frequency, i) => (frequency, loss: (double)rw.Rw + ReferenceOffsets[i]))
+                        .ToDictionary(band => band.frequency, band => band.loss);
+                    DrawCurve(ctx, contour, ReferencePen, width, height, min, max);
+                }
+                foreach (double critical in primary.CriticalFrequencies?.Values ?? Enumerable.Empty<double>())
+                    DrawMarker(ctx, critical, width, height, CriticalPen);
+                foreach (double resonance in primary.ResonanceFrequencies)
+                    DrawMarker(ctx, resonance, width, height, ResonancePen);
+            }
+
+            if (OverlayResult is { } overlay)
+                DrawCurve(ctx, overlay.TransmissionLossValues, OverlayPen, width, height, min, max);
+            if (calibrated is { Count: > 0 })
+                DrawCurve(ctx, calibrated, GlassPen, width, height, min, max);
+            if (Facade is { TransmissionLossValues.Count: > 0 } facade)
+            {
+                DrawCurve(ctx, facade.TransmissionLossValues, FacadePen, width, height, min, max);
+                if (WorstFacadeBand is { } worst && facade.TransmissionLossValues.TryGetValue(worst, out var level))
+                {
+                    var cx = X(worst, width);
+                    ctx.DrawEllipse(null, FacadePen, new Point(cx, Y(level, height, min, max)), 5, 5);
                 }
             }
-            if (olPoints.Count > 1)
+            for (int i = 0; i < comparisons.Length; i++)
+                DrawCurve(ctx, comparisons[i].TransmissionLossValues, ComparisonPens[i], width, height, min, max);
+            if (_hoverFrequency is { } hovered)
+                DrawMarker(ctx, hovered, width, height, GridPen);
+        }
+
+        if (Facade?.TransmissionLossValues.Count > 0)
+            DrawLabel(ctx, "Cephe", new Point(Left + width, 4), FacadePen.Brush!, true);
+        if (OverlayResult is not null)
+            DrawLabel(ctx, OverlayLabel, new Point(Left + width - (Facade?.TransmissionLossValues.Count > 0 ? 44 : 0), 4), OverlayPen.Brush!, true);
+
+        if (comparisons.Length > 0)
+        {
+            double slot = width / comparisons.Length;
+            for (int i = 0; i < comparisons.Length; i++)
             {
-                var olPen = new Pen(new SolidColorBrush(Color.Parse("#44E58A")), 1.8, dashStyle: new DashStyle(new double[] { 4, 3 }, 0));
-                for (int i = 0; i < olPoints.Count - 1; i++)
-                    ctx.DrawLine(olPen, olPoints[i], olPoints[i + 1]);
-                DrawLabel(ctx, OverlayLabel, PadL + plotW - 60, PadT + 6, "#44E58A");
+                var name = comparisons[i].Assembly.Name;
+                var maxLength = Math.Max(6, (int)(slot / 6));
+                if (name.Length > maxLength)
+                    name = name[..(maxLength - 1)] + "…";
+                DrawLabel(ctx, name, new Point(Left + i * slot, Top + 3), ComparisonPens[i].Brush!);
             }
         }
+    }
 
-        // Draw Rw Reference Curve (if exists)
-        if (result.RwRating != null)
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        var point = e.GetPosition(this);
+        double width = Bounds.Width - Left - Right;
+        if (width <= 0 || point.X < Left || point.X > Left + width ||
+            point.Y < Top || point.Y > Bounds.Height - Bottom)
         {
-            var rwPen = new Pen(new SolidColorBrush(Color.Parse("#FFCC00")), 1.5, dashStyle: DashStyle.Dash);
-            var rwBands = new[] { 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150 };
-            var rwRel = new[] { -19, -16, -13, -10, -7, -4, -1, 0, 1, 2, 3, 4, 4, 4, 4, 4 };
-            
-            var rwPoints = new List<Point>();
-            for (int i = 0; i < rwBands.Length; i++)
+            SetHover(null);
+            return;
+        }
+        SetHover(SoundInsulationConstants.ThirdOctaveBands.MinBy(frequency => Math.Abs(X(frequency, width) - point.X)));
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        SetHover(null);
+    }
+
+    private void SetHover(int? frequency)
+    {
+        if (_hoverFrequency == frequency)
+            return;
+        _hoverFrequency = frequency;
+        InvalidateVisual();
+        UpdateHoverTip();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (_hoverFrequency.HasValue && (change.Property == ResultProperty ||
+            change.Property == OverlayResultProperty || change.Property == ComparisonResultsProperty || change.Property == FacadeProperty || change.Property == ShowGlassReferenceProperty))
+            UpdateHoverTip();
+    }
+
+    private void UpdateHoverTip()
+    {
+        if (_hoverFrequency is not { } band)
+        {
+            ToolTip.SetTip(this, null);
+            return;
+        }
+
+        var displayed = new[] { Result, OverlayResult }.OfType<SoundInsulationResult>()
+            .Concat(ComparisonResults?.Take(ComparisonPens.Length) ?? []);
+        var rows = displayed.Where(result => result.TransmissionLossValues.TryGetValue(band, out var loss) && double.IsFinite(loss))
+            .Select(result => $"{result.Assembly.Name} · {SoundInsulationReportService.MethodLabel(result.Assembly.Method)}: {result.TransmissionLossValues[band]:F1} dB"
+                + (result.CappedBands.Contains(band) ? " · model tavanı" : "")).ToList();
+        if (Facade?.TransmissionLossValues.TryGetValue(band, out var combined) == true)
+            rows.Add($"Cephe · Alan ağırlıklı R {combined:F1} dB" +
+                (Result?.TransmissionLossValues.TryGetValue(band, out var wall) == true ? $" · Ana duvara göre {combined - wall:+0.0;-0.0;0.0} dB" : ""));
+        if (ShowGlassReference && Result?.GlazingReference?.CalibratedThirdOctaveBands.TryGetValue(band, out var glass) == true)
+            rows.Add($"Kalibre cam · Pilkington ölçümünden türetilen {glass:F1} dB");
+        ToolTip.SetTip(this, string.Join(Environment.NewLine, new[] { $"{band} Hz" }.Concat(rows)));
+    }
+
+    private static void DrawCurve(DrawingContext ctx, IReadOnlyDictionary<int, double> levels,
+        IPen pen, double width, double height, double min, double max)
+    {
+        Point? previous = null;
+        foreach (int frequency in SoundInsulationConstants.ThirdOctaveBands)
+        {
+            if (!levels.TryGetValue(frequency, out double loss) || !double.IsFinite(loss))
             {
-                if (bands.Contains(rwBands[i]))
-                {
-                    double x = XForFrequency(rwBands[i], plotW);
-                    double y = PadT + plotH - ((result.RwRating.Rw + rwRel[i]) / maxTl) * plotH;
-                    rwPoints.Add(new Point(x, Math.Clamp(y, PadT, PadT + plotH)));
-                }
+                previous = null;
+                continue;
             }
 
-            for (int i = 0; i < rwPoints.Count - 1; i++)
-                ctx.DrawLine(rwPen, rwPoints[i], rwPoints[i + 1]);
-        }
-
-        DrawMarkers(ctx, result, plotW, plotH);
-    }
-
-    private void DrawMarkers(DrawingContext ctx, SoundInsulationResult result, double plotW, double plotH)
-    {
-        var markerPen = new Pen(new SolidColorBrush(Color.Parse("#FF6666")), 1, dashStyle: DashStyle.Dash);
-        foreach (var marker in result.CriticalFrequencies?.Values ?? Enumerable.Empty<double>())
-        {
-            DrawFrequencyMarker(ctx, marker, "fc", markerPen, plotW, plotH);
-        }
-
-        if (result.MassAirMassResonance > 0)
-        {
-            DrawFrequencyMarker(ctx, result.MassAirMassResonance, "f0", new Pen(new SolidColorBrush(Color.Parse("#FFAA44")), 1.2, dashStyle: DashStyle.Dash), plotW, plotH);
+            var current = new Point(X(frequency, width), Y(loss, height, min, max));
+            if (previous is { } point) ctx.DrawLine(pen, point, current);
+            if (ReferenceEquals(pen, MainPen)) ctx.DrawEllipse(pen.Brush, null, current, 2.1, 2.1);
+            previous = current;
         }
     }
 
-    private void DrawFrequencyMarker(DrawingContext ctx, double frequency, string label, Pen pen, double plotW, double plotH)
+    private static void DrawMarker(DrawingContext ctx, double frequency, double width, double height, IPen pen)
     {
-        var bands = SoundInsulationConstants.ThirdOctaveBands;
-        if (frequency < bands[0] || frequency > bands[^1]) return;
-
-        double x = XForFrequency(frequency, plotW);
-        ctx.DrawLine(pen, new Point(x, PadT), new Point(x, PadT + plotH));
-        DrawLabel(ctx, label, x + 3, PadT + 3, "#FFCCAA");
+        if (!(frequency >= 50 && frequency <= 5000))
+            return;
+        double x = X(frequency, width);
+        ctx.DrawLine(pen, new Point(x, Top), new Point(x, Top + height));
     }
 
-    private void DrawAxes(DrawingContext ctx, double plotW, double plotH, double yMin, double yMax)
+    private static double X(double frequency, double width) => Left + Math.Log10(frequency / 50) * width / 2;
+    private static double Y(double level, double height, double min, double max) => Top + (max - level) / (max - min) * height;
+
+    private static void DrawLabel(DrawingContext ctx, string label, Point at, IBrush brush, bool right = false)
     {
-        var axisPen = new Pen(new SolidColorBrush(Color.Parse("#333333")), 1);
-        var gridPen = new Pen(new SolidColorBrush(Color.Parse("#222222")), 1);
-
-        // Y Axis Grid
-        for (double val = 0; val <= yMax; val += 10)
-        {
-            double sy = PadT + plotH - (val / yMax) * plotH;
-            ctx.DrawLine(gridPen, new Point(PadL, sy), new Point(PadL + plotW, sy));
-            DrawLabel(ctx, val.ToString(), PadL - 10, sy - 7, "#BBBBBB", true);
-        }
-
-        // X Axis Grid (Frequencies)
-        var bands = SoundInsulationConstants.ThirdOctaveBands;
-        for (int i = 0; i < bands.Count; i++)
-        {
-            double sx = XForFrequency(bands[i], plotW);
-            ctx.DrawLine(gridPen, new Point(sx, PadT), new Point(sx, PadT + plotH));
-            
-            // Show only main labels to avoid clutter
-            int f = bands[i];
-            if (f == 125 || f == 250 || f == 500 || f == 1000 || f == 2000 || f == 4000)
-            {
-                string label = f >= 1000 ? $"{f / 1000}k" : f.ToString();
-                DrawLabel(ctx, label, sx - 10, PadT + plotH + 5, "#CCCCCC");
-            }
-        }
-
-        // Main Axis Lines
-        ctx.DrawLine(axisPen, new Point(PadL, PadT), new Point(PadL, PadT + plotH));
-        ctx.DrawLine(axisPen, new Point(PadL, PadT + plotH), new Point(PadL + plotW, PadT + plotH));
-    }
-
-    private void DrawLabel(DrawingContext ctx, string text, double x, double y, string color, bool right = false)
-    {
-        var ft = new FormattedText(
-            text,
-            System.Globalization.CultureInfo.InvariantCulture,
-            FlowDirection.LeftToRight,
-            new Typeface("Inter, Arial, sans-serif"),
-            10,
-            new SolidColorBrush(Color.Parse(color)));
-        ctx.DrawText(ft, new Point(right ? x - ft.Width : x, y));
-    }
-
-    private static double XForFrequency(double frequency, double plotW)
-    {
-        var bands = SoundInsulationConstants.ThirdOctaveBands;
-        double min = bands[0];
-        double max = bands[^1];
-        double t = Math.Log(frequency / min) / Math.Log(max / min);
-        return PadL + Math.Clamp(t, 0.0, 1.0) * plotW;
+        var text = new FormattedText(label, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            Typeface.Default, 11, brush);
+        ctx.DrawText(text, right ? at.WithX(at.X - text.Width) : at);
     }
 }
