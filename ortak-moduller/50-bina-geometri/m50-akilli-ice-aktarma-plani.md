@@ -1,0 +1,267 @@
+# M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
+
+> **Durum:** Sürüm 3 (2026-12-16). **Faz 1 (çizim özeti) tamamlandı** — sonuçlar §10 ve codex50 §17.
+> Diğer fazlar başlamadı.
+> **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
+> çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
+> `.e4bina` formatı değişmez.
+
+## 1. Kullanıcı kararları
+
+| Tarih | Karar |
+|---|---|
+| 2026-12-16 | DWG tek yükleme hareketiyle odalara ayrılmalı. Mahal adları ve kapı/pencere konumları doğru gelmeli; sonuç M08/M12'de doğrudan kullanılmalı. Kullanıcı yalnız minör düzeltme yapar. |
+| 2026-12-16 | `.e4bina` formatı değişmez. Her oda bir `BinaOda`, kapı/pencereler `BinaAciklik`. M08 bölme üretimi değişmez. |
+| 2026-12-16 | DWG'ler anonim; her mimarın çizim yapısı farklı. Ofis profili yaklaşımı geçersiz. IFC yok. KVKK engeli yok. |
+| 2026-12-16 | API yolu, zorlaşan dosyalarla sürekli test imkânı vermeli. |
+| 2026-12-16 | **B yolu seçildi:** yerel ODA dönüşümü + yerel özet + Claude API. ODA File Converter kullanıcı bilgisayarına kuruldu (27.11). |
+| 2026-12-16 | Programın ilk kurulumunda ODA File Converter kurulumu sunulacak. Programın ihtiyaç duyduğu dış programlar bir menüde listelenecek ve gerektiğinde oradan kurulabilecek. Kurulum dosyaları programa gömülmeyecek; resmi bağlantıdan indirilecek. |
+
+## 2. Ölçümler
+
+**Bugünkü hat (Yeşilova DWG):** 1 kat, **0 oda, 0 açıklık**. Dosyada ise şunlar hazır:
+108 net mahal poligonu, 190 adlı mahal bloğu (ad/alan/no), 313 doğrama etiketi (K1 100×220 vb.),
+96 kot bloğu ve kat başlıkları. 108 poligonun 102'sinin alanı yazılı alanla %5 içinde tutuyor.
+
+Kök nedenler:
+- Başlıkta birim mm yazıyor, gerçekte cm.
+- Blok attribute'ları ve net alan katmanları okunmuyor.
+- Pafta/kat ayırma başarısız.
+
+**ODA ile yerel dönüşüm (bu bilgisayar, ODA 27.11):**
+- DWG → DXF: **5,5 sn**. DXF boyutu 46,6 MB.
+- netDxf okuma: **2,6 sn**.
+- İçerik AutoCAD çıktısıyla aynı: 33 katman, 5.200 blok tanımı, 58.910 nesne, 2.469 insert,
+  628 attribute'lu insert.
+- Programın arama sırası ODA'yı AutoCAD'den önce buluyor (`MimariCadDosyasi.MotorBul`).
+
+## 3. Hedef akış (kullanıcının gözünden)
+
+1. M50 → **"Mimari Proje Yükle…"** → DWG seç. Tek buton.
+2. İlerleme: "Dönüştürülüyor → çizim özeti → yapay zekâ yorumu → odalar ve açıklıklar →
+   kontrol". Yaklaşık hedef: 1 dakikanın altında. Gerçek süre Faz 2'de ölçülecek.
+3. Katlar, adlı odalar ve açıklıklar ekranda açılır. Yanında **kontrol listesi**: adı bulunamayan
+   mahal, düşük güvenli oda, duvara oturmayan açıklık. Tıklanan öğe çizimde vurgulanır.
+4. Küçük düzeltmeler mevcut M50 araçlarıyla yapılır → **Kaydet** (`.e4bina.json`, aynı format).
+5. M08 / M12 bugünkü "Bina Geometrisi Yükle" akışıyla kullanır.
+
+## 4. B yolu mimarisi
+
+```
+Kullanıcı bilgisayarı (EYE4PRO, C#)                              Claude API
+────────────────────────────────────────────────────────         ───────────────────────
+1 DWG → DXF            ODA File Converter (≈5 sn)
+2 Çizim özeti          netDxf + mevcut Core servisleri (ücretsiz)
+3 Yorum isteği         özet JSON ─────────────────────────────────► Çağrı 1: YORUM
+                       ◄──────────────── yorum JSON (şemalı)         (yapılandırılmış çıktı)
+4 Model kurulumu       yorumu uygula → BinaGeometri (ücretsiz)
+5 Kontrol isteği       kat görüntüsü + şüpheli öğeler ────────────► Çağrı 2: KONTROL
+                       ◄──────────────── düzeltme listesi            (görüntü + şemalı çıktı)
+6 Güvenlik ağı         düzeltmeleri uygula, doğrula, M08 kuru çalıştırma
+7 M50 ekranı           sonuç + kontrol listesi
+```
+
+İlke: **Claude kararı verir, geometriyi C# motoru üretir.** Claude koordinat üretmez; "hangi katman
+duvar", "hangi poligon oda", "bu ad hangi odaya ait", "bu blok kapı mı" gibi kararlar verir. Böylece:
+- **Az token:** 46 MB çizim yerine özet gider.
+- **Tekrarlanabilirlik:** geometri her seferinde aynı motorla üretilir.
+- **Format uyumu:** çıktı mevcut servislerle kurulduğu için `.e4bina` ve M08/M12 uyumu korunur.
+
+### 4.1 Adım 2 — Çizim özeti (`CizimOzeti`, yerel, ücretsiz)
+Sabit boyutlu, örneklenmiş bir JSON. Tüm geometri gönderilmez.
+
+- **Birim kanıtı:** başlıktaki birim; mm/cm/m adayları için puanlar. Kanıtlar: kapalı poligon alanı ↔
+  attribute'ta yazılı alan, DIMENSION ölçümü ↔ geometrik uzunluk, kapı genişliği dağılımı.
+- **Paftalar:** pafta çerçeveleri ve kat alanı poligonları (bbox), içlerindeki başlık metinleri,
+  nesne yoğunluğu.
+- **Katmanlar:** ad, nesne tipi sayıları, kapalı poligon sayısı ve alan dağılımı, paralel çizgi
+  aralığı histogramı (duvar kalınlığı ipucu), metin örnekleri.
+- **Bloklar:** ad, adet, katman, boyut (bbox), içinde yay olup olmadığı, attribute etiketleri ve
+  örnek değerleri (ör. `AAMAHAL: MAHAL=TEMİZLİK ODASI | 4.42 m² | 106`).
+- **Aday listeleri** (kimlikli, kısaltılmış):
+  - oda adayı kapalı poligonlar (alan, merkez),
+  - etiket adayları (metin/attribute, konum),
+  - açıklık adayları (yay, kapı/pencere benzeri insert, doğrama etiketi).
+
+  Claude bu kimliklerle karar bildirir.
+- **Boyut sınırı:** büyük katmanlarda örnekleme; hedef özet boyutu Faz 1'de ölçülüp sabitlenir.
+
+### 4.2 Adım 3 — Çağrı 1: YORUM (yapılandırılmış çıktı)
+Claude'un döndürdüğü JSON, motorun bildiği **strateji sözlüğü** ile sınırlıdır (şemayla doğrulanır):
+
+| Karar | Seçenekler (motorun desteklediği) |
+|---|---|
+| Birim | mm / cm / m (+ gerekçe) |
+| Paftalar | hangi pafta hangi kat; kat adı, sıra, taban kotu; elenen paftalar (kesit, görünüş, çatı, vaziyet) |
+| Oda kaynağı | kapalı poligon katmanı X · tarama (hatch) katmanı X · duvar katmanlarından boşluk tarama (katmanlar Y) · bunların sıralı birleşimi |
+| Ad kaynağı | blok attribute'u (blok, etiket, sıra) · metin katmanı · aday kimliği → oda eşlemesi |
+| Kapı/pencere kaynağı | insert deseni (blok adı/katman → tip) · yay katmanları · doğrama etiketi (blok, KOD/EN/BOY etiketleri) · duvar boşluğu |
+| Kotlar | kot bloğu attribute'u · metin deseni · kesit kanıtı |
+| Yoksay | katmanlar/bloklar (tefriş, ölçü, tarama, görünüş…) |
+| Notlar | belirsizlikler, düşük güvenli kararlar |
+
+Sözlükte olmayan bir yorum gerekirse Claude bunu "desteklenmeyen kalıp" notu olarak bildirir.
+Bu notlar sözlüğü büyütmenin girdisi olur (bkz. §6).
+
+### 4.3 Adım 4 — Model kurulumu (yerel, ücretsiz)
+Mevcut Core servisleri yeniden kullanılır: boşluk tarama, `AciklikTespitServisi`, `OdaBolmeServisi`,
+`MimariKatYukseklikServisi`, `MimariProjeMetinServisi`. Yeni okuyucular eklenir:
+- **Attribute'lu blok okuyucu:** mahal adı/no/alan, doğrama kodu/ölçü, kot.
+- **Kapalı poligon / tarama sınırından oda okuyucu.**
+- **Insert tabanlı açıklık okuyucu:** konum, dönüş, ölçek, bbox → genişlik ve duvar üzerindeki yer.
+- **Doğrama etiketi eşleyici:** en yakın açıklığa tekil eşleşme; aynı kodun katlara göre farklı
+  ölçüsü desteklenir.
+
+### 4.4 Adım 5 — Çağrı 2: KONTROL (görüntü)
+- Her kat için: kaynak plan görüntüsü ve üretilen odaların/açıklıkların bindirildiği görüntü
+  (programın mevcut çizim kodundan PNG), ayrıca şüpheli öğeler listesi.
+- Claude yalnız **güvenli düzeltme** önerir: oda adı değiştir, "oda değil" işaretle, açıklık tipini
+  değiştir, açıklığı sil, eksik açıklık adayını etkinleştir. Geometri çizmez.
+- Öneriler güvenlik ağından geçerek uygulanır. Uygulanmayanlar kontrol listesine düşer.
+
+### 4.5 Adım 6 — Güvenlik ağı (M08/M12 uyumu)
+Mevcut koddan çıkarılan sözleşme (`OdaTespitServisi`, `BinaGeometriMekanAdapteri`):
+- Odalar **net iç poligon** olmalı. Komşu kenarlar paralel (yön uyumu ≥0,985), aralarındaki duvar
+  boşluğu **≤0,80 m**, örtüşme ≥%10 olmalı. Bölme bu kurallarla üretilir.
+- Açıklık uçları bir duvar yüzüne **≤0,20 m** olmalı.
+
+Kontroller:
+1. Poligon geçerliliği (kapalı, kendini kesmeyen, alan > 0); yazılı alanla büyük fark işaretlenir.
+2. Açıklıkları en yakın oda kenarına yapıştırma.
+3. **M08 kuru çalıştırma:** hedef, eşleşmeyen açıklık sayısının 0 olması.
+4. Birim akıl kontrolü: oda alanı 1–5.000 m², kapı genişliği 0,6–3 m.
+
+Mahal no, güven ve karar kaynağı `BinaKat.IceriAktarimNotlari`'na yazılır; `.e4bina` şeması değişmez.
+
+### 4.6 Claude API kullanımı
+- **SDK ve model:** resmi C# SDK (NuGet `Anthropic`), model `claude-opus-5-5`. Model ve çaba
+  (effort) ayarı Faz 2 ölçümüyle seçilir; daha ucuz modele geçiş kullanıcının kararıdır.
+- **Yapılandırılmış çıktı:** iki çağrıda da JSON şeması (`output_config.format`).
+- **Önbellek:** sabit sistem talimatı + uzmanlık metni (Türk mimari çizim alışkanlıkları, strateji
+  sözlüğü) prompt caching ile önbelleğe alınır; tekrar eden çağrılarda bu kısım ucuzlar.
+- **Ret durumları:** reddedilen istek (`refusal`) kontrol edilir ve sunucu tarafı yedek model
+  (`fallbacks`) açılır.
+- **Kimlik:** Anthropic Console hesabının API anahtarı program ayarlarında Windows DPAPI ile
+  şifreli saklanır; depoya ve proje dosyasına yazılmaz. Geliştirmede `ant auth login` kullanılabilir.
+- **İnternet/anahtar yoksa:** yalnız yerel adımlar çalışır (özet + yerel sezgiler). Sonuç kontrol
+  listesinde "yapay zekâ yorumu yapılmadı" notuyla açılır.
+
+## 5. Dış program yönetimi ("Gerekli Programlar")
+
+### 5.1 Katalog
+`DisProgramKatalogu` (Core'da, M50 ve Metraj ortak kullanır). Her kayıtta şunlar bulunur:
+- ad, kullanım amacı, gereklilik (gerekli/isteğe bağlı) ve kullanan modüller,
+- algılama yöntemi (bilinen klasörler, PATH, kullanıcının elle seçtiği yol), en düşük sürüm,
+- resmi indirme sayfası, doğrudan indirme bağlantısı,
+- beklenen imza yayıncısı, kurulum biçimi.
+
+| Program | Gereklilik | Kullanan | Algılama | Kurulum |
+|---|---|---|---|---|
+| ODA File Converter | DWG için gerekli | M50 Mimari Proje Yükle, Metraj | `Program Files\ODA\ODAFileConverter *`, PATH, ayardaki yol | MSI, yönetici izni (UAC) ile |
+| AutoCAD (Core Console) | İsteğe bağlı alternatif | M50 | `Program Files\Autodesk\*\accoreconsole.exe` | Yalnız algılanır; programdan kurulmaz (ücretli lisans) |
+| Anthropic API erişimi | Yapay zekâ yorumu için gerekli | M50 | Ayardaki anahtar + bağlantı testi | Program değil; sihirbazda hesap bağlama adımı |
+
+### 5.2 "Gerekli Programlar" penceresi (Ayarlar menüsü)
+- Her program için durum: kurulu / sürüm / yol / eksik.
+- Düğmeler: **İndir ve Kur**, **Yolu Elle Seç**, **İndirme Sayfasını Aç**, **Yeniden Tara**.
+- Seçilen yol ayarlara yazılır. `EYE4PRO_CAD_CONVERTER` ortam değişkeni ve Metraj'ın
+  `OdaConverterPath` ayarı bu ortak ayara bağlanır.
+
+### 5.3 İlk çalıştırma sihirbazı
+Program bugün zip olarak dağıtılıyor; ayrı bir kurulum programı yok. Bu yüzden "ilk kurulum",
+ilk çalıştırmada açılan sihirbaz olarak yapılır. Sihirbazın adımları:
+1. Hoş geldiniz.
+2. Gerekli programlar: eksik ODA için İndir ve Kur.
+3. Yapay zekâ hesabını bağla: API anahtarı + bağlantı testi; atlanabilir.
+4. Bitti.
+
+Sihirbaz daha sonra Ayarlar menüsünden yeniden açılabilir. İleride bir kurulum programı yapılırsa
+aynı katalog oradan da kullanılır.
+
+### 5.4 İndirme ve kurulum güvenliği
+- Kurulum dosyası programa gömülmez; yalnız **katalogdaki resmi `https` bağlantıdan** indirilir.
+  İzinli alan adları listelenir (ODA için `opendesign.com`).
+- İndirilen dosyanın **Authenticode imzası doğrulanır**; yayıncı `OPEN DESIGN ALLIANCE` olmalı.
+  Bu bilgisayardaki 27.11 MSI'si geçerli imzalı. Sabit sürüm için SHA-256 ayrıca kontrol edilir.
+  İmza geçersizse kurulum yapılmaz.
+- Kurulum yalnız kullanıcı **İndir ve Kur**'a bastığında başlar. Windows yönetici izni penceresi
+  (UAC) görünür. Lisans koşulları kurulum programında kullanıcıya gösterilir. MSI pasif modda
+  çalıştırılır (`msiexec /i … /passive`).
+- Dosya `%LOCALAPPDATA%\EYE4PRO\indirilenler` altına iner, kurulumdan sonra silinir.
+- Doğrudan bağlantı değişir veya indirme başarısız olursa: **İndirme Sayfasını Aç** + **Kurulum
+  Dosyasını Seç** (bugün kullanıcının yaptığı gibi elle indirilen dosya; aynı imza kontrolü).
+- **Bağlantı güncelliği:** katalog programla gelir. Sürüm/bağlantı değişikliği için çevrimiçi katalog
+  isteniyorsa genel erişimli bir adres gerekir (depo özel olduğu için oradan sunulamaz). Açık karar §8.
+- **macOS:** ODA'nın macOS paketi ayrı bir katalog kaydı olarak sonra eklenir (algılama yolu
+  `MimariCadDosyasi`'nda zaten var).
+
+## 6. Kalite döngüsü (sürekli test)
+
+- Her yüklemede saklananlar: çizim özeti, iki çağrının girdi/çıktısı, üretilen model, kullanıcının
+  düzeltip kaydettiği `.e4bina`. Kaynak DWG yalnız izinle saklanır.
+- **Fark = hata ölçüsü:** silinen/eklenen oda, değişen ad, taşınan/eklenen/silinen açıklık. Her
+  kullanıcı düzeltmesi bir test örneğine dönüşür.
+- **Test koşucusu:** kayıtlı özetler üzerinde yalnız çağrılar yeniden çalıştırılır (DWG gerekmez).
+  Talimat/strateji değişikliği yayınlanmadan önce bu sette ölçülür; kötüleştiren değişiklik
+  yayınlanmaz. Her test koşusu gerçek ücret doğurur; kullanıcı onayıyla yapılır.
+- "Desteklenmeyen kalıp" notları strateji sözlüğüne eklenecek yeni okuyucuların listesidir.
+- Ölçütler: adlı mahal oranı, mahal alanı hatası, açıklık bulma/yanlış alarm oranı, M08 eşleşmeyen
+  açıklık sayısı, süre ve dosya başı maliyet.
+
+## 7. Fazlar
+
+| Faz | İş | Bitti sayılır | API harcaması |
+|---|---|---|---|
+| **0. Dış program yönetimi** | Katalog, algılama, Gerekli Programlar penceresi, ilk çalıştırma sihirbazı, indirme + imza doğrulama + kurulum; Metraj ortak ayar | ODA eksik bir bilgisayarda programdan indirilip kuruluyor; imzasız/yanlış dosya reddediliyor | Yok |
+| **1. Çizim özeti** ✅ | `CizimOzeti` üretici + `ImportPreview` CLI komutu; Yeşilova, Beylerbeyi, berecik özetleri | Özet boyutu ölçülü ve sabit; Yeşilova özetinde mahal blokları, net alan katmanı, doğrama etiketleri ve birim kanıtı görünüyor | Yok |
+| **2. Fizibilite (YORUM çağrısı)** | Şema + talimat taslağı; Yeşilova özetiyle tek çağrı; yorumun elle doğrulanması | Doğru birim, kat paftaları, oda/ad/açıklık kaynakları; **token, süre ve maliyet ölçülmüş** | Birkaç çağrı, kullanıcı onayıyla |
+| **3. Strateji motoru** | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal; kapı/pencere sayıları doğrama etiketleriyle tutarlı; M08 kuru çalıştırmada eşleşmeyen açıklık hedefi | Faz 2 yorumu yeniden kullanılır |
+| **4. KONTROL çağrısı + güvenlik ağı** | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor; bozuk öneriler reddediliyor | Az, onayla |
+| **5. M50 arayüzü** | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor | Kullanım başına |
+| **6. Kalite döngüsü** | Arşiv, fark ölçümü, test koşucusu, talimat sürümleme | Her değişiklik test setinde ölçülüyor | Test başına, onayla |
+| **7. Zor dosyalar** | Yeni DWG'lerle strateji sözlüğünü genişletme | Ölçütler dosya çeşitliliğiyle iyileşiyor | Onayla |
+
+- Faz 0 ile Faz 1 birbirinden bağımsızdır; paralel yürüyebilir.
+- Mevcut yerel içe aktarma hattı silinmez; yeni motorun yerel adımları onun servislerini kullanır.
+- A yolu (bulutta tam ajan) şimdilik kapsam dışı. Yalnız strateji sözlüğünün çözemediği dosya
+  oranı yüksek çıkarsa yeniden değerlendirilir.
+
+## 8. Açık kararlar ve riskler
+
+| Konu | Durum |
+|---|---|
+| ODA doğrudan indirme bağlantısı | Resmi sayfa ve kalıcı bağlantı Faz 0'da doğrulanır. Bağlantı değişirse "sayfayı aç + dosya seç" yedeği var. |
+| ODA lisansı | Ücretsiz kullanım; programa gömülmüyor, resmi bağlantıdan indiriliyor. Kurulumda lisans koşulları kullanıcıya gösteriliyor. |
+| Çevrimiçi katalog | Bağlantı/sürüm güncellemesi için genel erişimli bir adres gerekirse karar verilecek (ör. ürün web sitesi). Başlangıçta katalog programla gelir. |
+| Maliyet | Dosya başı tutar Faz 2'de ölçülecek. Her deneme gerçek ücrettir; kullanıcı onayıyla yapılır. |
+| Tutarlılık | Geometri yerel motorda üretildiği için aynı yorum aynı sonucu verir. Yorumun kendisi değişebilir; test seti bunu ölçer. |
+| Anahtar ve dağıtım | Başlangıçta kullanıcının kendi anahtarı. Program başkalarına dağıtılacaksa anahtarın nerede duracağı (kullanıcı başına anahtar mı, aracı sunucu mu) ayrıca karar gerektirir. |
+| Bağlantı | Bu oturumda `api.anthropic.com` için bir ad çözümleme hatası görüldü; Faz 2'nin ilk adımı bağlantı kontrolüdür. |
+| Depo hijyeni | `Eye4Pro Kullanıcı/` klasörü (DWG, PDF, GLB, ODA MSI ≈ 74 MB) git'te izlenmiyor; `.gitignore`'a eklenmeli. |
+
+## 9. Faz 2 için gerekenler
+
+- Anthropic Console hesabı (claude.ai hesabından ayrı) ve kimlik: `ant auth login` veya
+  `ANTHROPIC_API_KEY`.
+- Deneme harcaması için kullanıcı onayı. Önce tek Yeşilova çağrısı yapılır, maliyeti raporlanır.
+
+## 10. Faz 1 sonucu — çizim özeti (2026-12-16)
+
+**Komut:**
+```
+dotnet run --project src/Kst.Acoustics.ImportPreview -- --cizim-ozeti <dwg|dxf> [--cikti ozet.json]
+```
+
+| Dosya | Dönüşüm + özet | Özet boyutu | Birim | Kat kanıtı |
+|---|---|---|---|---|
+| Yeşilova | 4 + 6 sn | 135 KB ≈ 43 bin token | mm bildirilmiş → **cm** (106 alan, 135 etiketli kapı, 218 yay, yazı yüksekliği) | Plan başlığı yok; çerçeve kotları katı gösteriyor (848.00/−5.00, 853.50/+0.50, +6.00, 862.00) |
+| Beylerbeyi mimari | 15 + 4 sn | 127 KB ≈ 41 bin token | birimsiz → **cm** | "ZEMİN KAT PLANI 1/50", "1. KAT PLANI 1/50" kümelere düşüyor |
+| berecik | 1 + 1 sn | 13 KB ≈ 4 bin token | mm bildirilmiş → **cm** (13/13 kapı etiketi yayla eşleşti) | "ZEMİN KAT PLANI" tek plan |
+
+Token sayıları kaba tahmindir (karakter/3,2); Faz 2'de API token sayacıyla kesinleşecek.
+
+**Faz 2'ye taşınan öğrenimler:**
+- **Birim:** Yerel kanıt üç dosyada da doğru birimi seçti. Yorum çağrısı birimi yeniden bulmak zorunda değil; yalnız güveni düşük olduğunda (ikinci aday yakınsa) birim seçimine karışmalı.
+- **Kat ayırma:** Paftaların kat kimliği bazen yalnız kotlardan anlaşılıyor (Yeşilova). Yorum talimatı "başlık yoksa çerçeve kotlarından ve mahal numaralarından kat çıkar" kuralını içermeli.
+- **Oda kaynağı:** Yeşilova'da `00-Net Piyes Alani` 109/109 etiketli; doğrudan "kapalı poligon katmanı" stratejisi uygun. Beylerbeyi'de net alan poligonu yok, fakat `TARAMA2` taraması 131/296 etiketli; "tarama katmanı" stratejisi adayı. berecik'te etiketli poligon zayıf (7/121); "duvar katmanlarından boşluk tarama" stratejisine gidecek.
+- **Kapı/pencere:** Yeşilova'da DIMPK etiketleri (313) ve kapı blokları ayrı listelerde; eşleme kararı motorda (Faz 3) yapılacak.

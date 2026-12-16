@@ -16,7 +16,7 @@ public partial class DxfKatPlaniParser
     public double UnitlessScaleMeters { get; set; } = 0.001;
     public string? UnitWarning { get; private set; }
 
-    private static DxfDocument GeometriBelgesiniOku(string filePath)
+    internal static DxfDocument GeometriBelgesiniOku(string filePath)
     {
         var dxf = DxfDocument.Load(filePath) ?? throw new InvalidOperationException("DXF okunamadı.");
         // Bazı AutoCAD APPID kayıtları kendi kendilerine veya birbirlerine XData
@@ -376,7 +376,7 @@ public partial class DxfKatPlaniParser
         return list;
     }
 
-    private static string TemizleMetin(string? s)
+    internal static string TemizleMetin(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return "";
         var v = s;

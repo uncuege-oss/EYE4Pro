@@ -437,3 +437,63 @@ Son içe aktarmanın çizimi ve raporu oturum belleğinde saklanır. Sıfır kat
 `MimariKatmanOnizlemeCanvas` şimdi çizgileri en fazla 256 parçalık geometri gruplarında tutar ve yalnız görünümle kesişen grupları çizer. Çizgi/metin verisi eksiltilmez; katman seçimi ve rapor önizlemesi aynı kontrolü kullanır.
 
 Doğrulama: `BinaDrawingReview.Regression` **24/24**. Ek `--native <DXF>` modu üretim teması ve gerçek Windows compositor ile katman penceresini açar, 16 zoom olayı, üç tümünü kapat/aç çevrimi, yeniden boyutlandırma ve ekrana sığdırmayı çalıştırır; dispatcher nabzını ölçer. Düzeltme sonrasında test tamamlandı: 50 nabız, en büyük aralık **469 ms**. Donma öncesi yığın ve sonraki sonuçlar `outputs/native-preview-before.stack.txt`, `outputs/native-preview-after.log`; görüntü `outputs/drawing-review-tests/berecik.png`.
+
+## 17. Akıllı içe aktarma Faz 1: çizim özeti — 2026-12-16
+
+Plan: `m50-akilli-ice-aktarma-plani.md` (B yolu: yerel ODA dönüşümü + yerel özet + Claude API). Bu adım API çağrısı yapmaz; yalnız yapay zekâ yorumuna gidecek özeti üretir. Mevcut içe aktarma hattı ve `.e4bina` şeması değişmedi.
+
+- **Kod:**
+  - `Core/Bina/Models/CizimOzeti.cs` (model).
+  - `Core/Bina/Services/CizimOzetiServisi.cs` ve `.Toplama.cs` (üretici).
+  - `DxfKatPlaniParser.GeometriBelgesiniOku` ve `TemizleMetin` artık `internal`; davranışları aynı.
+- **Komut:**
+  ```
+  dotnet run --project src/Kst.Acoustics.ImportPreview -- --cizim-ozeti <dwg|dxf> [--cikti ozet.json] [--girintili]
+  ```
+- **Özet içeriği:** Koordinatlar ham çizim birimindedir; `M` ile biten değerler önerilen ölçekle metreye çevrilir. Aday satırları JSON'da dizi olarak yazılır ve kimlik taşır: P oda, E etiket, A açıklık, Y yay, C çerçeve, F küme.
+  - **Birim kanıtı:** beş aday ölçek (mm, cm, m, inç, ft) için ayrı ayrı sayılır:
+    - yazılı alan ↔ alanı içeren kapalı poligon,
+    - kapı etiketi genişliği ↔ yakındaki kapı yayı,
+    - tefriş dışı 90° yay yarıçapı,
+    - medyan yazı yüksekliği (8–80 cm).
+
+    Paralel duvar çizgisi çiftleri yalnız bilgi olarak yazılır; ×10 ölçek hatasını ayırt etmediği için puana girmez.
+  - **Çerçeveler:** ≥150 m² dikdörtgen kapalı poligonlar. Her biri için başlık, kot, mahal, ad, doğrama ve açıklık sayıları ile mahal örnekleri verilir. Boş çerçeveler ve aynı içeriği taşıyan dış çerçeve çizgileri elenir.
+  - **Kümeler:** `KatKumelemeServisi` ile bulunur; çerçeve kenarları kümelemeden çıkarılır.
+  - **Katman özeti:** nesne tipleri, metin örnekleri, en sık bloklar, 90° yay sayısı, paralel çizgi aralığı.
+  - **Blok özeti:** boyut, yay ve çizgi sayısı, attribute örnekleri.
+  - **Oda katmanları:** aday satırları yalnız etiket taşıyan katmanlar için listelenir; diğer katmanlar sayı ve alan dağılımıyla özetlenir.
+  - **Etiket grupları:** attribute'lu bloklar (mahal, doğrama, kot) ve sınıflı metinler. Explode edilen attribute metni ikinci kez sayılmaz; `%%P` ± olarak okunur.
+  - **Açıklık adayları:** kapı yayı, ad veya ince blok ölçütüyle seçilir. Aday blokların içindeki yaylar serbest yay listesine girmez.
+  - **Sınırlar:** her liste sınırlıdır ve kesilen kısım `Kesintiler`'e yazılır.
+- **Ölçümler** (Yeşilova'da ODA 27.11 ile dönüşüm 3,5–4 sn; token sayısı kaba tahmindir, karakter/3,2):
+
+  | Dosya | Özet süresi | Boyut | Birim (bildirilen → önerilen) |
+  |---|---|---|---|
+  | Yeşilova | 5–7 sn | 135 KB, ≈43 bin token | mm → cm |
+  | Beylerbeyi mimari | 3,8 sn | 127 KB, ≈41 bin token | birimsiz → cm |
+  | berecik | 1 sn | 13 KB, ≈4 bin token | mm → cm |
+
+  - **Yeşilova birim kanıtı:** 106 alan, 135 etiketli kapı, 218 yay.
+  - **berecik:** 13/13 kapı etiketi gerçek yaylarla eşleşti. İlk sürümde 330 sandalye yayı yüzünden ft seçiliyordu; tefriş dışlama ve yazı yüksekliği bunu düzeltti.
+- **Yeşilova bulgusu:** kat planı paftalarında "… KAT PLANI" başlık metni yok. Kat kimliği çerçeve kotlarından anlaşılıyor:
+  - bodrum: 848.00 / −5.00,
+  - zemin: 853.50 / +0.50,
+  - 1. kat: +6.00,
+  - havuz bloğu zemini: 862.00 / +0.50.
+
+  Beylerbeyi'nde ölçekli plan başlıkları kümelere doğru düşüyor.
+- **Doğrulama:** yeni `tests/BinaOzet.Regression` **20/20** geçti. Testte sentetik pafta kullanılır: INSUNITS=mm bildirilir, çizim cm'dir; içinde bitişik pafta çerçeveleri, mahal attribute'ları, kapı bloğu, tefriş yayları ve `%%P` kotu vardır. Kontroller:
+  - birim seçimi,
+  - oda–etiket bağı,
+  - attribute tekrarı olmaması,
+  - çerçeve/küme ayrımı,
+  - dizi JSON,
+  - tekrarlanabilirlik,
+  - kesinti notu,
+  - kaynak dosyanın değişmemesi.
+
+  Mevcut 12 Bina regresyon projesi de geçti. Çözüm derlemesi 0 hata; tek uyarı önceden var olan xUnit1013.
+- **Sınırlar:**
+  - Token sayısı kaba tahmindir; gerçek sayı Faz 2'de API token sayacıyla ölçülecek.
+  - Çerçeve ve küme sayıları kat kararı değildir, yalnız kanıttır. Kararı YORUM çağrısı verecek.

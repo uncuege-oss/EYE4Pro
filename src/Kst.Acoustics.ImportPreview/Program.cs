@@ -2,6 +2,9 @@ using Kst.Acoustics.Core.Geometry;
 using Kst.Acoustics.Core.Importing;
 using Kst.Acoustics.Core.Projects;
 
+if (args.Contains("--cizim-ozeti"))
+    return await CizimOzetiKomutu.CalistirAsync(args);
+
 bool detail = args.Contains("--detail");
 bool loadProject = args.Contains("--load-project");
 var pathArg = args.FirstOrDefault(a => !a.StartsWith("--"));
