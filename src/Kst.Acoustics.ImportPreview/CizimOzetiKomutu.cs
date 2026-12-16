@@ -49,7 +49,7 @@ internal static class CizimOzetiKomutu
                 Console.WriteLine($"  {f.Id} {f.GenislikM,5:F0}×{f.DerinlikM,-4:F0} m kat={f.TahminiKatAdi ?? "-",-12} oda={f.OdaAdayi} mahal={f.MahalEtiketi} ad={f.AdEtiketi} doğrama={f.DogramaEtiketi} açıklık={f.AciklikAdayi}  {string.Join(" ; ", (f.Basliklar ?? []).Take(2))}");
             foreach (var k in ozet.Kesintiler) Console.WriteLine($"  KESİNTİ: {k}");
             Console.WriteLine($"JSON: {cikti}");
-            Console.WriteLine($"Boyut: {sikistirilmis.Length / 1024.0:F0} KB sıkıştırılmış metin, ≈{sikistirilmis.Length / 3.2 / 1000:F0} bin token (kaba tahmin: karakter/3,2)");
+            Console.WriteLine($"Boyut: {sikistirilmis.Length / 1024.0:F0} KB sıkıştırılmış metin, ≈{sikistirilmis.Length / 1.5 / 1000:F0} bin token (tahmin: karakter/1,5; Faz 2 ölçümü)");
             return 0;
         }
         catch (Exception ex)

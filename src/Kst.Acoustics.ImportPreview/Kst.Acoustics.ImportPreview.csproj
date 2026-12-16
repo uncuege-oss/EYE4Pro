@@ -15,4 +15,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Kst.Acoustics.Core\Kst.Acoustics.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.21.0" />
+  </ItemGroup>
 </Project>

@@ -554,3 +554,53 @@ Plan: `m50-akilli-ice-aktarma-plani.md` §5 ve §11. Kurulum dosyaları programa
 - Yeşilova DWG'si yeni arama koduyla dönüştürüldü: Program Files\ODA\ODAFileConverter 27.11.0, 3,8 sn.
 - 13 Bina regresyonunun hepsi ve Metraj testleri (38/38) geçti. Çözüm derlemesi 0 hata; tek uyarı önceden var olan xUnit1013.
 - Pencere gerçek uygulamada ekran görüntüsüyle denenmedi.
+
+## 19. Akıllı içe aktarma Faz 2: YORUM fizibilitesi — 2026-12-16
+
+Plan: `m50-akilli-ice-aktarma-plani.md` §4.2 ve §12. Uygulamanın kendisi henüz API çağırmıyor; çağrı yalnız ImportPreview aracından yapılıyor.
+
+**Kod**
+- Core:
+  - `Bina/Models/CizimYorumu.cs`: yorum kayıtları.
+  - `Bina/Services/CizimYorumuSozlesmesi.cs`: talimat, yapılandırılmış çıktı şeması (sürüm 1) ve kullanıcı mesajı. Yorum JSON'unu okur.
+  - `Bina/Services/CizimYorumuDogrulayici.cs`: yorumdaki her katman, blok, attribute ve C/F kimliğini özetle karşılaştırır. Birebir yazım şarttır; `MAHAL#2` gibi sıra eki kabul edilir.
+    - Hata sayılanlar: uydurulmuş ad, hiç kat planı seçilmemesi, katmanı olmayan strateji, hem kaynak hem yoksayılan olarak seçilen katman veya blok.
+    - Uyarı sayılanlar: yerel kanıtla çelişen birim, aynı yapıda tekrarlanan kat sırası, iki kez listelenen pafta.
+- ImportPreview:
+  - `CizimYorumuKomutu` (`--yorum`), resmi `Anthropic` C# SDK 13.21.0 ile; paket yalnız bu araca eklendi.
+  - Çağrı ayarları: `claude-opus-5-5`, beta uç noktası, `server-side-fallback-2026-07-01` ile `Fallbacks = Default`, structured output (`BetaJsonOutputFormat`), akış (streaming), varsayılan effort `high`.
+  - Durma nedenine göre: `refusal` ve `max_tokens` ayrı raporlanır; ham çıktı rapora yazılır.
+  - Kimlik `ANTHROPIC_API_KEY`'den gelir.
+- Token tahmini oranı ölçüme göre düzeltildi: karakter/3,2 yerine karakter/1,5 (`--cizim-ozeti` ve `--yorum`).
+- Düzeltilen hata: `ApiEnum.ToString()` durma nedenini tırnaklı (`"end_turn"`) döndürdüğü için başarılı çağrı "eksik" sayılmıştı. Tırnaklar atılıyor.
+
+**Ölçüm (tek çağrı, kullanıcı onaylı):**
+
+| Ölçü | Değer |
+|---|---|
+| Giriş | 96.421 token |
+| Çıkış | 13.880 token |
+| Süre | 136 sn (ilk metin 99 sn) |
+| Tutar | $0,663 |
+
+Sonuç yerel denetimden 0 hata, 1 uyarı ile geçti.
+- Birim, spor kompleksi katları (C6/C7/C11), oda/ad/kot kaynakları elle cevapla aynı.
+- Claude ikinci yapıyı (kütüphane: C12/C14/C18, düşük güvenle C8) ayrıca buldu.
+- Şema eksikleri (plan §12):
+  - pafta içinde birden çok yapı,
+  - birden çok mahal bloğu,
+  - birden çok doğrama etiketi bloğu,
+  - kat bazında oda kaynağı.
+
+**Doğrulama**
+- Yeni `tests/BinaYorum.Regression` **21/21** geçti. Kontroller:
+  - şema kuralları (kapalı nesne, tüm alanlar zorunlu, desteklenmeyen kısıt yok),
+  - şema ve kayıt alanlarının eşleşmesi,
+  - denetim hata ve uyarıları,
+  - JSON okuma (null kot, null doğrama etiketi, eksik alanın reddi).
+- Çözüm derlemesi 0 hata.
+
+**Çıktılar** (`outputs/cizim-ozeti/`, git dışı):
+- `yesilova_havuz_kutuphane29122025.yorum.json`
+- `.yorum-rapor.txt`
+- `yesilova.beklenen-yorum.json`

@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 3 (2026-12-16). **Faz 1 (çizim özeti)** ve **Faz 0 (dış program yönetimi)**
-> tamamlandı — sonuçlar §10, §11 ve codex50 §17, §18. Diğer fazlar başlamadı.
+> **Durum:** Sürüm 3 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)** ve **Faz 2 (YORUM fizibilitesi)**
+> tamamlandı — sonuçlar §10, §11, §12 ve codex50 §17, §18, §19. Faz 3 başlamadı.
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -217,7 +217,7 @@ aynı katalog oradan da kullanılır.
 |---|---|---|---|
 | **0. Dış program yönetimi** ✅ | Katalog, algılama, Gerekli Programlar penceresi, ilk çalıştırma sihirbazı, indirme + imza doğrulama + kurulum; Metraj ortak ayar | ODA eksik bir bilgisayarda programdan indirilip kuruluyor; imzasız/yanlış dosya reddediliyor | Yok |
 | **1. Çizim özeti** ✅ | `CizimOzeti` üretici + `ImportPreview` CLI komutu; Yeşilova, Beylerbeyi, berecik özetleri | Özet boyutu ölçülü ve sabit; Yeşilova özetinde mahal blokları, net alan katmanı, doğrama etiketleri ve birim kanıtı görünüyor | Yok |
-| **2. Fizibilite (YORUM çağrısı)** | Şema + talimat taslağı; Yeşilova özetiyle tek çağrı; yorumun elle doğrulanması | Doğru birim, kat paftaları, oda/ad/açıklık kaynakları; **token, süre ve maliyet ölçülmüş** | Birkaç çağrı, kullanıcı onayıyla |
+| **2. Fizibilite (YORUM çağrısı)** ✅ | Şema + talimat taslağı; Yeşilova özetiyle tek çağrı; yorumun elle doğrulanması | Doğru birim, kat paftaları, oda/ad/açıklık kaynakları; **token, süre ve maliyet ölçülmüş** | Birkaç çağrı, kullanıcı onayıyla |
 | **3. Strateji motoru** | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal; kapı/pencere sayıları doğrama etiketleriyle tutarlı; M08 kuru çalıştırmada eşleşmeyen açıklık hedefi | Faz 2 yorumu yeniden kullanılır |
 | **4. KONTROL çağrısı + güvenlik ağı** | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor; bozuk öneriler reddediliyor | Az, onayla |
 | **5. M50 arayüzü** | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor | Kullanım başına |
@@ -295,3 +295,45 @@ Token sayıları kaba tahmindir (karakter/3,2); Faz 2'de API token sayacıyla ke
 - Sihirbazın "yapay zekâ hesabını bağla" adımı Faz 2'ye kaldı.
 - macOS kurulumu yok; macOS'ta yalnız algılama yapılır.
 - Pencere gerçek uygulamada ekran görüntüsüyle denenmedi; davranış, derleme ve regresyon testleriyle doğrulandı.
+
+## 12. Faz 2 sonucu — YORUM fizibilitesi (2026-12-16)
+
+**Komut:**
+```
+--yorum <dwg|dxf|ozet.json> [--say | --gonder --effort high --maks-cikis N | --yorum-dosyasi x.json]
+```
+- `--say`: ücretsiz token sayımı.
+- `--gonder`: ücretli çağrı.
+- `--yorum-dosyasi`: kayıtlı bir yorumu ücretsiz olarak yeniden denetler.
+
+**Ölçüm — Yeşilova, tek çağrı** (`claude-opus-5-5`, effort high, sunucu taraflı fallback açık; çağrıyı kullanıcı onayladı):
+
+| Ölçü | Değer |
+|---|---|
+| Giriş | **96.421 token**. Faz 1'deki kaba tahminin (≈43 bin; karakter/3,2) iki katından fazla. Gerçek oran ≈1,5 karakter/token; Türkçe karakterler ve koordinat sayıları yoğun. |
+| Çıkış | 13.880 token (düşünme dahil) |
+| Süre | 136 sn; ilk metin 99 sn'de geldi. "1 dakikanın altı" hedefi tutmadı. |
+| Tutar | **$0,663** (liste fiyatı: giriş $0,386 + çıkış $0,278) |
+| Durma | `end_turn`; geçerli JSON, şemaya uygun |
+| Yerel denetim | 0 hata (uydurma katman, blok veya attribute adı yok), 1 uyarı |
+
+**Elle doğrulama** (elle yazılan karşılaştırma cevabı `outputs/cizim-ozeti/yesilova.beklenen-yorum.json`):
+- **Birim:** cm. Doğru. Gerekçesine yerel kanıta ek olarak bir pencere bloğunun genişliğini (EN 430 = 4,3 m) de katmış.
+- **Spor kompleksi katları:** Bodrum C6 (−5.00), zemin C7 (+0.50), 1. kat C11 (+6.00). Elle cevapla birebir aynı.
+- **İkinci yapı (kütüphane):** Elle cevapta yoktu, Claude buldu. Kütüphanenin ±0.00 kotu 861.50; katları C12 bodrum (−3.50), C14 zemin (+0.50), C18 1. kat (+4.50) ve düşük güvenle C8 alt bodrum (−7.50). Dosya adı (havuz_kutuphane) da bunu doğruluyor.
+- **Kat dışı paftalar:** Çatı, 4 kesit ve ön görünüş doğru türleriyle ayrıldı. İç içe çerçevelerden yalnız biri listelendi.
+- **Oda kaynağı:** `00-Net Piyes Alani`. Doğru. Mekan Tarama'daki bozuk taramaları da fark etti.
+- **Ad kaynağı:** `AAMAHAL` bloğu; MAHAL (ad), MAHAL#2 (alan), MAHNO (no). Doğru. Tekrarlı attribute için kurduğumuz `#2` kuralını kullandı.
+- **Açıklık:** 6 kapı ve 2 pencere bloğu seçti; elle cevaptaki 2 bloktan daha kapsamlı. Doğrama etiketi DIMPK katmanındaki KOD/EN/BOY'dan okunacak. Tefriş ve kolon blokları yoksayılanlara yazıldı.
+- **Kotlar:** `AAM-M_KOT PLAN` bloğunun KOT attribute'u. Doğru.
+
+**Şemanın yetersiz kaldığı yerler** (Claude bunları kendisi `desteklenmeyen_kalip` ve `dusuk_guven` notlarıyla bildirdi; Faz 3'te şema sürüm 2'ye girecek):
+1. **Bir pafta, iki yapı:** C14 hem kütüphane zemin katını hem spor kompleksinin üst seviyesini taşıyor. Şema bir paftaya tek kat yazdırdığı için C14 iki kez listelendi (denetim uyarısı). Pafta kaydına bölge (çerçeve içi alt küme ya da sınır kutusu) eklenmeli. Denetim, aynı paftanın farklı yapılar için tekrarını uyarı saymamalı.
+2. **Birden çok mahal bloğu:** Kütüphane mahalleri `AAM-MAHAL`, spor kompleksininkiler `AAMAHAL` bloğunda. `AdKaynagi.Blok` liste olmalı.
+3. **Birden çok doğrama etiketi bloğu:** 4 ayrı blok aynı KOD | BOY | EN düzeninde. `DogramaEtiketi` de liste olmalı.
+4. **Kütüphane bodrumlarında net alan poligonu yok:** Oda kaynağı kat (ya da yapı) bazında seçilebilmeli. Örneğin spor kompleksi için poligon katmanı, kütüphane bodrumu için duvar boşluğu.
+
+**Maliyet ve süre için Faz 3 seçenekleri** (karar kullanıcının; ölçüm gerektirir):
+- **Özeti küçültmek.** En büyük kalem 1500 satırlık etiket listesi ve oda aday satırları. Koordinat ondalıklarını kısaltmak ve tekrarlı "ad" metinlerini atmak girişi belirgin düşürür. Hedef ≤50 bin token, yani ≈$0,20 giriş.
+- **Effort'u düşürmek.** Effort `medium` ile aynı özet ölçülmeli; süre ve çıkış token'ı düşer. Kalite yine elle cevapla karşılaştırılarak değerlendirilmeli.
+- **Önbellek.** Talimat ve şema yalnız ≈4 bin token; özet her dosyada değiştiği için önbellek kazancı küçük. Aynı dosyada KONTROL çağrısı (§4.4) özeti yeniden kullanırsa orada fark eder.
