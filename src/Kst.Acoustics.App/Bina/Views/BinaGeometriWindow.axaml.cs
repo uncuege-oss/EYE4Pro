@@ -530,6 +530,7 @@ public partial class BinaGeometriWindow : Window
             IsEnabled = true;
             await IceriAktarimRaporuGoster(_sonIceriAktarmaRaporu);
         }
+        catch (CadDonusturucuYokException ex) { await DonusturucuEksikAsync(ex); }
         catch (Exception ex) { _vm.DurumMesaji = $"Mimari proje yüklenemedi: {ex.Message}"; }
         finally { IsEnabled = true; }
     }
@@ -675,11 +676,21 @@ public partial class BinaGeometriWindow : Window
             string birlesimStr = kaldirilanBirlesim > 0 ? $", {kaldirilanBirlesim} düşey birleşim kaldırıldı" : "";
             _vm.DurumMesaji = $"DXF güncellendi: '{kat.Ad}'  · {kat.Odalar.Count} oda, {kat.Acikliklar.Count} açıklık, {kat.DxfSegmentler.Count} segment{birlesimStr}{uyariStr}";
         }
+        catch (CadDonusturucuYokException ex) { await DonusturucuEksikAsync(ex); }
         catch (Exception ex)
         {
             _vm.DurumMesaji = $"Kat planı yüklenemedi: {ex.Message}";
         }
         finally { IsEnabled = true; }
+    }
+
+    /// DWG seçildi ama dönüştürücü yok: kullanıcıyı doğrudan kurulum penceresine götürür.
+    private async Task DonusturucuEksikAsync(CadDonusturucuYokException ex)
+    {
+        _vm.DurumMesaji = ex.Message;
+        IsEnabled = true;
+        await new Kst.Acoustics.App.Views.GerekliProgramlarWindow().ShowDialog(this);
+        _vm.DurumMesaji = "Dönüştürücü kurulduysa DWG dosyasını yeniden seçin.";
     }
 
     // ── Kat yüksekliği TextBox ────────────────────────────────────────────────

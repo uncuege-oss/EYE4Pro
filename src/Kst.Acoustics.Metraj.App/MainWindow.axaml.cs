@@ -19,7 +19,7 @@ public partial class MainWindow : Window
         base.OnOpened(e);
         
         var config = Kst.Acoustics.Metraj.Config.ConfigStore.Load();
-        if (string.IsNullOrEmpty(config.OdaConverterPath))
+        if (string.IsNullOrEmpty(Kst.Acoustics.Metraj.Config.ConfigStore.EtkinOdaYolu(config)))
         {
             var configWindow = new ConfigWindow();
             await configWindow.ShowDialog(this);

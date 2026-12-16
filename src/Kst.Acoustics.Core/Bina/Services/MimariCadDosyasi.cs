@@ -1,6 +1,11 @@
 using System.Diagnostics;
+using Kst.Acoustics.Core.Common.DisProgramlar;
 
 namespace Kst.Acoustics.Core.Bina.Services;
+
+/// <summary>DWG için dönüştürücü bulunamadı; arayüz "Gerekli Programlar" penceresini önerir.</summary>
+public sealed class CadDonusturucuYokException() : InvalidOperationException(
+    "DWG okumak için ODA File Converter gereklidir. Ana Sayfa'daki \"Gerekli Programlar\" penceresinden kurabilir ya da projeyi DXF olarak seçebilirsiniz.");
 
 /// <summary>DWG'yi kaynak dosyaya dokunmadan geçici DXF'e çevirir; oturum bitene kadar çıktıyı korur.</summary>
 public sealed class MimariCadDosyasi : IDisposable
@@ -16,7 +21,7 @@ public sealed class MimariCadDosyasi : IDisposable
         if (uzanti.Equals(".dxf", StringComparison.OrdinalIgnoreCase)) return new(Path.GetFullPath(kaynak));
         if (!uzanti.Equals(".dwg", StringComparison.OrdinalIgnoreCase)) throw new NotSupportedException("DWG veya DXF dosyası seçin.");
         var motor = MotorBul();
-        if (motor is null) throw new InvalidOperationException("DWG okumak için ODA File Converter veya AutoCAD gereklidir. Kurun ya da projeyi DXF olarak seçin. Özel motor yolu EYE4PRO_CAD_CONVERTER ortam değişkeniyle belirtilebilir.");
+        if (motor is null) throw new CadDonusturucuYokException();
         string klasor = Path.Combine(Path.GetTempPath(), "EYE4PRO-Bina", Guid.NewGuid().ToString("N"));
         var oturum = new MimariCadDosyasi(Path.Combine(klasor, "output", "source.dxf"), klasor);
         try
@@ -55,26 +60,17 @@ public sealed class MimariCadDosyasi : IDisposable
         catch { oturum.Dispose(); throw; }
     }
 
+    /// <summary>
+    /// EYE4PRO_CAD_CONVERTER her motoru gösterebilir (ör. accoreconsole). Ardından "Gerekli Programlar"
+    /// algılayıcısı ODA'yı (elle seçilen yol, PATH, Program Files, Metraj ayarı, macOS), sonra AutoCAD'i arar.
+    /// </summary>
     private static string? MotorBul()
     {
         string? configured = Environment.GetEnvironmentVariable("EYE4PRO_CAD_CONVERTER");
         if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured)) return configured;
-        foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
-        {
-            string path = Path.Combine(dir.Trim('"'), OperatingSystem.IsWindows() ? "ODAFileConverter.exe" : "ODAFileConverter");
-            if (File.Exists(path)) return path;
-        }
-        if (OperatingSystem.IsWindows())
-        {
-            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            foreach (string parent in new[] { Path.Combine(programFiles, "ODA"), Path.Combine(programFiles, "Open Design Alliance"), Path.Combine(programFiles, "Autodesk") })
-                if (Directory.Exists(parent))
-                    foreach (string dir in Directory.EnumerateDirectories(parent).OrderByDescending(p => p, StringComparer.OrdinalIgnoreCase))
-                        foreach (string exe in new[] { "ODAFileConverter.exe", "accoreconsole.exe" })
-                            if (File.Exists(Path.Combine(dir, exe))) return Path.Combine(dir, exe);
-        }
-        string mac = "/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter";
-        return File.Exists(mac) ? mac : null;
+        var algilayici = new DisProgramAlgilayici();
+        return algilayici.Tara(DisProgramKatalogu.OdaFileConverter).Yol
+            ?? algilayici.Tara(DisProgramKatalogu.AutoCadCoreConsole).Yol;
     }
 
     public void Dispose()

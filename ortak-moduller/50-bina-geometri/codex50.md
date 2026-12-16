@@ -497,3 +497,60 @@ Plan: `m50-akilli-ice-aktarma-plani.md` (B yolu: yerel ODA dönüşümü + yerel
 - **Sınırlar:**
   - Token sayısı kaba tahmindir; gerçek sayı Faz 2'de API token sayacıyla ölçülecek.
   - Çerçeve ve küme sayıları kat kararı değildir, yalnız kanıttır. Kararı YORUM çağrısı verecek.
+
+## 18. Akıllı içe aktarma Faz 0: dış program yönetimi — 2026-12-16
+
+Plan: `m50-akilli-ice-aktarma-plani.md` §5 ve §11. Kurulum dosyaları programa gömülmez; resmi siteden indirilir. `.e4bina` ve içe aktarma akışı değişmedi.
+
+**Kod**
+
+*Core, `Common/DisProgramlar/`:*
+- `DisProgramKatalogu`:
+  - ODA File Converter: gerekli, MSI, resmi https bağlantısı, yayıncı OPEN DESIGN ALLIANCE.
+  - AutoCAD Core Console: isteğe bağlı, yalnız algılanır.
+- `DisProgramAlgilayici` şu sırayla arar:
+  1. elle seçilen yol,
+  2. `EYE4PRO_CAD_CONVERTER` (yalnız exe adı tutarsa),
+  3. PATH,
+  4. Program Files (klasör adındaki sürüme göre en yeni; metin sırası değil),
+  5. Metraj `~/.kst-metraj/config.json`,
+  6. macOS uygulama yolu.
+
+  `AlgilamaOrtami`, sahte klasörlerle test edilebilmeyi sağlar.
+- `DisProgramAyarlari`: `%LOCALAPPDATA%\EYE4PRO\dis-programlar.json` (elle seçilen yollar, ilk çalıştırma bayrağı). Bozuk dosya boş ayar döner; yazma `GuvenliDosyaYazmaServisi` ile yapılır.
+- `KurulumDosyasiDogrulayici`: MSI biçim imzası, SHA-256, WinVerifyTrust (iptal kontrolü kapalı, yalnız önbellek) ve yayıncı CN eşleşmesi.
+- `DisProgramKurulumServisi`:
+  - İndirmede: https ve izinli alan adı kontrolü (yönlendirme sonrası dahil), 500 MB üst sınırı, ilerleme bildirimi, geçici dosya.
+  - Kurulumda: imza doğrulanır, `msiexec /i <msi> /norestart` tam arayüzle çalışır, ardından yeniden tarama yapılır ve indirilen dosya silinir.
+  - Çıkış kodları: 0, 3010, 1602 ve 1223 ayrı mesaj verir.
+  - Kurulum 0 ile bitse bile program bulunamazsa sonuç başarılı sayılmaz.
+
+*Core, Bina:*
+- `MimariCadDosyasi.MotorBul` artık algılayıcıyı kullanıyor. Dönüştürücü yoksa `CadDonusturucuYokException` atılıyor.
+
+*App:*
+- `Views/GerekliProgramlarWindow`: hem yönetim penceresi hem ilk çalıştırma sihirbazı.
+- `EngineeringHomeWindow`: üst köşede "Gerekli Programlar" düğmesi ve ilk açılış kontrolü.
+- `BinaGeometriWindow`: dönüştürücü yoksa pencereyi açar.
+
+*Metraj:*
+- `ConfigStore.EtkinOdaYolu`: Metraj ayarı, sonra ortak ayar, sonra Program Files. Proje referansı eklenmedi; ortak ayarı yalnız JSON olarak okur.
+
+**Doğrulama**
+- Yeni `tests/DisProgram.Regression` **42/42** geçti. Ağa çıkmaz ve program kurmaz; HTTP ve msiexec sahte nesnelerle taklit edilir. Kapsanan konular:
+  - katalog,
+  - izinli adres (http, benzer ad ve sonek hileleri reddedilir),
+  - algılama önceliği ve sürüm sıralaması,
+  - ayar dosyası (gidiş-dönüş ve bozuk dosya),
+  - MSI olmayan dosyanın ve imzasız MSI'nin reddi,
+  - gerçek ODA 27.11 MSI'sinin imzası ve yayıncısı,
+  - yanlış yayıncının reddi,
+  - yönlendirme ve boyut sınırları,
+  - 404 mesajı,
+  - imzasız indirmenin hiç çalıştırılmaması,
+  - indirilen dosyanın silinmesi; kullanıcı dosyasının korunması,
+  - 1602 iptal mesajı,
+  - "kuruldu ama bulunamadı" durumu.
+- Yeşilova DWG'si yeni arama koduyla dönüştürüldü: Program Files\ODA\ODAFileConverter 27.11.0, 3,8 sn.
+- 13 Bina regresyonunun hepsi ve Metraj testleri (38/38) geçti. Çözüm derlemesi 0 hata; tek uyarı önceden var olan xUnit1013.
+- Pencere gerçek uygulamada ekran görüntüsüyle denenmedi.

@@ -22,7 +22,7 @@
     </Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,*,Auto" Margin="16,8">
-    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="18">
+    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="18">
       <Viewbox Width="100" Height="100">
         <Grid Width="150" Height="150">
           <Image Source="/Assets/eye4pro-original.jpg" Stretch="Uniform" />
@@ -36,6 +36,7 @@
         <TextBlock Text="Akustik, Elektrik, Mekanik, İnşaat, Çevre, Harita Ve Mimarlık Disiplinleri İçin Modüler Çalışma Alanları" Foreground="#8BA4BA" FontSize="12" TextWrapping="Wrap" />
         <TextBlock Text="{x:Static app:App.VersionLabel}" Foreground="#A8BED0" FontSize="12" />
       </StackPanel>
+      <Button Grid.Column="2" VerticalAlignment="Center" Content="Gerekli Programlar" Background="#1B2B3A" Foreground="#CAD5DF" BorderBrush="#2E465B" BorderThickness="1" CornerRadius="5" Padding="12,6" ToolTip.Tip="ODA File Converter gibi dış programların durumunu gösterir ve eksik olanı kurar" Click="OpenGerekliProgramlar_OnClick" />
     </Grid>
     <Grid Grid.Row="1" ColumnDefinitions="*,*" RowDefinitions="3.2*,2.5*,1.8*,1.5*">
       <Border Grid.Row="0" Grid.Column="0" Classes="family" BorderBrush="#176CA6">

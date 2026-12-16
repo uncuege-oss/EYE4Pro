@@ -174,14 +174,15 @@ public class MainViewModel : INotifyPropertyChanged
                 StatusText = "DWG dosyası dönüştürülüyor...";
                 var config = Kst.Acoustics.Metraj.Config.ConfigStore.Load();
 
-                if (string.IsNullOrEmpty(config.OdaConverterPath))
+                string? odaYolu = Kst.Acoustics.Metraj.Config.ConfigStore.EtkinOdaYolu(config);
+                if (string.IsNullOrEmpty(odaYolu))
                 {
-                    StatusText = "Hata: ODA File Converter yolu ayarlanmamış. Ayarlar → ODA yolunu belirtin, veya doğrudan DXF dosyası kullanın.";
+                    StatusText = "Hata: ODA File Converter bulunamadı. EYE4PRO Ana Sayfa → Gerekli Programlar'dan kurun, Ayarlar'dan yolunu belirtin veya doğrudan DXF dosyası kullanın.";
                     IsBusy = false;
                     return;
                 }
 
-                var converter = new DwgToDxfConverter(config.OdaConverterPath);
+                var converter = new DwgToDxfConverter(odaYolu);
 
                 if (!converter.IsConverterAvailable())
                 {

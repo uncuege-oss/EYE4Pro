@@ -29,7 +29,11 @@ public partial class EngineeringHomeWindow : Window
         InitializeComponent();
         UpdateResponsiveSizes();
         SizeChanged += (_, _) => UpdateResponsiveSizes();
+        Opened += async (_, _) => await GerekliProgramlarWindow.IlkCalistirmadaGosterAsync(this);
     }
+
+    private async void OpenGerekliProgramlar_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await new GerekliProgramlarWindow().ShowDialog(this);
 
     private void UpdateResponsiveSizes()
     {

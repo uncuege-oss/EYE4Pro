@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 3 (2026-12-16). **Faz 1 (çizim özeti) tamamlandı** — sonuçlar §10 ve codex50 §17.
-> Diğer fazlar başlamadı.
+> **Durum:** Sürüm 3 (2026-12-16). **Faz 1 (çizim özeti)** ve **Faz 0 (dış program yönetimi)**
+> tamamlandı — sonuçlar §10, §11 ve codex50 §17, §18. Diğer fazlar başlamadı.
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -185,8 +185,11 @@ aynı katalog oradan da kullanılır.
   Bu bilgisayardaki 27.11 MSI'si geçerli imzalı. Sabit sürüm için SHA-256 ayrıca kontrol edilir.
   İmza geçersizse kurulum yapılmaz.
 - Kurulum yalnız kullanıcı **İndir ve Kur**'a bastığında başlar. Windows yönetici izni penceresi
-  (UAC) görünür. Lisans koşulları kurulum programında kullanıcıya gösterilir. MSI pasif modda
-  çalıştırılır (`msiexec /i … /passive`).
+  (UAC) görünür. Lisans koşulları kurulum programında kullanıcıya gösterilir. MSI kendi tam
+  arayüzüyle çalıştırılır (`msiexec /i … /norestart`); pasif mod lisans ekranını atladığı için
+  Faz 0'da kullanılmadı.
+- SHA-256 hesaplanır ve sonuçta raporlanır, fakat sabitlenmez: resmi Windows bağlantısı sürüm
+  numarası taşımadığı için her ODA sürümünde değişir. Güven, imza + yayıncı adı kontrolüne dayanır.
 - Dosya `%LOCALAPPDATA%\EYE4PRO\indirilenler` altına iner, kurulumdan sonra silinir.
 - Doğrudan bağlantı değişir veya indirme başarısız olursa: **İndirme Sayfasını Aç** + **Kurulum
   Dosyasını Seç** (bugün kullanıcının yaptığı gibi elle indirilen dosya; aynı imza kontrolü).
@@ -212,7 +215,7 @@ aynı katalog oradan da kullanılır.
 
 | Faz | İş | Bitti sayılır | API harcaması |
 |---|---|---|---|
-| **0. Dış program yönetimi** | Katalog, algılama, Gerekli Programlar penceresi, ilk çalıştırma sihirbazı, indirme + imza doğrulama + kurulum; Metraj ortak ayar | ODA eksik bir bilgisayarda programdan indirilip kuruluyor; imzasız/yanlış dosya reddediliyor | Yok |
+| **0. Dış program yönetimi** ✅ | Katalog, algılama, Gerekli Programlar penceresi, ilk çalıştırma sihirbazı, indirme + imza doğrulama + kurulum; Metraj ortak ayar | ODA eksik bir bilgisayarda programdan indirilip kuruluyor; imzasız/yanlış dosya reddediliyor | Yok |
 | **1. Çizim özeti** ✅ | `CizimOzeti` üretici + `ImportPreview` CLI komutu; Yeşilova, Beylerbeyi, berecik özetleri | Özet boyutu ölçülü ve sabit; Yeşilova özetinde mahal blokları, net alan katmanı, doğrama etiketleri ve birim kanıtı görünüyor | Yok |
 | **2. Fizibilite (YORUM çağrısı)** | Şema + talimat taslağı; Yeşilova özetiyle tek çağrı; yorumun elle doğrulanması | Doğru birim, kat paftaları, oda/ad/açıklık kaynakları; **token, süre ve maliyet ölçülmüş** | Birkaç çağrı, kullanıcı onayıyla |
 | **3. Strateji motoru** | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal; kapı/pencere sayıları doğrama etiketleriyle tutarlı; M08 kuru çalıştırmada eşleşmeyen açıklık hedefi | Faz 2 yorumu yeniden kullanılır |
@@ -230,7 +233,7 @@ aynı katalog oradan da kullanılır.
 
 | Konu | Durum |
 |---|---|
-| ODA doğrudan indirme bağlantısı | Resmi sayfa ve kalıcı bağlantı Faz 0'da doğrulanır. Bağlantı değişirse "sayfayı aç + dosya seç" yedeği var. |
+| ODA doğrudan indirme bağlantısı | Faz 0'da doğrulandı (2026-12-16): `https://www.opendesign.com/guestfiles/get?filename=ODAFileConverter_QT6_vc16_amd64dll.msi`; sürümsüz, her zaman güncel sürümü verir. Bağlantı değişirse "İndirme Sayfası + Kurulum Dosyasını Seç" yedeği var. |
 | ODA lisansı | Ücretsiz kullanım; programa gömülmüyor, resmi bağlantıdan indiriliyor. Kurulumda lisans koşulları kullanıcıya gösteriliyor. |
 | Çevrimiçi katalog | Bağlantı/sürüm güncellemesi için genel erişimli bir adres gerekirse karar verilecek (ör. ürün web sitesi). Başlangıçta katalog programla gelir. |
 | Maliyet | Dosya başı tutar Faz 2'de ölçülecek. Her deneme gerçek ücrettir; kullanıcı onayıyla yapılır. |
@@ -265,3 +268,30 @@ Token sayıları kaba tahmindir (karakter/3,2); Faz 2'de API token sayacıyla ke
 - **Kat ayırma:** Paftaların kat kimliği bazen yalnız kotlardan anlaşılıyor (Yeşilova). Yorum talimatı "başlık yoksa çerçeve kotlarından ve mahal numaralarından kat çıkar" kuralını içermeli.
 - **Oda kaynağı:** Yeşilova'da `00-Net Piyes Alani` 109/109 etiketli; doğrudan "kapalı poligon katmanı" stratejisi uygun. Beylerbeyi'de net alan poligonu yok, fakat `TARAMA2` taraması 131/296 etiketli; "tarama katmanı" stratejisi adayı. berecik'te etiketli poligon zayıf (7/121); "duvar katmanlarından boşluk tarama" stratejisine gidecek.
 - **Kapı/pencere:** Yeşilova'da DIMPK etiketleri (313) ve kapı blokları ayrı listelerde; eşleme kararı motorda (Faz 3) yapılacak.
+
+## 11. Faz 0 sonucu — dış program yönetimi (2026-12-16)
+
+**Kullanıcının göreceği:**
+- **Ana Sayfa → Gerekli Programlar:** Uygulamada bir Ayarlar menüsü olmadığı için düğme ana sayfanın üst köşesinde. Her program için durum (kurulu/sürüm/yol/eksik) ve şu düğmeler var:
+  - **İndir ve Kur** (ya da kuruluysa **Güncelle**),
+  - **Kurulum Dosyasını Seç…**,
+  - **Yolu Elle Seç…**,
+  - **İndirme Sayfası**,
+  - **Yeniden Tara**.
+- **İlk çalıştırma:** Ana sayfa ilk açıldığında gerekli bir program eksikse aynı pencere sihirbaz metniyle bir kez açılır. Hiçbir şey eksik değilse sessizce "tamamlandı" işaretlenir.
+- **M50:** DWG seçildiğinde dönüştürücü yoksa "Gerekli Programlar" penceresi doğrudan açılır.
+- **Metraj:** Kendi ayarındaki yol boşsa ortak ayarda seçilen yolu, o da yoksa Program Files altındaki ODA'yı kullanır. ODA kuruluysa Metraj artık ayar penceresi açmıyor.
+
+**Güvenlik zinciri:**
+1. İndirme yalnız katalogdaki https adresinden yapılır. Yönlendirme sonrasındaki son adres de `opendesign.com` veya bir alt alan adı olmalıdır.
+2. Dosya en fazla 500 MB olabilir. Yarım indirme `.indiriliyor` olarak tutulur ve hata olursa silinir.
+3. Dosyanın MSI biçiminde olduğu kontrol edilir.
+4. WinVerifyTrust ile imza doğrulanır ve yayıncı ortak adı `OPEN DESIGN ALLIANCE` olmalıdır.
+5. Windows Installer tam arayüzle açılır; kullanıcı lisans ekranını ve UAC'yi kendisi onaylar.
+6. Kurulumdan sonra program yeniden taranır. İndirilen MSI silinir; kullanıcının seçtiği MSI silinmez.
+
+**Kalan işler ve sınırlar:**
+- İmza iptal (revocation) kontrolü çevrimdışı çalışabilmek için kapalı; yalnız önbellekteki bilgi kullanılır.
+- Sihirbazın "yapay zekâ hesabını bağla" adımı Faz 2'ye kaldı.
+- macOS kurulumu yok; macOS'ta yalnız algılama yapılır.
+- Pencere gerçek uygulamada ekran görüntüsüyle denenmedi; davranış, derleme ve regresyon testleriyle doğrulandı.
