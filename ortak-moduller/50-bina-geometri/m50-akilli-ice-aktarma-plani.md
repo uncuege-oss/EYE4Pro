@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 4 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
-> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. Faz 4 (KONTROL çağrısı) başlamadı.
+> **Durum:** Sürüm 5 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
+> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22).
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -219,7 +219,7 @@ aynı katalog oradan da kullanılır.
 | **1. Çizim özeti** ✅ | `CizimOzeti` üretici + `ImportPreview` CLI komutu; Yeşilova, Beylerbeyi, berecik özetleri | Özet boyutu ölçülü ve sabit; Yeşilova özetinde mahal blokları, net alan katmanı, doğrama etiketleri ve birim kanıtı görünüyor | Yok |
 | **2. Fizibilite (YORUM çağrısı)** ✅ | Şema + talimat taslağı; Yeşilova özetiyle tek çağrı; yorumun elle doğrulanması | Doğru birim, kat paftaları, oda/ad/açıklık kaynakları; **token, süre ve maliyet ölçülmüş** | Birkaç çağrı, kullanıcı onayıyla |
 | **3. Strateji motoru** ✅ | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal (**116**); kapı/pencere sayıları doğrama etiketleriyle tutarlı (**kısmen**: 153/313 etiket eşleşti, §13); M08 kuru çalıştırmada eşleşmeyen açıklık (**0**) | Faz 2 yorumu yeniden kullanıldı; harcama yok |
-| **4. KONTROL çağrısı + güvenlik ağı** | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor; bozuk öneriler reddediliyor | Az, onayla |
+| **4. KONTROL çağrısı + güvenlik ağı** ✅ | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor (**✓** K1 WC odası "104 MERDİVEN" adlıydı, düzeltildi); bozuk öneriler reddediliyor (**✓**, elle 12 öneride 8 ret; gerçek çağrıda 2 zararlı silme reddedildi) | ChatGPT tek çağrı **$0,074** |
 | **5. M50 arayüzü** | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor | Kullanım başına |
 | **6. Kalite döngüsü** | Arşiv, fark ölçümü, test koşucusu, talimat sürümleme | Her değişiklik test setinde ölçülüyor | Test başına, onayla |
 | **7. Zor dosyalar** | Yeni DWG'lerle strateji sözlüğünü genişletme | Ölçütler dosya çeşitliliğiyle iyileşiyor | Onayla |
@@ -408,3 +408,38 @@ Motor `CizimYorumuMotoru`, YORUM kararlarını çizime uygular ve her yapı içi
   - Spor kompleksinin C14'teki üst seviyesi (2. Kat, 2 oda) yok.
   - Kütüphane bodrumu için C12 yerine C11'i bölgeyle verdi. Sonuç aynı alana düşüyor, ancak oraya düşen 100 serisi servis etiketleri (106 BAY WC, 108 ASANSÖR) bodruma ad olarak geldi.
 - **Sonuç:** Bu dosyada ChatGPT (sol, medium) yaklaşık 3,5 kat ucuz ve 2 kat hızlı; adlı mahal sayısı daha yüksek, ama iki kat paftasını kaçırdı. Faz 4 KONTROL çağrısı ve test seti iki sağlayıcıyı aynı ölçütlerle karşılaştırmalı.
+
+## 15. Faz 4 sonucu — KONTROL çağrısı ve güvenlik ağı (2026-12-16)
+
+Tamamlandı. Kullanıcı onaylı tek ChatGPT çağrısıyla bitiş ölçütü karşılandı (aşağıda "Ücretli çağrı").
+
+**Akış (`--kontrol`):** YORUM motoru modeli kurar → her kat için PNG ve metin listesi → model yalnız güvenli düzeltme önerir → güvenlik ağı süzer ve uygular → M08 kuru çalıştırma → düzeltilmiş `.e4bina` + rapor.
+
+- **Kat görüntüsü (§4.4):** Tek görüntüde kaynak çizim (gri) ve üretilen model üst üste. Oda dolguları ve R kodları, kapılar turuncu, pencereler mavi (A kodları), adaylar mor kesikli (D kodları), mahal etiketleri kırmızı artı ve metin. Uzun kenar 1.568 px. Kaynak plan ile bindirmeyi ayrı görüntü yapmak yerine birleştirdim; token yarıya iniyor ve model iki görüntüyü eşleştirmek zorunda kalmıyor.
+- **Metin listesi:** Odalar (ad, alan, yazılı alan, içine düşen etiketler), odaya düşmeyen etiketler (en yakın odayla), açıklıklar (tip, genişlik, doğrama kodu, komşu odalar), adaylar. Koordinatlar katın yerel çerçevesinde.
+- **Aday:** Duvara oturtulamayan kapı/pencere bloğu 1,5 m'ye kadar gevşek toleransla en yakın paralel oda kenarına yansıtılır. Model "aday_ekle" demedikçe modele girmez.
+- **Düzeltme şeması:** `oda_adi`, `oda_degil`, `aciklik_tipi`, `aciklik_iptal`, `aday_ekle` + kontrol listesi + özet. Her iki sağlayıcının katı JSON kurallarına uyuyor (test).
+- **Güvenlik ağı (§4.5):**
+  - Düşük güven, bilinmeyen kat/hedef/işlem ve aynı hedefe ikinci öneri reddedilir.
+  - Yeni oda adı o katın mahal etiketlerinden biri olmalı ve etiket odanın içinde ya da 1,5 m yakınında olmalı. Ad modelin yazdığından değil, çizimdeki etiketten alınır.
+  - İçinde mahal etiketi olan oda "oda değil" yapılamaz; yalnız etiketsiz poligon kaldırılır (ilk sürümde alanı uymayan etiketli oda silinebiliyordu, ücretli çağrı bunun zararlı olduğunu gösterdi). Kaldırılan odanın kenarında kalıp başka odaya değmeyen açıklıklar iptal edilir.
+  - Doğrama koduyla (K… kapı, P…/W… pencere) çelişen tip değişikliği ve kodlu açıklığın iptali reddedilir. Tip değişikliği ve iptal komşu yüz yansımasına da uygulanır.
+  - Aday genişliği kapıda 0,6–3 m, pencerede 0,3–8 m olmalı. Eklenen aday M08'de bir duvara eşleşmezse geri alınır.
+  - Uygulanan ve reddedilen her öneri ile kontrol listesi maddeleri `BinaKat.IceriAktarimNotlari`'na yazılır. `.e4bina` şeması değişmedi.
+- **Yeşilova (Claude v2 yorumu, ücretsiz kuru çalıştırma):** 8 kat, 129 oda, 181 açıklık, 1 aday, 28 odaya düşmeyen etiket. Tahmini giriş ≈27 bin token (metin ≈14 bin + 8 görüntü ≈14 bin). Tahmini tutar: Claude ≈$0,11 giriş + en fazla $0,32 çıkış; ChatGPT ≈$0,05 + en fazla $0,16.
+- **Elle hazırlanmış 12 öneri (Yeşilova):** 4 uygulandı, 8 reddedildi (uydurma ad, uzak etiket, alanı uyan odayı silme, K3 kodlu kapıyı pencere yapma, K1 kodlu kapıyı silme, düşük güven, olmayan kat, bilinmeyen işlem). M08 eşleşmeyen açıklık iki yapıda da 0 → 0.
+- **Paketten görülen gerçek hata adayları (KONTROL'ün yakalaması beklenenler):**
+  - Kütüphane bodrumu (K3) tek oda "B01 KÜTÜPHANE" 915 m², yazılı 1.280 m²; içine B11 MERDİVEN, 106/107 WC, 108 ASANSÖR etiketleri düşüyor.
+  - Kütüphane alt bodrumu (K4) 14 odadan 13'ü adsız ("Oda n"); B11 MERDİVEN 165 m² (yazılı 17,9).
+  - Spor zemin (K7) "Z53 HAVUZ ÇEVRESİ-KORİDOR" 1.517 m² (yazılı 927); içine iki havuz etiketi düşüyor.
+  - Kütüphane 1. kat (K1) R5 "104 MERDİVEN" içine 106 BAY WC etiketi düşüyor.
+  - Bunların çoğu geometri sorunu; KONTROL bunları ancak kontrol listesine yazabilir. Ad düzeltmesi ve sahte oda kaldırma ise uygulanabilir.
+
+
+**Ücretli çağrı (kullanıcı onaylı, tek):** ChatGPT `gpt-6.2-sol`, effort medium, standart hız; girdi Claude v2 yorumuyla kurulan model.
+- 24.398 giriş + 2.482 çıkış token (353 düşünme), 43 sn (ilk metin 13 sn), **$0,074**. Katı şema kabul edildi; cevap ilk denemede okunabildi.
+- 3 öneri, 20 kontrol listesi maddesi.
+- **Gerçek hata yakalandı ve düzeltildi:** Kütüphane 1. kat R5 "104 MERDİVEN" adını taşıyordu; görüntüde WC bloğu olduğu ve merdiven etiketinin sağdaki ayrı merdivende olduğu açık. Ad çizimdeki "106 BAY WC & LVB." etiketinden yazıldı.
+- **İki zararlı öneri:** Kütüphane bodrumu R1 (915 m²) ve alt bodrum R3 (165 m²) için "oda değil". Teşhis doğru (poligonlar birden çok hacmi birleştiriyor), ama silmek kütüphane alanını M08'den düşürürdü. İlk sürüm alanları uymadığı için bunları uyguladı. Kural sıkılaştırıldı (etiketli oda silinmez), talimat düzeltildi (yanlış sınır kontrol listesine). Kayıtlı cevap yeniden uygulandığında: 1 uygulandı, 2 reddedildi, kontrol listesi 22 madde. M08 eşleşmeyen açıklık iki yapıda da 0 → 0.
+- **Kontrol listesinin kalitesi:** Paket listesinden çıkardığım hata adaylarının hepsini buldu (birleşik bodrum, adsız alt bodrum, havuz çevresi alan farkı = iki havuz alanı, WC etiketlerinin fuayeye düşmesi). Ayrıca modellenmemiş sığınak, merdiven/asansör kuyuları, LK kodlu 0,60 m pencere ve kesilmiş Z05 kütüphanesi gibi listede doğrudan yazmayan noktaları görüntüden yakaladı. D1 adayını kanıt yetersiz diye eklemedi.
+- **Sonuç:** KONTROL ucuz ve hızlı (YORUM çağrısının yaklaşık 2/5'i). Asıl değeri otomatik düzeltmeden çok kontrol listesinde; Yeşilova'daki ana sorunlar geometri (oda sınırı) ve KONTROL bunları yalnız işaret edebiliyor. Faz 5'te kontrol listesi M50 arayüzünde katın üstünde gösterilmeli.

@@ -1,14 +1,9 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
-using Anthropic;
-using Anthropic.Models.Beta.Messages;
 using Kst.Acoustics.Core.Bina.Models;
 using Kst.Acoustics.Core.Bina.Services;
-using OpenAI.Responses;
 
-// OpenAI Responses API paketi 2.15.0'da [Experimental] işaretli; yalnız bu araçta kullanılıyor.
-#pragma warning disable OPENAI001
 
 /// <summary>
 /// M50 akıllı içe aktarma: YORUM çağrısı. Claude (Anthropic) ya da ChatGPT (OpenAI) ile.
@@ -24,17 +19,7 @@ using OpenAI.Responses;
 /// </summary>
 internal static class CizimYorumuKomutu
 {
-    /// Liste fiyatları USD / milyon token. Claude: 2026-11-03 SDK belgesi. ChatGPT: developers.openai.com fiyat sayfası
-    /// (2026-12-16, gpt-6.2-sol standart hız; kullanıcı kararı: sol + medium + standart hız).
-    private sealed record Saglayici(string Kod, string Ad, string VarsayilanModel, double GirisFiyati, double CikisFiyati, string AnahtarDegiskeni);
-
-    private static readonly Saglayici Claude = new("claude", "Claude (Anthropic)", "claude-opus-5-5", 4.0, 20.0, "ANTHROPIC_API_KEY");
-    private static readonly Saglayici ChatGpt = new("chatgpt", "ChatGPT (OpenAI)", "gpt-6.2-sol", 2.0, 10.0, "OPENAI_API_KEY");
-    private static readonly Saglayici[] Saglayicilar = [Claude, ChatGpt];
     private const int VarsayilanMaksCikis = 32000;
-
-    /// Çağrının sağlayıcıdan bağımsız sonucu.
-    private sealed record CagriSonucu(string Metin, bool Tamam, string Durma, string Model, long Giris, long Cikis, string Ayrinti, bool Reddedildi);
 
     public static async Task<int> CalistirAsync(string[] args)
     {
@@ -61,7 +46,7 @@ internal static class CizimYorumuKomutu
             double tahminiGiris = karakter / 1.5; // Faz 2 ölçümü (Claude): Yeşilova 147.030 karakter = 96.421 token
             Console.WriteLine($"İstek: talimat {CizimYorumuSozlesmesi.Talimat.Length:N0} + şema {CizimYorumuSozlesmesi.Sema.Length:N0} + özet {ozetJson.Length:N0} karakter");
             Console.WriteLine($"Tahmini giriş ≈{tahminiGiris / 1000:F0} bin token (karakter/1,5; Claude ölçümü, ChatGPT için kaba). Çıkış üst sınırı {MaksCikis:N0} token.");
-            foreach (var s in Saglayicilar)
+            foreach (var s in YapayZekaCagrisi.Saglayicilar)
                 Console.WriteLine($"  {s.Ad,-20} {s.VarsayilanModel,-16} giriş ≈${tahminiGiris * s.GirisFiyati / 1e6:F2}, çıkış en fazla ${MaksCikis * s.CikisFiyati / 1e6:F2}");
 
             if (Deger("--yorum-dosyasi") is { } kayitli)
@@ -74,23 +59,17 @@ internal static class CizimYorumuKomutu
                 return 0;
             }
 
-            var saglayici = SaglayiciSec(Deger("--saglayici"));
+            var saglayici = YapayZekaCagrisi.Sec(Deger("--saglayici"), "YORUM çağrısı hangi sağlayıcıyla yapılsın?");
             if (saglayici is null) return 64;
             string model = Deger("--model") ?? saglayici.VarsayilanModel;
             string effort = Deger("--effort") ?? "medium";
 
             if (say)
             {
-                if (saglayici == Claude)
+                if (saglayici == YapayZekaCagrisi.Claude)
                 {
-                    var sayim = await ClaudeIstemcisi().Beta.Messages.CountTokens(new MessageCountTokensParams
-                    {
-                        Model = model,
-                        System = new List<BetaTextBlockParam> { new() { Text = CizimYorumuSozlesmesi.Talimat } },
-                        Messages = [new BetaUserMessageParam { Content = mesaj }],
-                        OutputConfig = new BetaOutputConfig { Format = new BetaJsonOutputFormat { Schema = Sema() } },
-                    });
-                    Console.WriteLine($"Gerçek giriş: {sayim.InputTokens:N0} token → ${sayim.InputTokens * saglayici.GirisFiyati / 1e6:F3} (kaba tahmin {tahminiGiris:N0} idi)");
+                    long sayim = await YapayZekaCagrisi.ClaudeSayAsync(model, CizimYorumuSozlesmesi.Talimat, CizimYorumuSozlesmesi.Sema, mesaj, []);
+                    Console.WriteLine($"Gerçek giriş: {sayim:N0} token → ${sayim * saglayici.GirisFiyati / 1e6:F3} (kaba tahmin {tahminiGiris:N0} idi)");
                 }
                 else Console.WriteLine("ChatGPT için ücretsiz token sayımı bu araçta yok; yukarıdaki kaba tahmin geçerli.");
                 if (!gonder) return 0;
@@ -98,13 +77,11 @@ internal static class CizimYorumuKomutu
 
             Console.WriteLine($"Gönderiliyor: {saglayici.Ad}, {model}, effort {effort}…");
             var sure = Stopwatch.StartNew();
-            var sonuc = saglayici == Claude
-                ? await ClaudeCagirAsync(model, effort, MaksCikis, mesaj, sure)
-                : await ChatGptCagirAsync(model, effort, MaksCikis, mesaj, sure);
-            sure.Stop();
+            var sonuc = await YapayZekaCagrisi.CagirAsync(saglayici, model, effort, MaksCikis, CizimYorumuSozlesmesi.Talimat,
+                CizimYorumuSozlesmesi.Sema, "cizim_yorumu", mesaj, [], sure);
 
             double tutar = (sonuc.Giris * saglayici.GirisFiyati + sonuc.Cikis * saglayici.CikisFiyati) / 1e6;
-            string ek = saglayici == Claude ? "" : "-" + saglayici.Kod;
+            string ek = saglayici == YapayZekaCagrisi.Claude ? "" : "-" + saglayici.Kod;
             string yorumYolu = Path.Combine(klasor, ad + ".yorum" + ek + ".json");
             string raporYolu = Path.Combine(klasor, ad + ".yorum" + ek + "-rapor.txt");
             var rapor = new StringBuilder()
@@ -138,181 +115,6 @@ internal static class CizimYorumuKomutu
             return 2;
         }
     }
-
-    // ── Sağlayıcı seçimi ───────────────────────────────────────────────────────
-
-    private static string? Anahtar(string degisken) =>
-        Environment.GetEnvironmentVariable(degisken) is { Length: > 0 } s ? s
-        : OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable(degisken, EnvironmentVariableTarget.User) is { Length: > 0 } u ? u
-        : null;
-
-    /// Bayrak verilmişse onu kullanır; yoksa sağlayıcıları anahtar durumlarıyla listeler ve kullanıcıya sorar.
-    private static Saglayici? SaglayiciSec(string? bayrak)
-    {
-        if (bayrak is not null)
-        {
-            var s = Saglayicilar.FirstOrDefault(x => x.Kod.Equals(bayrak, StringComparison.OrdinalIgnoreCase));
-            if (s is null) Console.Error.WriteLine($"Bilinmeyen sağlayıcı '{bayrak}'. Seçenekler: {string.Join(", ", Saglayicilar.Select(x => x.Kod))}.");
-            else if (s == ChatGpt && Anahtar(s.AnahtarDegiskeni) is null) { Console.Error.WriteLine($"{s.AnahtarDegiskeni} tanımlı değil."); return null; }
-            return s;
-        }
-
-        Console.WriteLine();
-        Console.WriteLine("Yorumu hangi yapay zekâ yapsın?");
-        for (int i = 0; i < Saglayicilar.Length; i++)
-        {
-            var s = Saglayicilar[i];
-            string durum = Anahtar(s.AnahtarDegiskeni) is not null ? "anahtar hazır"
-                : s == Claude ? $"{s.AnahtarDegiskeni} yok (ant profili varsa çalışır)" : $"{s.AnahtarDegiskeni} yok";
-            Console.WriteLine($"  [{i + 1}] {s.Ad,-20} {s.VarsayilanModel,-16} {durum}");
-        }
-        if (Console.IsInputRedirected)
-        {
-            Console.Error.WriteLine("Etkileşimsiz çalıştırma: sağlayıcıyı --saglayici claude|chatgpt ile verin.");
-            return null;
-        }
-        while (true)
-        {
-            Console.Write($"Seçiminiz (1-{Saglayicilar.Length}, boş = vazgeç): ");
-            string? cevap = Console.ReadLine()?.Trim();
-            if (string.IsNullOrEmpty(cevap)) { Console.WriteLine("Vazgeçildi; API'ye bir şey gönderilmedi."); return null; }
-            var s = int.TryParse(cevap, out int n) && n >= 1 && n <= Saglayicilar.Length ? Saglayicilar[n - 1]
-                : Saglayicilar.FirstOrDefault(x => x.Kod.Equals(cevap, StringComparison.OrdinalIgnoreCase));
-            if (s is null) continue;
-            if (s == ChatGpt && Anahtar(s.AnahtarDegiskeni) is null)
-            {
-                Console.WriteLine($"{s.AnahtarDegiskeni} tanımlı değil; başka bir seçim yapın.");
-                continue;
-            }
-            return s;
-        }
-    }
-
-    private static Dictionary<string, JsonElement> Sema() =>
-        JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(CizimYorumuSozlesmesi.Sema)!;
-
-    private static AnthropicClient ClaudeIstemcisi() =>
-        Anahtar(Claude.AnahtarDegiskeni) is { } k ? new AnthropicClient { ApiKey = k } : new AnthropicClient();
-
-    // ── Claude ─────────────────────────────────────────────────────────────────
-
-    private static async Task<CagriSonucu> ClaudeCagirAsync(string model, string effort, int maksCikis, string mesaj, Stopwatch sure)
-    {
-        var parametre = new MessageCreateParams
-        {
-            Model = model,
-            MaxTokens = maksCikis,
-            Betas = ["server-side-fallback-2026-07-01"],
-            Fallbacks = new Default(),
-            System = new List<BetaTextBlockParam> { new() { Text = CizimYorumuSozlesmesi.Talimat } },
-            Messages = [new BetaUserMessageParam { Content = mesaj }],
-            OutputConfig = new BetaOutputConfig
-            {
-                Effort = effort switch
-                {
-                    "low" => Effort.Low, "high" => Effort.High, "xhigh" => Effort.Xhigh, "max" => Effort.Max, _ => Effort.Medium
-                },
-                Format = new BetaJsonOutputFormat { Schema = Sema() },
-            },
-        };
-        var metin = new StringBuilder();
-        long giris = 0, cikis = 0, onbellekOku = 0, onbellekYaz = 0;
-        string? durma = null, gercekModel = null;
-        TimeSpan? ilkToken = null;
-        await foreach (var olay in ClaudeIstemcisi().Beta.Messages.CreateStreaming(parametre))
-        {
-            if (olay.TryPickStart(out var bas))
-            {
-                gercekModel = bas.Message.Model;
-                giris = bas.Message.Usage.InputTokens;
-                onbellekOku = bas.Message.Usage.CacheReadInputTokens ?? 0;
-                onbellekYaz = bas.Message.Usage.CacheCreationInputTokens ?? 0;
-            }
-            else if (olay.TryPickContentBlockDelta(out var parca) && parca.Delta.TryPickText(out var t))
-            {
-                ilkToken ??= sure.Elapsed;
-                metin.Append(t.Text);
-            }
-            else if (olay.TryPickDelta(out var son))
-            {
-                // ApiEnum.ToString() JSON biçiminde döner ("\"end_turn\""); tırnaklar atılır.
-                durma = son.Delta.StopReason?.ToString()?.Trim('"');
-                cikis = son.Usage.OutputTokens;
-                if (son.Usage.InputTokens is long g && g > 0) giris = g;
-            }
-        }
-        return new CagriSonucu(metin.ToString(), durma == "end_turn", durma ?? "?", gercekModel ?? model, giris, cikis,
-            $"(ilk metin {ilkToken?.TotalSeconds:F1} sn; önbellekten okunan {onbellekOku:N0}, yazılan {onbellekYaz:N0} token)",
-            durma == "refusal");
-    }
-
-    // ── ChatGPT ────────────────────────────────────────────────────────────────
-
-    private static async Task<CagriSonucu> ChatGptCagirAsync(string model, string effort, int maksCikis, string mesaj, Stopwatch sure)
-    {
-        var istemci = new ResponsesClient(Anahtar(ChatGpt.AnahtarDegiskeni)!);
-        var secenek = new CreateResponseOptions
-        {
-            Model = model,
-            MaxOutputTokenCount = maksCikis,
-            StoredOutputEnabled = false,
-            ReasoningOptions = new ResponseReasoningOptions
-            {
-                ReasoningEffortLevel = effort switch
-                {
-                    "low" => ResponseReasoningEffortLevel.Low, "high" => ResponseReasoningEffortLevel.High,
-                    "xhigh" => ResponseReasoningEffortLevel.ExtraHigh, "max" => ResponseReasoningEffortLevel.Max,
-                    _ => ResponseReasoningEffortLevel.Medium
-                },
-            },
-            TextOptions = new ResponseTextOptions
-            {
-                TextFormat = ResponseTextFormat.CreateJsonSchemaFormat("cizim_yorumu", BinaryData.FromString(CizimYorumuSozlesmesi.Sema),
-                    jsonSchemaFormatDescription: null, jsonSchemaIsStrict: true),
-            },
-            StreamingEnabled = true,
-            // Standart hız (kullanıcı kararı 2026-12-16): öncelikli ya da hızlı katman istenmez.
-            ServiceTier = ResponseServiceTier.Default,
-        };
-        secenek.InputItems.Add(ResponseItem.CreateSystemMessageItem(CizimYorumuSozlesmesi.Talimat));
-        secenek.InputItems.Add(ResponseItem.CreateUserMessageItem(mesaj));
-
-        var metin = new StringBuilder();
-        ResponseResult? son = null;
-        TimeSpan? ilkToken = null;
-        bool ret = false;
-        await foreach (var g in await istemci.CreateResponseStreamingAsync(secenek))
-        {
-            switch (g)
-            {
-                case StreamingResponseOutputTextDeltaUpdate d:
-                    ilkToken ??= sure.Elapsed;
-                    metin.Append(d.Delta);
-                    break;
-                case StreamingResponseRefusalDeltaUpdate:
-                    ret = true;
-                    break;
-                case StreamingResponseCompletedUpdate c: son = c.Response; break;
-                case StreamingResponseIncompleteUpdate i: son = i.Response; break;
-                case StreamingResponseFailedUpdate f: son = f.Response; break;
-            }
-        }
-        string durma = son?.Status switch
-        {
-            ResponseStatus.Completed => ret ? "refusal" : "completed",
-            ResponseStatus.Incomplete => "incomplete: " + son.IncompleteStatusDetails?.Reason,
-            ResponseStatus.Failed => "failed: " + son.Error?.Message,
-            { } s => s.ToString(),
-            null => "akış bitmedi",
-        };
-        int dusunme = son?.Usage?.OutputTokenDetails?.ReasoningTokenCount ?? 0;
-        int onbellek = son?.Usage?.InputTokenDetails?.CachedTokenCount ?? 0;
-        return new CagriSonucu(metin.ToString(), durma == "completed", durma, son?.Model ?? model,
-            son?.Usage?.InputTokenCount ?? 0, son?.Usage?.OutputTokenCount ?? 0,
-            $"(ilk metin {ilkToken?.TotalSeconds:F1} sn; düşünme {dusunme:N0}, önbellekten {onbellek:N0} token)", ret);
-    }
-
-    // ── Ortak ──────────────────────────────────────────────────────────────────
 
     private static async Task<string> OzetiHazirlaAsync(string yol, string klasor, string ad)
     {

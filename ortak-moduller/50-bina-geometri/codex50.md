@@ -655,3 +655,21 @@ Plan §14. Kullanıcı kararı: özetten sonra sağlayıcı sorulur; şimdilik y
   - Şema OpenAI katı modunda kabul edildi; yerel denetim 0 hata, 0 uyarı.
   - Motorla: 6 kat (C8 ve spor 2. katı eksik), 124 oda, 124 adlı mahal, doğrama etiketi 160/310, M08'de eşleşmeyen açıklık 0.
   - Claude ile karşılaştırma plan §14'te. Çıktılar `outputs/cizim-ozeti/*.yorum-chatgpt*` ve `uretim-chatgpt/` (git dışı).
+
+## 22. Akıllı içe aktarma Faz 4: KONTROL çağrısı ve güvenlik ağı — 2026-12-16
+
+Plan §4.4, §4.5, §15. Ücretli çağrı henüz yapılmadı.
+
+- **Core:**
+  - `Bina/Models/CizimKontrolu.cs`: `KontrolAdayi`, `KontrolMahalEtiketi`, `KontrolCevabi`, `KontrolDuzeltmesi`, `KontrolMaddesi`, `KontrolSonucu`.
+  - `CizimYorumuMotoru`: `MotorKatRaporu.Adaylar` (duvara oturmayan blok için 1,5 m gevşek `Yapistir`) ve `MahalEtiketleri` (etiket, yazılı alan, konum, oda kimliği). İkisi de `NormalizeOrigin` ile aynı kaydırmayla katın yerel çerçevesine alınır.
+  - `CizimKontroluSozlesmesi`: talimat, katı şema, `Oku`.
+  - `CizimKontrolPaketi`: R/A/D kodları (yalnız kaynak açıklıklar kod alır; yansımalar kaynağıyla birlikte işlenir) ve metin listesi.
+  - `CizimKontrolGorseli`: SkiaSharp 3.119.4 ile PNG. Core'a doğrudan paket başvurusu eklendi; sürüm Avalonia'nın kullandığıyla aynı.
+  - `CizimKontrolUygulayici`: kurallar plan §15'te; M08 kuru çalıştırma önce/sonra, eşleşmeyen aday geri alınır.
+- **ImportPreview:**
+  - `YapayZekaCagrisi.cs`: sağlayıcı seçimi, Claude ve ChatGPT çağrıları, görüntü girdisi tek yerde. Claude: `BetaImageBlockParam` + `BetaBase64ImageSource` (`MediaType.ImagePng`). ChatGPT: `ResponseContentPart.CreateInputImagePart(BinaryData, ResponseImageDetailLevel.High)`. `CizimYorumuKomutu` bu katmana taşındı; davranışı değişmedi.
+  - `CizimKontrolKomutu.cs`: `--kontrol <dwg> --yorum-dosyasi x.json [--duzeltme-dosyasi k.json | --gonder [--saglayici] [--model] [--effort] [--maks-cikis]] [--cikti-klasoru]`. Çıktılar `<ad>-kontrol/` klasöründe: `K*-once.png`, `K*-sonra.png`, `paket.txt`, `kontrol-<sağlayıcı>.json`, `rapor.txt`, `*.kontrollu.e4bina`.
+- **Test:** `BinaYorum.Regression` 58/58 (18 yeni): şema, aday ve normalize çerçeve, paket kodları ve metni, PNG boyutu, 12 önerilik güvenlik ağı senaryosu (3 uygulama, 9 ret), etiketsiz oda kaldırma ve M08 temizliği, duvara eşleşmeyen adayın geri alınması.
+- **Yeşilova ücretsiz:** kuru çalıştırma ve elle hazırlanmış 12 öneri; ayrıntı plan §15. Çıktılar `outputs/cizim-ozeti/yesilova_havuz_kutuphane29122025-kontrol/` (git dışı).
+- **Ücretli çağrı (ChatGPT, tek, kullanıcı onaylı):** $0,074; K1 R5 adı düzeltildi (gerçek hata). İki "oda değil" önerisi birleşik ama etiketli bodrum poligonlarını silecekti; `OdaDegil` artık içinde mahal etiketi olan odayı silmiyor ve talimat yanlış sınırı kontrol listesine yönlendiriyor. Kayıtlı cevapla yeniden uygulama: 1 uygulandı, 2 reddedildi. `BinaYorum.Regression` 58/58 (etiketli birleşik oda testi eklendi). Ayrıntı plan §15.

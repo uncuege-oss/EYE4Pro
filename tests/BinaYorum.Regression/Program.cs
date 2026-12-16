@@ -11,8 +11,7 @@ void Kontrol(bool kosul, string ad)
     else { kalan++; Console.WriteLine($"  ✗ {ad}"); }
 }
 
-Console.WriteLine("Şema");
-using (var sema = JsonDocument.Parse(CizimYorumuSozlesmesi.Sema))
+List<string> SemaSorunlari(JsonDocument sema)
 {
     var sorunlar = new List<string>();
     void Gez(JsonElement e, string yol)
@@ -38,6 +37,13 @@ using (var sema = JsonDocument.Parse(CizimYorumuSozlesmesi.Sema))
         }
     }
     Gez(sema.RootElement, "#");
+    return sorunlar;
+}
+
+Console.WriteLine("Şema");
+using (var sema = JsonDocument.Parse(CizimYorumuSozlesmesi.Sema))
+{
+    var sorunlar = SemaSorunlari(sema);
     Kontrol(sorunlar.Count == 0, "Şema yapılandırılmış çıktı kurallarına uyuyor (kapalı nesne, tüm alanlar zorunlu, sayı/metin kısıtı yok)" +
         (sorunlar.Count > 0 ? ": " + string.Join("; ", sorunlar) : ""));
 
@@ -208,6 +214,8 @@ Console.WriteLine("Strateji motoru (sentetik DXF, cm)");
     dxf.Entities.Add(Kutu(4000 + 1080, 100, 4000 + 1480, 500, "ODA"));
     Ekle(mahal, 4000 + 1280, 300, 0, "MAHAL", ("AD", "WC"), ("NO", "103"), ("ALAN", "16"));
     Ekle(pen, 4000 + 1040, 300, 90, "PENCERE");
+    // 1. katta B odasının alt duvarından 1 m uzakta kalmış kapı: oturmaz, KONTROL adayı olur.
+    Ekle(kapi, 4000 + 700, 0, 0, "KAPI");
     // Zemin katta poligonu çizilmemiş, yalnız duvarla kapanan mahal: duvar boşluğundan tamamlanmalı.
     dxf.Entities.Add(Kutu(100, 520, 600, 900, "DUVAR"));
     Ekle(mahal, 350, 710, 0, "MAHAL", ("AD", "DEPO"), ("NO", "003"), ("ALAN", "19"));
@@ -258,6 +266,113 @@ Console.WriteLine("Strateji motoru (sentetik DXF, cm)");
         new Kst.Acoustics.Core.BuildingAcoustics.Models.BinaProje(), geo);
     Kontrol(m08.EslesmeyenAciklik == 0 && m08.AtananAciklik == geo.Katlar.Sum(k => k.Acikliklar.Count),
         $"M08 kuru çalıştırma: bütün açıklıklar bölmeye atanır ({m08.AtananAciklik} atandı, {m08.EslesmeyenAciklik} eşleşmedi)");
+
+    Console.WriteLine("KONTROL paketi ve güvenlik ağı (Faz 4)");
+    using (var ks = JsonDocument.Parse(CizimKontroluSozlesmesi.Sema))
+    {
+        var sorunlar = SemaSorunlari(ks);
+        Kontrol(sorunlar.Count == 0, "KONTROL şeması yapılandırılmış çıktı kurallarına uyuyor" + (sorunlar.Count > 0 ? ": " + string.Join("; ", sorunlar) : ""));
+        var islemler = ks.RootElement.GetProperty("properties").GetProperty("Duzeltmeler").GetProperty("items").GetProperty("properties")
+            .GetProperty("Islem").GetProperty("enum").EnumerateArray().Select(x => x.GetString());
+        Kontrol(islemler.SequenceEqual(CizimKontroluSozlesmesi.Islemler), "Şemadaki işlem listesi uygulayıcınınkiyle aynı");
+    }
+    var ustRapor = bina.Katlar.Single(k => k.KatAdi == "1. Kat");
+    Kontrol(ustRapor.Adaylar.Count == 1 && ustRapor.YerlesmeyenAciklik == 1 && ustRapor.Adaylar[0].Tip == BinaAciklikTipi.Kapi &&
+            Math.Abs(ustRapor.Adaylar[0].MesafeM - 1.0) < 0.05,
+        $"Duvardan 1 m uzaktaki kapı oturmaz, gevşek toleransla aday olur (aday {ustRapor.Adaylar.Count}, mesafe {ustRapor.Adaylar.FirstOrDefault()?.MesafeM:0.00})");
+    var ustKat = geo.Katlar[0];
+    var aday = ustRapor.Adaylar.FirstOrDefault();
+    Kontrol(aday is not null && ustKat.Odalar.Any(o => o.Poligon.Any(p => Math.Abs(p.Y - aday.Bas.Y) < 0.01)) && aday.Bas.Y >= -1e-6,
+        "Aday ve etiket konumları katın normalize çerçevesinde (oda kenarıyla aynı Y)");
+    Kontrol(zRapor.MahalEtiketleri.Count == 3 && zRapor.MahalEtiketleri.All(e => e.OdaId is not null && zemin.Odalar.Any(o => o.Id == e.OdaId)),
+        "Zemin kattaki üç mahal etiketi düştükleri odayla kaydedilir");
+
+    var paket = CizimKontrolPaketi.Olustur(sonuc);
+    Kontrol(paket.Katlar.Select(k => k.Kod).SequenceEqual(["K1", "K2"]) && paket.Katlar[0].Kat == ustKat && paket.Katlar[0].Rapor == ustRapor,
+        "Paket katları üstten alta K1, K2; kat raporu doğru kata bağlı");
+    var k1 = paket.Katlar[0]; var k2 = paket.Katlar[1];
+    string metin = paket.Metin();
+    Kontrol(k1.Adaylar.ContainsKey("D1") && metin.Contains("D1 | kapi | 0.90 | KAPI") && metin.Contains("| 001 OFİS | 20 | 20 | 001 OFİS"),
+        "Paket metni oda, açıklık ve aday satırlarını içerir");
+    Kontrol(k2.Acikliklar.Values.All(a => !CizimKontrolPaketi.Yansima(a)) && k2.Acikliklar.Count == zemin.Acikliklar.Count(a => !CizimKontrolPaketi.Yansima(a)),
+        "Açıklık kodları yalnız kaynak açıklıklara verilir (yansımalar kaynağıyla işlenir)");
+    var png = CizimKontrolGorseli.Ciz(k1);
+    int pw = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
+    int ph = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
+    Kontrol(png.Length > 1000 && png[1] == (byte)'P' && png[2] == (byte)'N' && png[3] == (byte)'G' && Math.Max(pw, ph) <= CizimKontrolGorseli.UzunKenar + 40 && Math.Max(pw, ph) >= 1000,
+        $"Kat görüntüsü PNG, uzun kenar ≈{CizimKontrolGorseli.UzunKenar} px ({pw}×{ph})");
+
+    string Kod(KontrolKati k, BinaOda o) => k.Odalar.First(x => x.Value == o).Key;
+    string AKod(KontrolKati k, Func<BinaAciklik, bool> f) => k.Acikliklar.First(x => f(x.Value)).Key;
+    var ofis = zemin.Odalar.Single(o => o.Ad == "001 OFİS");
+    var arsiv = zemin.Odalar.Single(o => o.Ad == "002 ARŞİV");
+    var depo = zemin.Odalar.Single(o => o.Ad == "003 DEPO");
+    ofis.Ad = "Oda 1"; // adı kaybolmuş oda: KONTROL etiketten geri vermeli
+    string k1Kapi = AKod(k2, a => a.Kaynak == "yorum:K1");
+    string ciftKod = AKod(k2, a => a.Kaynak != "yorum:K1" && Math.Abs(a.Bas.Y - a.Bit.Y) < 0.01);
+    KontrolDuzeltmesi D(string islem, string kat, string hedef, string deger = "", string guven = "yuksek") => new(islem, kat, hedef, deger, guven, "test");
+    var cevap = new KontrolCevabi
+    {
+        Duzeltmeler =
+        [
+            D("oda_adi", "K2", Kod(k2, ofis), "001  ofis"),               // 0 uygulanır: boşluk/harf farkı tolere, ad etiketten yazılır
+            D("oda_adi", "K2", Kod(k2, arsiv), "UYDURMA"),                 // 1 red: etiket yok
+            D("oda_adi", "K2", Kod(k2, depo), "002 ARŞİV"),                // 2 red: etiket uzak
+            D("oda_degil", "K2", Kod(k2, arsiv)),                          // 3 red: hedef zaten kullanıldı (aynı hedefe ikinci öneri)
+            D("oda_degil", "K1", Kod(k1, ustKat.Odalar.Single(o => o.Ad == "101 OFİS"))), // 4 red: odada mahal etiketi var
+            D("aciklik_tipi", "K2", k1Kapi, "pencere"),                    // 5 red: K1 kodu
+            D("aciklik_iptal", "K2", k1Kapi),                              // 6 red: aynı hedef (ikinci öneri)
+            D("aciklik_tipi", "K2", ciftKod, "pencere"),                   // 7 uygulanır
+            D("aday_ekle", "K1", "D1"),                                    // 8 uygulanır, M08'de eşleşir
+            D("oda_adi", "K1", Kod(k1, ustKat.Odalar.Single(o => o.Ad == "102 ARŞİV")), "101 OFİS", "dusuk"), // 9 red: düşük güven
+            D("aciklik_iptal", "K3", "A1"),                                // 10 red: kat yok
+            D("aday_ekle", "K1", "D7"),                                    // 11 red: aday yok
+        ],
+        KontrolListesi = [new("K2", "R1", "elle bakılacak")],
+        Ozet = "test",
+    };
+    var uyg = CizimKontrolUygulayici.Uygula(paket, cevap);
+    var u = uyg.Sonuclar.Select(s => s.Uygulandi).ToList();
+    Kontrol(u.SequenceEqual([true, false, false, false, false, false, false, true, true, false, false, false]),
+        "Güvenlik ağı: 3 güvenli öneri uygulanır, 9 bozuk/çelişkili öneri reddedilir — " +
+        string.Join(" ", uyg.Sonuclar.Select((s, i) => $"[{i}:{(s.Uygulandi ? "+" : "-")} {s.Aciklama}]")));
+    Kontrol(ofis.Ad == "001 OFİS", "Oda adı modelin yazdığından değil, çizimdeki etiketten alınır");
+    Kontrol(zemin.Odalar.Contains(depo) && zemin.Odalar.Contains(arsiv) && arsiv.Ad == "002 ARŞİV", "Reddedilen öneriler modeli değiştirmez");
+    var ciftSon = k2.Acikliklar[ciftKod];
+    Kontrol(ciftSon.Tip == BinaAciklikTipi.Pencere && k2.Acikliklar[k1Kapi].Tip == BinaAciklikTipi.Kapi && !k2.Acikliklar[k1Kapi].IptalEdildi,
+        "Kodsuz açıklığın tipi değişir; doğrama kodlu açıklık korunur");
+    Kontrol(ustKat.Acikliklar.Any(a => a.Kaynak == "kontrol-aday:KAPI") && uyg.M08.All(m => m.Sonra == 0),
+        $"Eklenen aday duvara oturur ve M08'de eşleşir ({string.Join(", ", uyg.M08.Select(m => $"{m.Once}→{m.Sonra}"))})");
+    Kontrol(uyg.KontrolListesi.Count == 1 + uyg.Reddedilen && uyg.KontrolListesi[0].Metin == "elle bakılacak",
+        "Reddedilen her öneri kontrol listesine düşer, modelin maddeleri korunur");
+
+    // Oda değil: etiketli ama yazılı alanı uymayan (birleşik) poligon da silinmez — Yeşilova KONTROL ölçümü.
+    var paket4 = CizimKontrolPaketi.Olustur(CizimYorumuMotoru.Uygula(dxf, yorum));
+    var z4 = paket4.Katlar[1];
+    var birlesik = z4.Kat.Odalar.Single(o => o.Ad == "001 OFİS");
+    var et = z4.Rapor.MahalEtiketleri.FindIndex(e => e.OdaId == birlesik.Id);
+    z4.Rapor.MahalEtiketleri[et] = z4.Rapor.MahalEtiketleri[et] with { YaziliAlanM2 = 45 };
+    var birlesikSonuc = CizimKontrolUygulayici.Uygula(paket4, new KontrolCevabi { Duzeltmeler = [D("oda_degil", "K2", Kod(z4, birlesik))], KontrolListesi = [], Ozet = "" });
+    Kontrol(birlesikSonuc.Uygulanan == 0 && z4.Kat.Odalar.Contains(birlesik) && birlesikSonuc.KontrolListesi.Count == 1,
+        "Etiketli oda, alanı uymasa da silinmez; kontrol listesine düşer — " + birlesikSonuc.Sonuclar[0].Aciklama);
+
+    // Oda değil: etiketsiz oda kaldırılır, yüzü kalmayan açıklık iptal edilir; M08 temiz kalır.
+    var paket2 = CizimKontrolPaketi.Olustur(CizimYorumuMotoru.Uygula(dxf, yorum));
+    var z2 = paket2.Katlar[1];
+    var bOda = z2.Kat.Odalar.Single(o => o.Ad == "002 ARŞİV");
+    z2.Rapor.MahalEtiketleri.RemoveAll(e => e.OdaId == bOda.Id); // etiketi olmayan oda gibi
+    var sil = CizimKontrolUygulayici.Uygula(paket2, new KontrolCevabi { Duzeltmeler = [D("oda_degil", "K2", Kod(z2, bOda))], KontrolListesi = [], Ozet = "" });
+    Kontrol(sil.Uygulanan == 1 && !z2.Kat.Odalar.Contains(bOda) && sil.M08.All(m => m.Sonra == 0),
+        $"Etiketsiz oda kaldırılır, M08 eşleşmeyen açıklık 0 kalır — {sil.Sonuclar[0].Aciklama}; M08 {string.Join(", ", sil.M08.Select(m => $"{m.Once}→{m.Sonra}"))}");
+
+    // Duvara oturmayan aday M08 kuru çalıştırmasında geri alınır.
+    var paket3 = CizimKontrolPaketi.Olustur(CizimYorumuMotoru.Uygula(dxf, yorum));
+    var k31 = paket3.Katlar[0];
+    var eski = k31.Adaylar["D1"];
+    k31.Adaylar["D1"] = eski with { Bas = new(eski.Bas.X, eski.Bas.Y - 3), Bit = new(eski.Bit.X, eski.Bit.Y - 3) }; // 3 m dışarı kaydır
+    var geriAl = CizimKontrolUygulayici.Uygula(paket3, new KontrolCevabi { Duzeltmeler = [D("aday_ekle", "K1", "D1")], KontrolListesi = [], Ozet = "" });
+    Kontrol(geriAl.Uygulanan == 0 && !k31.Kat.Acikliklar.Any(a => a.Kaynak?.StartsWith("kontrol-aday") == true) && geriAl.Sonuclar[0].Aciklama.Contains("geri alındı"),
+        "Duvara eşleşmeyen aday M08 kuru çalıştırmasında geri alınır");
 }
 
 Console.WriteLine();

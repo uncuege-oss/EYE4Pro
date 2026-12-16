@@ -46,6 +46,10 @@ public sealed class MotorKatRaporu
     public List<string> Notlar { get; } = new();
     /// Ayrıntılı tanı satırları (oturtulamayan blok, eşleşmeyen etiket); ölçüm ve hata ayıklama için.
     public List<string> Tani { get; } = new();
+    /// KONTROL çağrısı için: duvara oturtulamayan blokların gevşek toleranslı yerleşim önerileri (kat yerel çerçevesinde).
+    public List<KontrolAdayi> Adaylar { get; } = new();
+    /// KONTROL çağrısı için: kattaki bütün mahal etiketleri, konumları ve düştükleri oda.
+    public List<KontrolMahalEtiketi> MahalEtiketleri { get; } = new();
 }
 
 public sealed record MotorBinasi(string Ad, BinaGeometri Geometri, List<MotorKatRaporu> Katlar);
@@ -63,6 +67,8 @@ public static class CizimYorumuMotoru
     private const double MinOdaM2 = 0.8, MaksOdaM2 = 5000;
     /// Açıklık orta noktasının duvar yüzüne en çok uzaklığı (m): duvar kalınlığı + blok ekseni payı.
     private const double YapismaToleransi = 0.6;
+    /// Oturtulamayan blok için KONTROL adayı aranırken kullanılan gevşek tolerans (m).
+    private const double AdayToleransi = 1.5;
     private const double MinAciklikM = 0.3, MaksAciklikM = 8;
     private const double EtiketMesafesiM = 3.0;
 
@@ -272,6 +278,7 @@ public static class CizimYorumuMotoru
         {
             rapor.YerlesmeyenMahalEtiketi++;
             var q = ctx.M(m.Konum);
+            rapor.MahalEtiketleri.Add(new KontrolMahalEtiketi(m.Etiket, m.YaziliAlanM2, q, null));
             double d = odalar.Count == 0 ? double.PositiveInfinity : odalar.Min(o => KenarUzakligi(q, o.Poligon));
             var hucre = hucreler?.Where(h => PoligonYardimci.IsPointInside(q, h.Poligon)).MinBy(h => h.AlanM2);
             rapor.Tani.Add($"mahal {m.Etiket} ({m.YaziliAlanM2:0.##} m²) @{m.Konum.X:0},{m.Konum.Y:0}: en yakın oda kenarı {d:0.00} m" +
@@ -284,6 +291,8 @@ public static class CizimYorumuMotoru
         foreach (var oda in odalar.OrderBy(o => o.Poligon.Min(q => q.Y)).ThenBy(o => o.Poligon.Min(q => q.X)))
         {
             var bo = new BinaOda { Poligon = oda.Poligon, AlanM2 = Math.Round(oda.AlanM2, 2) };
+            foreach (var m in oda.Mahaller)
+                rapor.MahalEtiketleri.Add(new KontrolMahalEtiketi(m.Etiket, m.YaziliAlanM2, ctx.M(m.Konum), bo.Id));
             if (oda.Mahaller.Count > 0)
             {
                 var ana = oda.Mahaller.OrderBy(m => m.YaziliAlanM2 is { } a ? Math.Abs(a - oda.AlanM2) : double.MaxValue).First();
@@ -349,6 +358,12 @@ public static class CizimYorumuMotoru
         {
             var kose = new Point2D(binaOdalari.SelectMany(o => o.Poligon).Min(q => q.X), binaOdalari.SelectMany(o => o.Poligon).Min(q => q.Y));
             DxfKatPlaniParser.NormalizeOrigin(kat);
+            // NormalizeOrigin odaların en küçük köşesini sıfıra taşır; kontrol kayıtları da aynı çerçeveye alınır.
+            Point2D Kaydir(Point2D q) => new(q.X - kose.X, q.Y - kose.Y);
+            var adaylar = rapor.Adaylar.Select(a => a with { Bas = Kaydir(a.Bas), Bit = Kaydir(a.Bit) }).ToList();
+            var etiketler = rapor.MahalEtiketleri.Select(e => e with { Konum = Kaydir(e.Konum) }).ToList();
+            rapor.Adaylar.Clear(); rapor.Adaylar.AddRange(adaylar);
+            rapor.MahalEtiketleri.Clear(); rapor.MahalEtiketleri.AddRange(etiketler);
             var hiza = ctx.M(bolge.HizaKosesi);
             kat.OriginOffset = new Point2D(Math.Round(kose.X - hiza.X, 4), Math.Round(kose.Y - hiza.Y, 4));
         }
@@ -546,6 +561,10 @@ public static class CizimYorumuMotoru
                 adaylar.AddRange(kapi || o.Genislik >= o.Derinlik ? [xEkseni, yEkseni] : [yEkseni, xEkseni]);
                 yer = adaylar.Select(a => Yapistir(a.Item1, a.Item2, poligonlar)).FirstOrDefault(x => x is not null);
             }
+            if (yer is null && adaylar.Select(a => Yapistir(a.Item1, a.Item2, poligonlar, AdayToleransi)).Where(x => x is not null)
+                    .MinBy(x => x!.Value.Mesafe) is { } gevsek && Uzaklik(gevsek.Bas, gevsek.Bit) >= MinAciklikM)
+                rapor.Adaylar.Add(new KontrolAdayi(kapi ? BinaAciklikTipi.Kapi : BinaAciklikTipi.Pencere, gevsek.Bas, gevsek.Bit,
+                    Math.Round(gevsek.Mesafe, 2), ins.Blok.Name));
             if (yer is null)
                 rapor.Tani.Add($"açıklık {ins.Blok.Name} @{ins.Konum.X:0},{ins.Konum.Y:0} dönüş {ins.Donus:0} ölçek {ins.Sx:0.##}/{ins.Sy:0.##} " +
                     $"blok {o.Genislik * ctx.S:0.00}×{o.Derinlik * ctx.S:0.00} m: " + string.Join(" | ", adaylar.Select(a => KenarTanisi(a.Item1, a.Item2, poligonlar))));
@@ -596,7 +615,8 @@ public static class CizimYorumuMotoru
     }
 
     /// Açıklığı en yakın paralel oda kenarına yapıştırır; uçlar kenar üzerine izdüşer. M08 eşleşmesi kenara göre yapılır.
-    private static (Point2D Bas, Point2D Bit, double Mesafe)? Yapistir(Point2D a, Point2D b, List<List<Point2D>> poligonlar)
+    private static (Point2D Bas, Point2D Bit, double Mesafe)? Yapistir(Point2D a, Point2D b, List<List<Point2D>> poligonlar,
+        double tolerans = YapismaToleransi)
     {
         double uzunluk = Uzaklik(a, b);
         if (uzunluk < MinAciklikM || uzunluk > MaksAciklikM) return null;
@@ -615,7 +635,7 @@ public static class CizimYorumuMotoru
                 double t = (orta.X - p.X) * ex + (orta.Y - p.Y) * ey;
                 if (t < 0 || t > kenar) continue;
                 double d = PoligonYardimci.SegmentMesafesi(orta, p, q);
-                if (d > YapismaToleransi || en is { } e && d >= e.Item3) continue;
+                if (d > tolerans || en is { } e && d >= e.Item3) continue;
                 en = (PoligonYardimci.SegmentProje(a, p, q), PoligonYardimci.SegmentProje(b, p, q), d);
             }
         return en;
