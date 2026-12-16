@@ -334,6 +334,7 @@ public sealed partial class BinaGeometriCanvas : Control
             }
         }
         DrawCizim(ctx, W2S);
+        VurguCiz(ctx, W2S);
         if (CetvelGoster)
             DrawRuler(ctx, bounds, sc);
     }

@@ -103,7 +103,7 @@ internal static class OdaBolmeTests
             Dugme(dosya);
             var menu = (MenuFlyout)dosya.Flyout!;
             check(menu.IsOpen && menu.Items.OfType<MenuItem>().Select(i => i.Header as string)
-                .SequenceEqual(new[] { "Yeni", "Aç…", "Kaydet", "Farklı Kaydet…" }), "Dosya menüsü dört proje komutunu açtı");
+                .SequenceEqual(new[] { "Yeni", "Aç…", "Kaydet", "Farklı Kaydet…", "Yapay Zekâ Ayarları…" }), "Dosya menüsü proje komutlarını ve yapay zekâ ayarını açtı");
             menu.Hide(); Pump();
 
             // Küçük odada duvar üzerindeki hassas hedefi normal tekerlek etkileşimiyle yakınlaştır.

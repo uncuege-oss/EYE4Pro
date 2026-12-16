@@ -14,10 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Kst.Acoustics.Core\Kst.Acoustics.Core.csproj" />
+    <ProjectReference Include="..\Kst.Acoustics.YapayZeka\Kst.Acoustics.YapayZeka.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="Anthropic" Version="13.21.0" />
-    <PackageReference Include="OpenAI" Version="2.15.0" />
-  </ItemGroup>
 </Project>

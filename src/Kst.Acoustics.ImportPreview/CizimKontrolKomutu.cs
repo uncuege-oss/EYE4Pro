@@ -9,7 +9,7 @@ using Kst.Acoustics.Core.Bina.Services;
 /// --kontrol &lt;dwg|dxf&gt; --yorum-dosyasi x.yorum.json                 ücretsiz: modeli kurar, kat görüntülerini ve listeyi yazar, tutarı tahmin eder
 ///           [--duzeltme-dosyasi x.kontrol.json]                         ücretsiz: kayıtlı KONTROL cevabını güvenlik ağından geçirip uygular
 ///           [--gonder [--saglayici claude|chatgpt] [--model ad] [--effort medium] [--maks-cikis N]]   ÜCRETLİ: tek çağrı
-///           [--cikti-klasoru klasör]
+///           [--cikti-klasoru klasör] [--onbellege-yaz]                     yorum ve cevabı uygulamanın akıllı içe aktarma önbelleğine koyar
 /// </code>
 /// Çıktılar: &lt;ad&gt;-kontrol/ klasöründe kat görüntüleri (önce/sonra), paket metni, cevap, rapor ve düzeltilmiş `.e4bina`.
 /// </summary>
@@ -119,6 +119,16 @@ internal static class CizimKontrolKomutu
                 return 0;
             }
 
+            if (args.Contains("--onbellege-yaz"))
+            {
+                // Uygulamanın akıllı içe aktarması bu çizimi yeniden yüklerken çağrı yapmasın (YorumOnbellegi, plan §15).
+                var onbellek = new Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YorumOnbellegi();
+                string cizimOzeti = Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YorumOnbellegi.DosyaOzeti(yol);
+                string yorumMetni = await File.ReadAllTextAsync(yorumYolu);
+                onbellek.YorumYaz(cizimOzeti, yorumMetni, "kayıtlı yorum: " + Path.GetFileName(yorumYolu));
+                onbellek.KontrolYaz(cizimOzeti, yorumMetni, cevapJson, "kayıtlı kontrol: " + Path.GetFileName(cevapKaynagi));
+                Yaz($"Önbelleğe yazıldı: {onbellek.Klasor}");
+            }
             var cevap = CizimKontroluSozlesmesi.Oku(cevapJson);
             Yaz();
             Yaz($"Cevap: {cevapKaynagi}");

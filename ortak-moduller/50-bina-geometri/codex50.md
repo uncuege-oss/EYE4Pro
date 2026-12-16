@@ -673,3 +673,30 @@ Plan §4.4, §4.5, §15. Ücretli çağrı henüz yapılmadı.
 - **Test:** `BinaYorum.Regression` 58/58 (18 yeni): şema, aday ve normalize çerçeve, paket kodları ve metni, PNG boyutu, 12 önerilik güvenlik ağı senaryosu (3 uygulama, 9 ret), etiketsiz oda kaldırma ve M08 temizliği, duvara eşleşmeyen adayın geri alınması.
 - **Yeşilova ücretsiz:** kuru çalıştırma ve elle hazırlanmış 12 öneri; ayrıntı plan §15. Çıktılar `outputs/cizim-ozeti/yesilova_havuz_kutuphane29122025-kontrol/` (git dışı).
 - **Ücretli çağrı (ChatGPT, tek, kullanıcı onaylı):** $0,074; K1 R5 adı düzeltildi (gerçek hata). İki "oda değil" önerisi birleşik ama etiketli bodrum poligonlarını silecekti; `OdaDegil` artık içinde mahal etiketi olan odayı silmiyor ve talimat yanlış sınırı kontrol listesine yönlendiriyor. Kayıtlı cevapla yeniden uygulama: 1 uygulandı, 2 reddedildi. `BinaYorum.Regression` 58/58 (etiketli birleşik oda testi eklendi). Ayrıntı plan §15.
+
+## 23. Akıllı içe aktarma Faz 5: M50 arayüzü — 2026-12-16
+
+Plan §3, §4.6, §16. Ücretli çağrı yapılmadı; Yeşilova önbellekle uygulamada denendi.
+
+- **Core:** `Bina/Services/AkilliIceAktarma/`
+  - `YapayZekaSaglayicisi.cs`: `IYapayZekaSaglayicisi`, istek/cevap kayıtları, `YapayZekaFiyat`.
+  - `YorumOnbellegi.cs`: `%LOCALAPPDATA%\EYE4PRO\akilli-ice-aktarma`, SHA-256 anahtarlı yorum ve kontrol; yazma `GuvenliDosyaYazmaServisi` ile.
+  - `AkilliIceAktarmaServisi.cs`: `HazirlaAsync` (ücretsiz; dönüştürme, özet, önbellek doğrulama, `OnbellekKontrolu`), `CalistirAsync` (YORUM → motor → yerel uyarılar → KONTROL → güvenlik ağı → kat notları), `EnFazlaTutar`, `AkilliKontrolOgesi` (kat, oda, açıklık, konum).
+- **Yeni proje `Kst.Acoustics.YapayZeka`** (çözüme eklendi):
+  - Anthropic 13.21.0, OpenAI 2.15.0, System.Security.Cryptography.ProtectedData 11.0.1.
+  - `YapayZekaAyarlari`: `%LOCALAPPDATA%\EYE4PRO\yapay-zeka.json`; DPAPI ile şifreli anahtar; anahtar sırası süreç ortamı → kullanıcı ortamı → ayar.
+  - `Saglayicilar.cs`: `ClaudeSaglayicisi` (fallbacks, akış, görüntü) ve `ChatGptSaglayicisi` (Responses, katı şema, `StoredOutputEnabled=false`, `ServiceTier.Default`).
+- **ImportPreview:**
+  - `YapayZekaCagrisi.cs` artık bu projenin ince bir uyarlayıcısı; SDK paket başvuruları ImportPreview'dan kaldırıldı.
+  - `--kontrol … --onbellege-yaz`: kayıtlı yorum ve kontrol cevabını uygulamanın önbelleğine koyar.
+- **App:**
+  - `AkilliIceAktarmaWindow.cs`: hazırlık, onay ve tahmini tutar, ilerleme ve iptal, sonuç ve yapı seçimi.
+  - `YapayZekaAyarlariWindow.cs`: sağlayıcı, effort, kontrol, anahtar kaydı ve silme.
+  - `BinaGeometriWindow.AkilliIceAktarma.cs`: düğme işleyicisi, kontrol listesi paneli, maddeye odaklanma.
+  - `BinaGeometriCanvas.Vurgu.cs`: `VurguNoktasi`, `Odakla`.
+  - `BinaGeometriWindow.axaml`:
+    - "Mimari Proje Yükle…" akıllı içe aktarmayı açar.
+    - Eski hat "Katman Seçerek Yükle…" düğmesine taşındı (`ElleYukleAsync`).
+    - Dosya menüsüne "Yapay Zekâ Ayarları…" eklendi.
+    - Kanvasın altına kontrol listesi paneli eklendi.
+- **Test:** `BinaYorum.Regression` 72/72 (14 yeni; sahte sağlayıcı, DPAPI gidiş-dönüş). `BinaDrawingReview` 60/60: Dosya menüsü beklenen listesine "Yapay Zekâ Ayarları…" eklendi. Ayrıntı plan §16.

@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 5 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
-> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22).
+> **Durum:** Sürüm 6 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
+> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22). **Faz 5 (M50 arayüzü)** tamamlandı (§16, codex50 §23).
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -220,7 +220,7 @@ aynı katalog oradan da kullanılır.
 | **2. Fizibilite (YORUM çağrısı)** ✅ | Şema + talimat taslağı; Yeşilova özetiyle tek çağrı; yorumun elle doğrulanması | Doğru birim, kat paftaları, oda/ad/açıklık kaynakları; **token, süre ve maliyet ölçülmüş** | Birkaç çağrı, kullanıcı onayıyla |
 | **3. Strateji motoru** ✅ | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal (**116**); kapı/pencere sayıları doğrama etiketleriyle tutarlı (**kısmen**: 153/313 etiket eşleşti, §13); M08 kuru çalıştırmada eşleşmeyen açıklık (**0**) | Faz 2 yorumu yeniden kullanıldı; harcama yok |
 | **4. KONTROL çağrısı + güvenlik ağı** ✅ | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor (**✓** K1 WC odası "104 MERDİVEN" adlıydı, düzeltildi); bozuk öneriler reddediliyor (**✓**, elle 12 öneride 8 ret; gerçek çağrıda 2 zararlı silme reddedildi) | ChatGPT tek çağrı **$0,074** |
-| **5. M50 arayüzü** | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor | Kullanım başına |
+| **5. M50 arayüzü** ✅ | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor (**✓** Yeşilova uygulamada önbellekle uçtan uca açıldı; kontrol listesi tıklanınca çizimde gösteriliyor; kaydetme mevcut M50 akışı) | Önbellekle ücretsiz; kullanımda yükleme başına onaylı |
 | **6. Kalite döngüsü** | Arşiv, fark ölçümü, test koşucusu, talimat sürümleme | Her değişiklik test setinde ölçülüyor | Test başına, onayla |
 | **7. Zor dosyalar** | Yeni DWG'lerle strateji sözlüğünü genişletme | Ölçütler dosya çeşitliliğiyle iyileşiyor | Onayla |
 
@@ -443,3 +443,91 @@ Tamamlandı. Kullanıcı onaylı tek ChatGPT çağrısıyla bitiş ölçütü ka
 - **İki zararlı öneri:** Kütüphane bodrumu R1 (915 m²) ve alt bodrum R3 (165 m²) için "oda değil". Teşhis doğru (poligonlar birden çok hacmi birleştiriyor), ama silmek kütüphane alanını M08'den düşürürdü. İlk sürüm alanları uymadığı için bunları uyguladı. Kural sıkılaştırıldı (etiketli oda silinmez), talimat düzeltildi (yanlış sınır kontrol listesine). Kayıtlı cevap yeniden uygulandığında: 1 uygulandı, 2 reddedildi, kontrol listesi 22 madde. M08 eşleşmeyen açıklık iki yapıda da 0 → 0.
 - **Kontrol listesinin kalitesi:** Paket listesinden çıkardığım hata adaylarının hepsini buldu (birleşik bodrum, adsız alt bodrum, havuz çevresi alan farkı = iki havuz alanı, WC etiketlerinin fuayeye düşmesi). Ayrıca modellenmemiş sığınak, merdiven/asansör kuyuları, LK kodlu 0,60 m pencere ve kesilmiş Z05 kütüphanesi gibi listede doğrudan yazmayan noktaları görüntüden yakaladı. D1 adayını kanıt yetersiz diye eklemedi.
 - **Sonuç:** KONTROL ucuz ve hızlı (YORUM çağrısının yaklaşık 2/5'i). Asıl değeri otomatik düzeltmeden çok kontrol listesinde; Yeşilova'daki ana sorunlar geometri (oda sınırı) ve KONTROL bunları yalnız işaret edebiliyor. Faz 5'te kontrol listesi M50 arayüzünde katın üstünde gösterilmeli.
+
+## 16. Faz 5 sonucu — M50 arayüzü (2026-12-16)
+
+Uygulamada akıllı içe aktarma artık M50'nin ana yükleme düğmesi. Yeşilova uygulamada uçtan uca denendi; ücretli çağrı yapılmadı (yorum ve kontrol önbellekten geldi).
+
+**Akış (§3 ile aynı):**
+1. M50 → **Mimari Proje Yükle…** → DWG/DXF seç. Kaydedilmemiş değişiklik varsa önce sorulur.
+2. **Hazırlık (ücretsiz):** ODA dönüşümü, çizim özeti, önbellek denetimi. Yeşilova'da 10–12 sn.
+3. **Onay ekranı:**
+   - Sağlayıcı (Claude / ChatGPT). Anahtarı olmayan seçilemez; ayardaki varsayılan önceden seçili gelir.
+   - "Kayıtlı yorumu (ve kontrol cevabını) kullan" ve "KONTROL çağrısı yap" kutuları.
+   - En fazla tutar canlı hesaplanır. Önbellekte olan çağrı tutara katılmaz; ikisi de kayıtlıysa "Bu yükleme ücretsiz" yazar.
+   - Onay olmadan çağrı yapılmaz. **Başlat** düğmesi kullanıcının ücretli çağrı onayıdır.
+4. **Çalıştırma:** altı adımlı ilerleme listesi (✓ / ◐ / – atlandı / ✗) ve İptal. İptal ya da hata mevcut binayı değiştirmez. Hata ekranından "Seçeneklere Dön" veya "Katman Seçerek Yükle" seçilebilir.
+5. **Sonuç ekranı:**
+   - Yapı başına kat, oda (adlı), kapı ve pencere sayısı.
+   - Çağrı kayıtları (token, süre, tutar ya da "önbellekten, ücretsiz"), kontrol özeti, M08 notları.
+   - Birden çok yapı varsa hangisinin açılacağı seçilir. Diğeri aynı dosya yeniden yüklenerek ücretsiz açılır.
+6. **M50'de:**
+   - Seçilen yapı kaydedilmemiş yeni bina olarak açılır.
+   - Kanvasın altında **KONTROL LİSTESİ** paneli açılır:
+     - Varsayılan olarak seçili katın maddelerini gösterir; "Tüm katlar" kutusuyla hepsini gösterir.
+     - Sıra: kontrol maddeleri, yerel uyarılar, uygulanmayan öneriler, uygulanan düzeltmeler.
+   - Maddeye tıklanınca:
+     - O kata geçilir.
+     - Odaya bağlı madde odayı, açıklığa bağlı madde açıklığı seçer.
+     - Konumlu madde (odaya düşmeyen etiket, duvara oturmayan aday) macenta bir hedefle işaretlenir.
+     - Görünüm maddeye yakınlaşıp onu ortalar.
+   - Panel gizlenebilir; "İçe Aktarma Raporu" düğmesi yeniden açar. Maddeler ayrıca kat notlarına (`IceriAktarimNotlari`) yazılır, yani `.e4bina` ile saklanır (format değişmedi).
+
+**Yapay Zekâ Ayarları** (Dosya menüsü ve onay ekranındaki "Ayarlar…"):
+- Varsayılan sağlayıcı ("Her yüklemede sor" / Claude / ChatGPT), effort ve kontrol çağrısı varsayılanı.
+- Sağlayıcı başına anahtar durumu:
+  - ortam değişkeninden geliyorsa maskeli olarak gösterilir ve önceliklidir;
+  - yoksa programda şifreli kayıtlı anahtar maskeli gösterilir;
+  - ikisi de yoksa "Anahtar yok" yazar.
+- Anahtar yapıştırılıp kaydedilir ya da kaydı silinir.
+- Ayar dosyası `%LOCALAPPDATA%\EYE4PRO\yapay-zeka.json`. Anahtar Windows DPAPI (CurrentUser + sabit entropi) ile şifreli Base64 saklanır; depoya ve `.e4bina`'ya yazılmaz.
+
+**Önbellek:**
+- Klasör `%LOCALAPPDATA%\EYE4PRO\akilli-ice-aktarma`. Anahtar DWG içeriğinin SHA-256'sı, yani dosya adı değişse de bulunur.
+- Kontrol cevabı yorumun özetine bağlıdır; yorum değişirse eski kontrol kullanılmaz.
+- Önbellekteki yorum hazırlıkta yeniden doğrulanır; çizime uymayan yorum silinir.
+- `ImportPreview --kontrol … --onbellege-yaz` kayıtlı yorum ve kontrol cevabını önbelleğe koyar. Yeşilova böyle tohumlandı.
+
+**Çevrimdışı mod:** anahtar ve önbellek yoksa Başlat kapalıdır; kullanıcı "Katman Seçerek Yükle" ile yapay zekâsız eski hatta geçer. Bu hat ayrıca M50'de ayrı bir düğme olarak durur. İnternet kesilirse çağrı hatası anlaşılır biçimde gösterilir; aynı ekrandan eski hatta geçilebilir.
+
+§4.6'dan sapma: plandaki "yalnız yerel adımlar + 'yapay zekâ yorumu yapılmadı' notu" yerine mevcut yerel hat kullanılıyor. Yorumsuz strateji motoru yok; yorum olmadan katman seçimi zaten kullanıcıdan alınıyor.
+
+**Mimari:**
+- `Kst.Acoustics.Core/Bina/Services/AkilliIceAktarma/`: arayüzden bağımsız hat.
+  - `AkilliIceAktarmaServisi`: `HazirlaAsync` ve `CalistirAsync`, ilerleme ve iptal.
+  - `IYapayZekaSaglayicisi`.
+  - `YorumOnbellegi`.
+  - Yerel uyarılar: odaya düşmeyen mahal etiketi, etiketsiz oda, birden çok etiketli oda, yazılı alandan %15'ten fazla sapma, duvara oturmayan aday.
+- Yeni `Kst.Acoustics.YapayZeka` projesi: Anthropic ve OpenAI SDK'ları, sağlayıcı uygulamaları ve DPAPI ayarları. Core SDK'lardan bağımsız kalır. ImportPreview komut satırı aracı aynı sağlayıcıları kullanır.
+
+**Uygulamada deneme (Yeşilova, önbellekle, ücretsiz):**
+- Hazırlık 11,8 sn.
+- 2 yapı: Kütüphane (4 kat, 29 oda, 16 adlı, 30 kapı, 2 pencere) ve Spor Kompleksi (4 kat, 100 oda, 100 adlı, 125 kapı, 24 pencere).
+- Kontrol: 1 düzeltme uygulandı, 82 madde bakılmayı bekliyor (iki yapı). Kütüphane açıldığında listede 39 madde vardı.
+- Doğrulanan davranışlar:
+  - konumlu uyarıda hedef işareti ve yakınlaşma;
+  - odaya bağlı maddede oda seçimi;
+  - "Tüm katlar"dan başka kattaki maddeye geçiş;
+  - Ayarlar penceresi;
+  - "Katman Seçerek Yükle" ile eski hatta geçiş.
+- Denemede bulunup düzeltilenler:
+  - tahmini tutar önbellekteki kontrolü saymıyordu ($0,44 gösteriyordu);
+  - önbellekteki kontrol adımı boş görünüyordu;
+  - "Tüm katlar" açıkken başlıktaki kat sayısı güncellenmiyordu.
+
+**Testler:** `BinaYorum.Regression` 72/72 (14 yeni). Sahte sağlayıcıyla, API'ye çıkmadan:
+- iki çağrının sırası ve görüntü sayısı;
+- kontrol düzeltmesinin modele uygulanması;
+- kontrol listesinin üç türü;
+- kat notları;
+- önbellekten ikinci yüklemede çağrı ve ücret olmaması;
+- tahmini tutar;
+- sağlayıcı reddi;
+- çizime uymayan yorumun reddi ve önbelleğe yazılmaması;
+- iptal;
+- DPAPI anahtar kaydı, geri okuma, maskeleme ve silme.
+
+**Açık kalanlar:**
+- Uygulamada ücretli bir çağrıyla (önbelleksiz) uçtan uca deneme yapılmadı. İlk gerçek kullanımda kullanıcı onayıyla yapılacak.
+- M50'de kaydetme mevcut akışla yapılıyor; akıllı içe aktarılmış bir binanın kaydedilip yeniden açılması uygulamada ayrıca denenmedi.
+- Kontrol listesindeki maddeler kullanıcı düzelttikçe kendiliğinden kapanmıyor. "Bakıldı" işareti Faz 6'ya bırakıldı.

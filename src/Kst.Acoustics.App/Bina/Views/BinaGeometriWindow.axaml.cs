@@ -494,6 +494,12 @@ public partial class BinaGeometriWindow : Window
         });
         var path = files.Count > 0 ? files[0].Path.LocalPath : null;
         if (string.IsNullOrWhiteSpace(path)) return;
+        await ElleYukleAsync(path);
+    }
+
+    /// Katman seçerek (yapay zekâsız) içe aktarma; akıllı içe aktarma penceresinden de çağrılır.
+    private async Task ElleYukleAsync(string path)
+    {
         IsEnabled = false;
         _vm.DurumMesaji = "Mimari proje okunuyor; katman önizlemesi hazırlanıyor…";
         try
@@ -536,8 +542,11 @@ public partial class BinaGeometriWindow : Window
     }
 
     private async void IceriAktarimRaporu_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
-        => await IceriAktarimRaporuGoster(_sonIceriAktarmaRaporu ?? string.Join("\n\n", _vm.Geo.Katlar.SelectMany(k =>
+    {
+        KontrolListesiGoster();
+        await IceriAktarimRaporuGoster(_sonIceriAktarmaRaporu ?? string.Join("\n\n", _vm.Geo.Katlar.SelectMany(k =>
             k.IceriAktarimNotlari.Select(n => $"{k.Ad}: {n}"))));
+    }
 
     private async Task IceriAktarimRaporuGoster(string text)
     {

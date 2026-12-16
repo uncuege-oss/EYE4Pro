@@ -8,4 +8,5 @@
   <Project Path="Kst.Acoustics.Metraj/Kst.Acoustics.Metraj.csproj" />
   <Project Path="Kst.Acoustics.Tests/Kst.Acoustics.Tests.csproj" />
   <Project Path="Kst.Acoustics.ThemeLab/Kst.Acoustics.ThemeLab.csproj" />
+  <Project Path="Kst.Acoustics.YapayZeka/Kst.Acoustics.YapayZeka.csproj" />
 </Solution>

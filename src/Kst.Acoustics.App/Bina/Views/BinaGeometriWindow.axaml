@@ -145,6 +145,8 @@
                             <Separator/>
                             <MenuItem Header="Kaydet" Click="Kaydet_OnClick"/>
                             <MenuItem Header="Farklı Kaydet…" Click="FarkliKaydet_OnClick"/>
+                            <Separator/>
+                            <MenuItem Header="Yapay Zekâ Ayarları…" Click="YapayZekaAyarlari_OnClick"/>
                         </MenuFlyout>
                     </Button.Flyout>
                 </Button>
@@ -294,7 +296,10 @@
                          yukarı konumlandırılabilir. -->
                     <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto">
                         <StackPanel Grid.Row="0" Margin="8,0,8,16" Spacing="4">
-                            <Button Classes="accent" HorizontalAlignment="Stretch" Click="DxfYukle_OnClick" Content="Mimari Proje Yükle…"/>
+                            <Button Classes="accent" HorizontalAlignment="Stretch" Click="AkilliIceAktar_OnClick" Content="Mimari Proje Yükle…"
+                                    ToolTip.Tip="DWG/DXF çizimini yapay zekâ yardımıyla tek adımda katlara, adlı odalara ve kapı/pencerelere ayırır. Tutar gösterilir, onayınız olmadan çağrı yapılmaz."/>
+                            <Button Classes="headerAction" HorizontalAlignment="Stretch" Click="DxfYukle_OnClick" Content="Katman Seçerek Yükle…"
+                                    ToolTip.Tip="Yapay zekâ kullanmadan, katmanları elle açıp kapatarak içe aktarır."/>
                             <Button Classes="headerAction" HorizontalAlignment="Stretch" Click="IceriAktarimRaporu_OnClick" Content="İçe Aktarma Raporu"/>
                         </StackPanel>
                         <TextBlock Grid.Row="0"
@@ -541,10 +546,27 @@
                           Background="#132A3C"
                           ResizeDirection="Columns"/>
 
-            <local:BinaGeometriCanvas x:Name="PlanCanvas" Grid.Column="2" Focusable="True"
-                                      Kat="{Binding SeciliKat}" ReferansKat="{Binding EtkinReferansKat}"
-                                      SeciliOdaId="{Binding SeciliOdaId}" CetvelGoster="{Binding CetvelGoster}"
-                                      SeciliAciklikId="{Binding SeciliAciklikId}"/>
+            <Grid Grid.Column="2" RowDefinitions="*,Auto">
+                <local:BinaGeometriCanvas x:Name="PlanCanvas" Grid.Row="0" Focusable="True"
+                                          Kat="{Binding SeciliKat}" ReferansKat="{Binding EtkinReferansKat}"
+                                          SeciliOdaId="{Binding SeciliOdaId}" CetvelGoster="{Binding CetvelGoster}"
+                                          SeciliAciklikId="{Binding SeciliAciklikId}"/>
+
+                <!-- ── Akıllı içe aktarma kontrol listesi (m50 plan §3) ── -->
+                <Border Grid.Row="1" x:Name="KontrolListesiPanel" IsVisible="False"
+                        Background="#080F18" BorderBrush="#132A3C" BorderThickness="0,1,0,0">
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="10,6,10,4">
+                            <TextBlock x:Name="KontrolListesiBaslik" Classes="panelTitle" VerticalAlignment="Center"/>
+                            <CheckBox Grid.Column="1" x:Name="KontrolTumKatlar" Content="Tüm katlar" Foreground="#8FB8D0"
+                                      IsCheckedChanged="KontrolTumKatlar_Changed"/>
+                            <Button Grid.Column="2" Classes="headerAction" Content="Gizle" Click="KontrolListesiGizle_OnClick"/>
+                        </Grid>
+                        <ListBox x:Name="KontrolListesiList" Height="170" Background="Transparent" BorderThickness="0"
+                                 SelectionChanged="KontrolListesi_SelectionChanged"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
 
             <!-- Sağ splitter -->
             <GridSplitter Grid.Column="3"

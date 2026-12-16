@@ -48,6 +48,7 @@
     <InternalsVisibleTo Include="TerrainRender.Regression" />
     <InternalsVisibleTo Include="TerrainComparison.Regression" />
     <ProjectReference Include="..\Kst.Acoustics.Core\Kst.Acoustics.Core.csproj" />
+    <ProjectReference Include="..\Kst.Acoustics.YapayZeka\Kst.Acoustics.YapayZeka.csproj" />
   </ItemGroup>
 
   <Import Project="BuildVersion.targets" />

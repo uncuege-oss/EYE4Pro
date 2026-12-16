@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Kst.Acoustics.Core.Bina.Models;
 using Kst.Acoustics.Core.Bina.Services;
+using Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma;
 
 // M50 akıllı içe aktarma Faz 2: YORUM sözleşmesi ve yerel denetim regresyonu. API'ye çıkmaz.
 int gecen = 0, kalan = 0;
@@ -373,8 +374,118 @@ Console.WriteLine("Strateji motoru (sentetik DXF, cm)");
     var geriAl = CizimKontrolUygulayici.Uygula(paket3, new KontrolCevabi { Duzeltmeler = [D("aday_ekle", "K1", "D1")], KontrolListesi = [], Ozet = "" });
     Kontrol(geriAl.Uygulanan == 0 && !k31.Kat.Acikliklar.Any(a => a.Kaynak?.StartsWith("kontrol-aday") == true) && geriAl.Sonuclar[0].Aciklama.Contains("geri alındı"),
         "Duvara eşleşmeyen aday M08 kuru çalıştırmasında geri alınır");
+
+    // ── Faz 5: akıllı içe aktarma hattı (sahte sağlayıcı, API'ye çıkmaz) ──
+    Console.WriteLine("Akıllı içe aktarma hattı (Faz 5, sahte sağlayıcı)");
+    string gecici = Path.Combine(Path.GetTempPath(), "eye4pro-akilli-test-" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(gecici);
+    try
+    {
+        string dxfYolu = Path.Combine(gecici, "sentetik.dxf");
+        dxf.Save(dxfYolu);
+        var onbellek = new Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YorumOnbellegi(Path.Combine(gecici, "onbellek"));
+        string yorumJson = JsonSerializer.Serialize(yorum);
+        string kontrolJson = JsonSerializer.Serialize(new KontrolCevabi
+        {
+            Duzeltmeler = [D("aday_ekle", "K1", "D1")],
+            KontrolListesi = [new("K2", "R1", "elle bakılacak")],
+            Ozet = "sahte kontrol",
+        });
+        var sahte = new SahteSaglayici(i => i.SemaAdi == "cizim_yorumu" ? yorumJson : kontrolJson);
+
+        var h1 = await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.HazirlaAsync(dxfYolu, onbellek);
+        var sec = new Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaSecenekleri { Saglayici = sahte };
+        Kontrol(h1.OnbellekYorumu is null && h1.OzetJson.Length > 100 && h1.EnFazlaTutar(sahte, sec) > 0,
+            "Hazırlık: özet çıkar, önbellek boş, en fazla tutar pozitif");
+        var s1 = await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.CalistirAsync(h1, sec, onbellek);
+        Kontrol(sahte.Istekler.Count == 2 && sahte.Istekler[0].Gorseller.Count == 0 && sahte.Istekler[1].Gorseller.Count == 2 &&
+                s1.Cagrilar.Count == 2 && s1.Cagrilar.All(c => !c.Onbellek && c.Tutar > 0),
+            $"İlk yükleme: YORUM (görüntüsüz) + KONTROL (2 kat görüntüsü), iki ücretli kayıt — istek {sahte.Istekler.Count}");
+        var g1 = s1.Binalar.Single().Geometri;
+        var ust1 = g1.Katlar[0];
+        Kontrol(g1.Katlar.Count == 2 && ust1.Acikliklar.Any(a => a.Kaynak == "kontrol-aday:KAPI"), "KONTROL düzeltmesi (aday_ekle) modele uygulanır");
+        Kontrol(s1.KontrolListesi.Any(k => k.Tur == KontrolOgesiTuru.Uygulandi && k.Kat == ust1 && k.Konum is not null) &&
+                s1.KontrolListesi.Any(k => k.Tur == KontrolOgesiTuru.KontrolMaddesi && k.Oda is not null && k.Kat == g1.Katlar[1]) &&
+                s1.KontrolListesi.Any(k => k.Tur == KontrolOgesiTuru.Uyari && k.Metin.Contains("duvara oturmadı")),
+            "Kontrol listesi: uygulanan düzeltme, modelin maddesi (odaya bağlı) ve yerel uyarı");
+        Kontrol(g1.Katlar.All(k => k.IceriAktarimNotlari.FirstOrDefault()?.StartsWith("Akıllı içe aktarma") == true) &&
+                g1.Katlar[1].IceriAktarimNotlari.Any(n => n.Contains("elle bakılacak")),
+            "Çağrı özeti ve kontrol maddeleri kat notlarına yazılır");
+
+        var h2 = await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.HazirlaAsync(dxfYolu, onbellek);
+        var bos = new SahteSaglayici(_ => throw new InvalidOperationException("çağrılmamalı"));
+        var sec2 = new Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaSecenekleri { Saglayici = bos };
+        var s2 = await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.CalistirAsync(h2, sec2, onbellek);
+        Kontrol(h2.OnbellekYorumu is not null && h2.OnbellekKaynagi?.Contains("Sahte") == true && bos.Istekler.Count == 0 &&
+                s2.Cagrilar.All(c => c.Onbellek) && s2.ToplamTutar == 0 && s2.Binalar[0].Geometri.Katlar[0].Acikliklar.Any(a => a.Kaynak == "kontrol-aday:KAPI"),
+            "Aynı çizim yeniden yüklenince yorum ve kontrol önbellekten gelir; çağrı ve ücret yok, sonuç aynı");
+        Kontrol(h2.EnFazlaTutar(bos, new() { Saglayici = bos, KontrolYap = false }) == 0, "Kayıtlı yorum + kontrol kapalı: tahmini tutar 0");
+        Kontrol(h2.OnbellekKontrolu && h2.EnFazlaTutar(bos, new() { Saglayici = bos }) == 0 &&
+                h2.EnFazlaTutar(bos, new() { Saglayici = bos, OnbellegiKullan = false }) > 0,
+            "Yorum ve kontrol kayıtlıysa tahmini tutar 0; önbellek kapatılınca pozitif");
+
+        // API anahtarı ayarı: DPAPI ile şifreli kayıt, geri okuma, maskeleme, silme (ortamda olmayan sahte değişkenle).
+        string ayarYolu = Path.Combine(gecici, "yapay-zeka.json");
+        const string sahteDegisken = "EYE4PRO_TEST_SAHTE_ANAHTAR";
+        const string sahteAnahtar = "sk-test-0123456789abcdef";
+        var ayar = new Kst.Acoustics.YapayZeka.YapayZekaAyarlari { VarsayilanSaglayici = "chatgpt", Effort = "low" };
+        ayar.AnahtarAyarla(sahteDegisken, sahteAnahtar);
+        ayar.Kaydet(ayarYolu);
+        string dosyaMetni = File.ReadAllText(ayarYolu);
+        var okunan = Kst.Acoustics.YapayZeka.YapayZekaAyarlari.Yukle(ayarYolu);
+        var (bulunan, kaynak) = okunan.AnahtarBul(sahteDegisken);
+        Kontrol(!dosyaMetni.Contains(sahteAnahtar) && bulunan == sahteAnahtar && kaynak == Kst.Acoustics.YapayZeka.YapayZekaAyarlari.AnahtarKaynagi.Ayar &&
+                okunan.VarsayilanSaglayici == "chatgpt" && okunan.Effort == "low",
+            "API anahtarı dosyaya şifreli yazılır, aynı kullanıcı geri okur; diğer ayarlar korunur");
+        string maske = Kst.Acoustics.YapayZeka.YapayZekaAyarlari.Maskele(sahteAnahtar);
+        Kontrol(!maske.Contains("0123456789"), $"Maskeli anahtar gövdeyi göstermez ({maske.Length} karakter)");
+        okunan.AnahtarAyarla(sahteDegisken, null);
+        okunan.Kaydet(ayarYolu);
+        Kontrol(Kst.Acoustics.YapayZeka.YapayZekaAyarlari.Yukle(ayarYolu).AnahtarBul(sahteDegisken).Kaynak == Kst.Acoustics.YapayZeka.YapayZekaAyarlari.AnahtarKaynagi.Yok,
+            "Silinen anahtar bulunmaz");
+
+        var reddeden = new SahteSaglayici(_ => "", ret: true);
+        bool redHata = false;
+        try { await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.CalistirAsync(h2, new() { Saglayici = reddeden, OnbellegiKullan = false }, null); }
+        catch (Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaHatasi ex) { redHata = ex.Message.Contains("reddetti"); }
+        Kontrol(redHata, "Sağlayıcı reddederse anlaşılır hata, model kurulmaz");
+
+        var uydurmaYorum = JsonSerializer.Serialize(yorum with { OdaKaynagi = yorum.OdaKaynagi with { Katmanlar = ["A-ROOM"] } });
+        var uyduran = new SahteSaglayici(_ => uydurmaYorum);
+        var temizOnbellek = new Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YorumOnbellegi(Path.Combine(gecici, "onbellek2"));
+        bool uymazHata = false;
+        try { await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.CalistirAsync(h1, new() { Saglayici = uyduran, OnbellegiKullan = false }, temizOnbellek); }
+        catch (Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaHatasi ex) { uymazHata = ex.Message.Contains("uymuyor"); }
+        Kontrol(uymazHata && !Directory.Exists(temizOnbellek.Klasor), "Çizime uymayan yorum reddedilir ve önbelleğe yazılmaz");
+
+        bool iptalEdildi = false;
+        try { await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.CalistirAsync(h1, new() { Saglayici = sahte, OnbellegiKullan = false }, null, null, new CancellationToken(true)); }
+        catch (OperationCanceledException) { iptalEdildi = true; }
+        Kontrol(iptalEdildi, "İptal edilen içe aktarma OperationCanceledException ile durur");
+    }
+    finally { try { Directory.Delete(gecici, true); } catch (IOException) { } }
 }
 
 Console.WriteLine();
 Console.WriteLine($"BinaYorum regresyonu: {gecen}/{gecen + kalan} geçti");
 return kalan == 0 ? 0 : 1;
+
+/// Faz 5 testleri için sahte sağlayıcı: istekleri kaydeder, verilen metni "tamamlanmış" cevap olarak döner.
+sealed class SahteSaglayici(Func<Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YapayZekaIstegi, string> cevap, bool ret = false)
+    : Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.IYapayZekaSaglayicisi
+{
+    public List<Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YapayZekaIstegi> Istekler { get; } = new();
+    public string Kod => "sahte";
+    public string Ad => "Sahte";
+    public string Model => "sahte-1";
+    public double GirisFiyati => 1.0;
+    public double CikisFiyati => 2.0;
+    public Task<Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YapayZekaCevabi> CagirAsync(
+        Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YapayZekaIstegi istek, CancellationToken iptal = default)
+    {
+        iptal.ThrowIfCancellationRequested();
+        Istekler.Add(istek);
+        return Task.FromResult(new Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YapayZekaCevabi(
+            cevap(istek), !ret, ret ? "refusal" : "completed", Model, 1000, 100, TimeSpan.FromSeconds(1), "", ret));
+    }
+}
