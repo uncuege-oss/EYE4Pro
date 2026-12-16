@@ -11,7 +11,7 @@ using Kst.Acoustics.Core.Bina.Services;
 /// <code>
 /// --yorum &lt;dwg|dxf|ozet.json&gt;                     ücretsiz: isteği hazırlar, boyutu ve tahmini tutarı yazar
 /// --yorum &lt;...&gt; --say                             ücretsiz API: gerçek giriş token sayısı (kimlik gerekir)
-/// --yorum &lt;...&gt; --gonder [--effort high]          ÜCRETLİ: tek çağrı; yorum + kullanım raporu yazar
+/// --yorum &lt;...&gt; --gonder [--effort medium]        ÜCRETLİ: tek çağrı; yorum + kullanım raporu yazar
 /// --yorum &lt;...&gt; --yorum-dosyasi x.yorum.json      ücretsiz: kayıtlı yorumu özete göre yeniden denetler
 /// </code>
 /// Kimlik: ANTHROPIC_API_KEY ortam değişkeni ya da `ant auth login` profili.
@@ -76,7 +76,7 @@ internal static class CizimYorumuKomutu
                 if (!gonder) return 0;
             }
 
-            string effort = Deger("--effort") ?? "high";
+            string effort = Deger("--effort") ?? "medium";
             var parametre = new MessageCreateParams
             {
                 Model = Model,
@@ -89,7 +89,7 @@ internal static class CizimYorumuKomutu
                 {
                     Effort = effort switch
                     {
-                        "low" => Effort.Low, "medium" => Effort.Medium, "xhigh" => Effort.Xhigh, "max" => Effort.Max, _ => Effort.High
+                        "low" => Effort.Low, "high" => Effort.High, "xhigh" => Effort.Xhigh, "max" => Effort.Max, _ => Effort.Medium
                     },
                     Format = new BetaJsonOutputFormat { Schema = sema },
                 },

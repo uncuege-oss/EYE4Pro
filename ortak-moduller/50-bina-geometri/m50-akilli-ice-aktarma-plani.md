@@ -300,7 +300,7 @@ Token sayıları kaba tahmindir (karakter/3,2); Faz 2'de API token sayacıyla ke
 
 **Komut:**
 ```
---yorum <dwg|dxf|ozet.json> [--say | --gonder --effort high --maks-cikis N | --yorum-dosyasi x.json]
+--yorum <dwg|dxf|ozet.json> [--say | --gonder [--effort medium] [--maks-cikis N] | --yorum-dosyasi x.json]
 ```
 - `--say`: ücretsiz token sayımı.
 - `--gonder`: ücretli çağrı.
@@ -335,5 +335,5 @@ Token sayıları kaba tahmindir (karakter/3,2); Faz 2'de API token sayacıyla ke
 
 **Maliyet ve süre için Faz 3 seçenekleri** (karar kullanıcının; ölçüm gerektirir):
 - **Özeti küçültmek.** En büyük kalem 1500 satırlık etiket listesi ve oda aday satırları. Koordinat ondalıklarını kısaltmak ve tekrarlı "ad" metinlerini atmak girişi belirgin düşürür. Hedef ≤50 bin token, yani ≈$0,20 giriş.
-- **Effort'u düşürmek.** Effort `medium` ile aynı özet ölçülmeli; süre ve çıkış token'ı düşer. Kalite yine elle cevapla karşılaştırılarak değerlendirilmeli.
+- **Effort.** Kullanıcı kararıyla (2026-12-16) varsayılan `medium` yapıldı; Opus 5.5'in kendi varsayılanı da budur. Yukarıdaki Yeşilova ölçümü `high` ile yapılmıştı; `medium` ölçümü henüz yapılmadı. Süre ve çıkış token'ının düşmesi bekleniyor. Kalite yine elle cevapla karşılaştırılarak değerlendirilmeli.
 - **Önbellek.** Talimat ve şema yalnız ≈4 bin token; özet her dosyada değiştiği için önbellek kazancı küçük. Aynı dosyada KONTROL çağrısı (§4.4) özeti yeniden kullanırsa orada fark eder.

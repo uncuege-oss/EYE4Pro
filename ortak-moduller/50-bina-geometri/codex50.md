@@ -568,7 +568,7 @@ Plan: `m50-akilli-ice-aktarma-plani.md` §4.2 ve §12. Uygulamanın kendisi hen�
     - Uyarı sayılanlar: yerel kanıtla çelişen birim, aynı yapıda tekrarlanan kat sırası, iki kez listelenen pafta.
 - ImportPreview:
   - `CizimYorumuKomutu` (`--yorum`), resmi `Anthropic` C# SDK 13.21.0 ile; paket yalnız bu araca eklendi.
-  - Çağrı ayarları: `claude-opus-5-5`, beta uç noktası, `server-side-fallback-2026-07-01` ile `Fallbacks = Default`, structured output (`BetaJsonOutputFormat`), akış (streaming), varsayılan effort `high`.
+  - Çağrı ayarları: `claude-opus-5-5`, beta uç noktası, `server-side-fallback-2026-07-01` ile `Fallbacks = Default`, structured output (`BetaJsonOutputFormat`), akış (streaming), varsayılan effort `medium` (2026-12-16 kullanıcı kararı; Yeşilova ölçümü `high` ile yapıldı).
   - Durma nedenine göre: `refusal` ve `max_tokens` ayrı raporlanır; ham çıktı rapora yazılır.
   - Kimlik `ANTHROPIC_API_KEY`'den gelir.
 - Token tahmini oranı ölçüme göre düzeltildi: karakter/3,2 yerine karakter/1,5 (`--cizim-ozeti` ve `--yorum`).
