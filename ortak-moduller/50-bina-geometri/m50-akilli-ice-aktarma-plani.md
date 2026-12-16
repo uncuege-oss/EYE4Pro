@@ -379,3 +379,32 @@ Motor `CizimYorumuMotoru`, YORUM kararlarını çizime uygular ve her yapı içi
 - Kuyu (asansör/merdiven) ve açık alan mahalleri için oda önerisi.
 - Duvar boşluğu katlarında ad ve açıklık oturtma kalitesi.
 - Tip çelişkisi (P/W kodlu kapı) ve büyük alan farkları KONTROL çağrısına aday listesi olarak verilebilir.
+
+## 14. İkinci sağlayıcı: ChatGPT (2026-12-16)
+
+**Kullanıcı kararı (2026-12-16):** YORUM çağrısı ChatGPT (OpenAI API) ile de yapılabilmeli. Dosya yüklenip özet çıkarıldıktan sonra program hangi sağlayıcıyla devam edileceğini sorar. Şimdilik bu soru yalnız ImportPreview komut satırı aracında; uygulama ekranı Faz 5'te.
+
+- Aynı talimat ve aynı şema iki sağlayıcıya da gider. Şema OpenAI katı JSON şeması kurallarına da uyuyor (kökte nesne, her nesnede `additionalProperties: false`, bütün alanlar zorunlu, desteklenmeyen kısıt yok). Dönen yorum aynı yerel denetimden ve aynı motordan geçer; iki sağlayıcının sonucu doğrudan karşılaştırılabilir.
+- **Kullanıcı kararı (2026-12-16):** ChatGPT tarafında `gpt-6.2-sol`, effort `medium`, standart hız ($2 / $10 milyon token). `--model` ile değiştirilebilir.
+- Kuru çalıştırmada iki sağlayıcının tahmini tutarı yan yana yazılır. ChatGPT için ücretsiz token sayımı yok.
+
+**Yeşilova ölçümü (tek çağrı, kullanıcı onaylı, 2026-12-16):** `gpt-6.2-sol`, medium, standart hız. Aynı özet; yorum doğrudan sürüm 2 şemayla geldi. Claude yorumu ise sürüm 1 idi ve elle sürüm 2'ye çevrilip bölgeleri elle eklenmişti; karşılaştırma bu yüzden birebir değil.
+
+| | Claude Opus 5.5 (Faz 2, high) | ChatGPT gpt-6.2-sol (medium) |
+|---|---|---|
+| Giriş / çıkış | 96.421 / 13.880 token | 72.607 / 4.393 token (düşünme 1.034) |
+| Süre | 136 sn | 62 sn (ilk metin 25 sn) |
+| Tutar | $0,663 | **$0,189** |
+| Yerel denetim | 0 hata, 1 uyarı (v1) | 0 hata, 0 uyarı |
+| Kat planı | 8 (Kütüphane 4, Spor 4) | 6 (Kütüphane 3, Spor 3) |
+| Oda / adlı mahal | 129 / 116 | 124 / **124** |
+| Kapı / pencere | 155 / 26 | 159 / 28 |
+| Doğrama etiketi | 153 / 313 | 160 / 310 |
+| M08 eşleşmeyen açıklık | 0 / 291 | 0 / 301 |
+
+- **ChatGPT'nin iyi yaptığı:** Birim, iki yapı ayrımı, kot eşlemesi, mahal ve doğrama blokları doğru. Bölgeleri kendisi verdi. Duvar katmanlarını daha geniş seçti (duvar, düşey bölme, taşıyıcı, sıva, görünüş); bu sayede asansör ve merdiven gibi poligonsuz 20 mahal duvar boşluğundan tamamlandı.
+- **Eksikleri:**
+  - Kütüphane alt bodrumu (C8) bilerek açılmadı. Claude'da bu kat 14 odadan yalnız 1'i adlı çıkmıştı.
+  - Spor kompleksinin C14'teki üst seviyesi (2. Kat, 2 oda) yok.
+  - Kütüphane bodrumu için C12 yerine C11'i bölgeyle verdi. Sonuç aynı alana düşüyor, ancak oraya düşen 100 serisi servis etiketleri (106 BAY WC, 108 ASANSÖR) bodruma ad olarak geldi.
+- **Sonuç:** Bu dosyada ChatGPT (sol, medium) yaklaşık 3,5 kat ucuz ve 2 kat hızlı; adlı mahal sayısı daha yüksek, ama iki kat paftasını kaçırdı. Faz 4 KONTROL çağrısı ve test seti iki sağlayıcıyı aynı ölçütlerle karşılaştırmalı.

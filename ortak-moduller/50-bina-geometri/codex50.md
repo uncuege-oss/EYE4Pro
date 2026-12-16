@@ -635,3 +635,23 @@ Plan: `m50-akilli-ice-aktarma-plani.md` §13. Uygulama arayüzü henüz motoru �
 - Çözüm derlemesi 0 hata.
 
 **Çıktılar** (`outputs/cizim-ozeti/`, git dışı): `yesilova_havuz_kutuphane29122025.yorum-v2.json`, `uretim/*.e4bina`, `uretim/*.uretim-rapor.txt`.
+
+## 21. YORUM çağrısında ikinci sağlayıcı: ChatGPT — 2026-12-16
+
+Plan §14. Kullanıcı kararı: özetten sonra sağlayıcı sorulur; şimdilik yalnız ImportPreview aracında.
+
+- `ImportPreview/CizimYorumuKomutu.cs` iki sağlayıcılı oldu:
+  - `--gonder` ve `--say`, özet hazırlandıktan sonra sağlayıcıları anahtar durumlarıyla listeler ve seçim ister. Boş cevap vazgeçer; hiçbir şey gönderilmez.
+  - `--saglayici claude|chatgpt` soruyu atlar. Etkileşimsiz çalıştırmada (girdi yönlendirilmiş) bu bayrak zorunludur; yoksa çıkış 64.
+  - `--model` modeli değiştirir.
+  - Anahtar süreçte yoksa Windows kullanıcı ortamından okunur (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`); anahtar tanımlandıktan sonra yeniden başlatma gerekmez.
+  - ChatGPT çıktısı ayrı dosyalara yazılır (`.yorum-chatgpt.json`, `.yorum-chatgpt-rapor.txt`); Claude yorumunun üzerine yazmaz.
+- ChatGPT çağrısı: resmi `OpenAI` NuGet 2.15.0 (yalnız ImportPreview'a eklendi), Responses API (`ResponsesClient`, paket içinde `[Experimental]`; dosyada `OPENAI001` bastırıldı).
+  - Model `gpt-6.2-sol`, effort `medium`, standart hız (`ServiceTier = Default`; kullanıcı kararı 2026-12-16). Katı JSON şeması (`ResponseTextFormat.CreateJsonSchemaFormat`, `jsonSchemaIsStrict: true`), effort eşlemesi (xhigh → `ExtraHigh`), akış, `StoredOutputEnabled = false`.
+  - Durum `Completed` dışındaysa (`Incomplete`, `Failed`, ret) ham çıktı rapora yazılır, çıkış 3.
+- Ücretsiz denemeler: kuru çalıştırma, kayıtlı yorumun denetimi, etkileşimsiz `--gonder` (64), bilinmeyen sağlayıcı, ChatGPT `--say` uyarısı.
+- Yeşilova, tek ücretli çağrı (kullanıcı onaylı):
+  - 72.607 giriş + 4.393 çıkış token, 62 sn, **$0,189**.
+  - Şema OpenAI katı modunda kabul edildi; yerel denetim 0 hata, 0 uyarı.
+  - Motorla: 6 kat (C8 ve spor 2. katı eksik), 124 oda, 124 adlı mahal, doğrama etiketi 160/310, M08'de eşleşmeyen açıklık 0.
+  - Claude ile karşılaştırma plan §14'te. Çıktılar `outputs/cizim-ozeti/*.yorum-chatgpt*` ve `uretim-chatgpt/` (git dışı).
