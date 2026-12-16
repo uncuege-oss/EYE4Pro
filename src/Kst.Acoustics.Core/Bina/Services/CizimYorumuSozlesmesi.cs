@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Kst.Acoustics.Core.Bina.Models;
 
 namespace Kst.Acoustics.Core.Bina.Services;
@@ -10,7 +11,8 @@ namespace Kst.Acoustics.Core.Bina.Services;
 public static class CizimYorumuSozlesmesi
 {
     /// Talimat veya şema değişirse artırılır; yorum dosyasına yazılır ki sonuçlar karşılaştırılabilsin.
-    public const int Surum = 1;
+    /// Sürüm 2: pafta bölgesi, birden çok mahal bloğu ve doğrama etiketi bloğu (Faz 3).
+    public const int Surum = 2;
 
     public const string Talimat = """
         Sen EYE4PRO mühendislik programının mimari çizim yorumlayıcısısın. Sana bir mimari DWG
@@ -41,14 +43,22 @@ public static class CizimYorumuSozlesmesi
           çerçevelerden yalnız birini yaz. Pafta başlığı yoksa katı kotlardan (±0.00 zemin, eksi kotlar
           bodrum), mahal adlarından ve numaralarından çıkar. Birden çok yapı varsa (ör. ana bina ve
           havuz) Bina alanına yapının adını yaz; tek yapıysa boş bırak.
+        - Bolge: paftanın tamamı tek kat planıysa null. Aynı pafta iki yapının ya da iki katın planını
+          taşıyorsa paftayı her biri için ayrı listele ve her kayda o planı çevreleyen dikdörtgeni
+          [minX, minY, maxX, maxY] olarak ham çizim biriminde yaz; sınırı etiket ve oda adayı
+          koordinatlarından çıkar, planın tamamını içine al. Motor her odayı, etiketi ve açıklığı onu
+          içeren en küçük kat bölgesine atar; iç içe kat çerçevelerinde de bu kural geçerlidir.
         - KatSirasi: bodrum -1, zemin 0, birinci kat 1 ve böyle devam eder; kat planı olmayan paftalarda 0.
           TabanKotuM: döşemenin ±0.00'a göre kotu, metre; bilinmiyorsa null.
         - OdaKaynagi: odaları en iyi temsil eden katmanları seç; mahal etiketi taşıyan poligon oranı
           yüksek katmanı tercih et. Uygun kapalı poligon ya da tarama yoksa duvar_boslugu stratejisini
-          ve duvar katmanlarını seç.
-        - AdKaynagi ve DogramaEtiketi: attribute'lu bloklarda attribute etiket adlarını (ör. KOD, EN, BOY)
-          AttributeSirasi alanından al. Aynı etiket adı blokta birden çok kez geçiyorsa sırasını ekle
-          (ör. ikinci MAHAL attribute'u için MAHAL#2). Kullanılmayan alanı boş metin bırak.
+          seç. DuvarKatmanlari'nı her durumda doldur: seçilen katmanda poligonu olmayan katlarda motor
+          bu duvar katmanlarıyla duvar boşluğu yöntemine düşer.
+        - AdKaynagi.Bloklar ve Aciklik.DogramaEtiketleri: aynı bilgiyi taşıyan bütün blokları listele
+          (ör. yapılar farklı mahal blokları kullanıyorsa her birini). Attribute etiket adlarını
+          (ör. KOD, EN, BOY) AttributeSirasi alanından al. Aynı etiket adı blokta birden çok kez
+          geçiyorsa sırasını ekle (ör. ikinci MAHAL attribute'u için MAHAL#2). Kullanılmayan alanı boş
+          metin bırak.
         - Aciklik.Bloklar: kapı ve pencere bloklarını ve tiplerini listele; tefriş, kolon ve sembol
           bloklarını yazma.
         - Birim: özetin önerdiği birime katılmıyorsan nedenini yaz.
@@ -75,7 +85,7 @@ public static class CizimYorumuSozlesmesi
               "type": "array",
               "items": {
                 "type": "object", "additionalProperties": false,
-                "required": ["Kaynak", "Tur", "KatAdi", "KatSirasi", "TabanKotuM", "Bina", "Guven", "Gerekce"],
+                "required": ["Kaynak", "Tur", "KatAdi", "KatSirasi", "TabanKotuM", "Bina", "Bolge", "Guven", "Gerekce"],
                 "properties": {
                   "Kaynak": { "type": "string", "description": "Cerceveler'deki C kimliği ya da Kumeler'deki F kimliği" },
                   "Tur": { "type": "string", "enum": ["kat_plani", "cati_plani", "kesit", "gorunus", "vaziyet", "detay", "diger"] },
@@ -83,6 +93,10 @@ public static class CizimYorumuSozlesmesi
                   "KatSirasi": { "type": "integer" },
                   "TabanKotuM": { "anyOf": [{ "type": "number" }, { "type": "null" }] },
                   "Bina": { "type": "string" },
+                  "Bolge": {
+                    "anyOf": [{ "type": "null" }, { "type": "array", "items": { "type": "number" } }],
+                    "description": "[minX, minY, maxX, maxY] ham çizim biriminde; paftanın tamamı tek plansa null"
+                  },
                   "Guven": { "$ref": "#/$defs/guven" },
                   "Gerekce": { "type": "string" }
                 }
@@ -101,13 +115,22 @@ public static class CizimYorumuSozlesmesi
             },
             "AdKaynagi": {
               "type": "object", "additionalProperties": false,
-              "required": ["Strateji", "Blok", "AdEtiketi", "NoEtiketi", "AlanEtiketi", "MetinKatmanlari", "Guven", "Gerekce"],
+              "required": ["Strateji", "Bloklar", "MetinKatmanlari", "Guven", "Gerekce"],
               "properties": {
                 "Strateji": { "type": "string", "enum": ["blok_attribute", "metin_katmani", "yok"] },
-                "Blok": { "type": "string" },
-                "AdEtiketi": { "type": "string" },
-                "NoEtiketi": { "type": "string" },
-                "AlanEtiketi": { "type": "string" },
+                "Bloklar": {
+                  "type": "array",
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["Blok", "AdEtiketi", "NoEtiketi", "AlanEtiketi"],
+                    "properties": {
+                      "Blok": { "type": "string" },
+                      "AdEtiketi": { "type": "string" },
+                      "NoEtiketi": { "type": "string" },
+                      "AlanEtiketi": { "type": "string" }
+                    }
+                  }
+                },
                 "MetinKatmanlari": { "type": "array", "items": { "type": "string" } },
                 "Guven": { "$ref": "#/$defs/guven" },
                 "Gerekce": { "type": "string" }
@@ -115,7 +138,7 @@ public static class CizimYorumuSozlesmesi
             },
             "Aciklik": {
               "type": "object", "additionalProperties": false,
-              "required": ["Bloklar", "YayKatmanlari", "DogramaEtiketi", "Guven", "Gerekce"],
+              "required": ["Bloklar", "YayKatmanlari", "DogramaEtiketleri", "Guven", "Gerekce"],
               "properties": {
                 "Bloklar": {
                   "type": "array",
@@ -128,22 +151,20 @@ public static class CizimYorumuSozlesmesi
                   }
                 },
                 "YayKatmanlari": { "type": "array", "items": { "type": "string" } },
-                "DogramaEtiketi": {
-                  "anyOf": [
-                    { "type": "null" },
-                    {
-                      "type": "object", "additionalProperties": false,
-                      "required": ["Kaynak", "Blok", "Katman", "KodEtiketi", "EnEtiketi", "BoyEtiketi"],
-                      "properties": {
-                        "Kaynak": { "type": "string", "enum": ["blok_attribute", "metin"] },
-                        "Blok": { "type": "string" },
-                        "Katman": { "type": "string" },
-                        "KodEtiketi": { "type": "string" },
-                        "EnEtiketi": { "type": "string" },
-                        "BoyEtiketi": { "type": "string" }
-                      }
+                "DogramaEtiketleri": {
+                  "type": "array",
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["Kaynak", "Blok", "Katman", "KodEtiketi", "EnEtiketi", "BoyEtiketi"],
+                    "properties": {
+                      "Kaynak": { "type": "string", "enum": ["blok_attribute", "metin"] },
+                      "Blok": { "type": "string" },
+                      "Katman": { "type": "string" },
+                      "KodEtiketi": { "type": "string" },
+                      "EnEtiketi": { "type": "string" },
+                      "BoyEtiketi": { "type": "string" }
                     }
-                  ]
+                  }
                 },
                 "Guven": { "$ref": "#/$defs/guven" },
                 "Gerekce": { "type": "string" }
@@ -187,6 +208,29 @@ public static class CizimYorumuSozlesmesi
 
     private static readonly JsonSerializerOptions Okuma = new() { PropertyNameCaseInsensitive = false };
 
-    public static CizimYorumu Oku(string json) =>
-        JsonSerializer.Deserialize<CizimYorumu>(json, Okuma) ?? throw new JsonException("Yorum boş.");
+    /// Sürüm 1 yorumları (tek mahal bloğu, tek doğrama etiketi, bölgesiz pafta) sürüm 2'ye yükseltilerek okunur.
+    public static CizimYorumu Oku(string json)
+    {
+        var kok = JsonNode.Parse(json) as JsonObject ?? throw new JsonException("Yorum boş.");
+        if (kok["AdKaynagi"] is JsonObject ad && ad["Bloklar"] is null)
+        {
+            var blok = ad["Blok"]?.GetValue<string>() ?? "";
+            var liste = new JsonArray();
+            if (blok.Length > 0)
+                liste.Add(new JsonObject {
+                    ["Blok"] = blok, ["AdEtiketi"] = ad["AdEtiketi"]?.GetValue<string>() ?? "",
+                    ["NoEtiketi"] = ad["NoEtiketi"]?.GetValue<string>() ?? "", ["AlanEtiketi"] = ad["AlanEtiketi"]?.GetValue<string>() ?? ""
+                });
+            foreach (var eski in new[] { "Blok", "AdEtiketi", "NoEtiketi", "AlanEtiketi" }) ad.Remove(eski);
+            ad["Bloklar"] = liste;
+        }
+        if (kok["Aciklik"] is JsonObject ac && ac["DogramaEtiketleri"] is null)
+        {
+            var liste = new JsonArray();
+            if (ac["DogramaEtiketi"] is JsonObject d) liste.Add(d.DeepClone());
+            ac.Remove("DogramaEtiketi");
+            ac["DogramaEtiketleri"] = liste;
+        }
+        return kok.Deserialize<CizimYorumu>(Okuma) ?? throw new JsonException("Yorum boş.");
+    }
 }

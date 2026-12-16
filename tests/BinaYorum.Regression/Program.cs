@@ -50,7 +50,7 @@ Kontrol(CizimYorumuSozlesmesi.KullaniciMesaji("{}").Contains("<cizim_ozeti>\n{}\
 // Yeşilova biçiminde küçük bir özet.
 const string ozet = """
 {"Birim":{"OnerilenMetreBirim":0.01},
- "Cerceveler":[{"Id":"C6","Katman":"PAFTA"},{"Id":"C7","Katman":"PAFTA"},{"Id":"C11","Katman":"PAFTA"},{"Id":"C1","Katman":"PAFTA"}],
+ "Cerceveler":[{"Id":"C6","Katman":"PAFTA"},{"Id":"C7","Katman":"PAFTA","Sinirlar":[0,0,1000,1000]},{"Id":"C11","Katman":"PAFTA"},{"Id":"C1","Katman":"PAFTA"}],
  "Kumeler":[{"Id":"F3"}],
  "Katmanlar":[{"Ad":"00-Net Piyes Alani"},{"Ad":"TEFRIS","Bloklar":["AAkol ×489"]},{"Ad":"PEKA"},{"Ad":"DIMPK"},{"Ad":"TEXT"},{"Ad":"gorhidden"},{"Ad":"KOT"}],
  "Bloklar":[{"Ad":"AAMAHAL","Katmanlar":["TEXT"],"Attributeler":["MAHAL: TEMİZLİK ODASI / 4.42 m²","MAHNO: 106"]},
@@ -69,15 +69,15 @@ CizimYorumu Yorum(Func<CizimYorumu, CizimYorumu>? degistir = null)
         Birim = new("cm", "yuksek", "Alan ve kapı kanıtı."),
         Paftalar =
         [
-            new("C6", "kat_plani", "Bodrum Kat", -1, -5.0, "", "yuksek", "848.00 / -5.00 kotları."),
-            new("C7", "kat_plani", "Zemin Kat", 0, 0.5, "", "yuksek", "+0.50 kotu."),
-            new("C11", "kat_plani", "1. Kat", 1, 6.0, "", "orta", "+6.00 kotu."),
-            new("C1", "cati_plani", "Çatı", 0, null, "", "yuksek", "ÇATI PLANI başlığı."),
+            new("C6", "kat_plani", "Bodrum Kat", -1, -5.0, "", null, "yuksek", "848.00 / -5.00 kotları."),
+            new("C7", "kat_plani", "Zemin Kat", 0, 0.5, "", null, "yuksek", "+0.50 kotu."),
+            new("C11", "kat_plani", "1. Kat", 1, 6.0, "", null, "orta", "+6.00 kotu."),
+            new("C1", "cati_plani", "Çatı", 0, null, "", null, "yuksek", "ÇATI PLANI başlığı."),
         ],
-        OdaKaynagi = new("kapali_poligon_katmani", ["00-Net Piyes Alani"], [], "yuksek", "109/109 etiketli."),
-        AdKaynagi = new("blok_attribute", "AAMAHAL", "MAHAL", "MAHNO", "MAHAL#2", [], "yuksek", "Mahal bloğu."),
+        OdaKaynagi = new("kapali_poligon_katmani", ["00-Net Piyes Alani"], ["PEKA"], "yuksek", "109/109 etiketli."),
+        AdKaynagi = new("blok_attribute", [new("AAMAHAL", "MAHAL", "MAHNO", "MAHAL#2")], [], "yuksek", "Mahal bloğu."),
         Aciklik = new([new("AAmuhamnmetYazisiz 100luk Dis Kapi", "kapi"), new("AAkapi180lik", "kapi")], ["gorhidden"],
-            new("blok_attribute", "PK ELIPS", "DIMPK", "KOD", "EN", "BOY"), "orta", "Kapı blokları ve doğrama etiketleri."),
+            [new("blok_attribute", "PK ELIPS", "DIMPK", "KOD", "EN", "BOY")], "orta", "Kapı blokları ve doğrama etiketleri."),
         Kotlar = new("blok_attribute", "AAM-M_KOT PLAN", "KOT", [], "Kot bloğu."),
         Yoksay = new(["TEFRIS"], ["AAkol"]),
         Notlar = [],
@@ -95,9 +95,9 @@ var harf = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { OdaKaynagi = y.Oda
 Kontrol(!harf.Gecerli, "Büyük/küçük harfi farklı katman adı hata (birebir yazım şart)");
 var blok = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Aciklik = y.Aciklik with { Bloklar = [new("DOOR-90", "kapi")] } }), ozet);
 Kontrol(!blok.Gecerli && blok.Hatalar.Any(h => h.Contains("'DOOR-90' bloğu")), "Uydurma blok adı hata");
-var kimlik = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [.. y.Paftalar, new("C99", "kesit", "", 0, null, "", "dusuk", "")] }), ozet);
+var kimlik = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [.. y.Paftalar, new("C99", "kesit", "", 0, null, "", null, "dusuk", "")] }), ozet);
 Kontrol(!kimlik.Gecerli && kimlik.Hatalar.Any(h => h.Contains("'C99'")), "Olmayan pafta kimliği hata");
-var etiket = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { AdKaynagi = y.AdKaynagi with { AdEtiketi = "ROOMNAME" } }), ozet);
+var etiket = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { AdKaynagi = y.AdKaynagi with { Bloklar = [new("AAMAHAL", "ROOMNAME", "MAHNO", "")] } }), ozet);
 Kontrol(!etiket.Gecerli && etiket.Hatalar.Any(h => h.Contains("'ROOMNAME' attribute")), "Olmayan attribute etiketi hata");
 Kontrol(dogru.Gecerli, "Tekrarlı attribute için MAHAL#2 yazımı kabul");
 var katmandanBlok = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Yoksay = new(["TEFRIS"], ["AAkol"]) }), ozet);
@@ -105,12 +105,28 @@ Kontrol(katmandanBlok.Gecerli, "Yalnız katman özetinde geçen blok ('AAkol ×4
 
 var birim = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Birim = new("mm", "dusuk", "") }), ozet);
 Kontrol(birim.Gecerli && birim.Uyarilar.Any(u => u.Contains("yerel kanıt 'cm'")), "Yerel kanıtla çelişen birim uyarı (hata değil)");
-var cift = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [.. y.Paftalar, new("F3", "kat_plani", "Zemin", 0, 0.5, "", "dusuk", "")] }), ozet);
+var cift = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [.. y.Paftalar, new("F3", "kat_plani", "Zemin", 0, 0.5, "", null, "dusuk", "")] }), ozet);
 Kontrol(cift.Gecerli && cift.Uyarilar.Any(u => u.Contains("kat sırası 0")), "Aynı yapıda aynı kat sırası iki kez uyarı");
-var ikiYapi = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [.. y.Paftalar, new("F3", "kat_plani", "Havuz Zemin", 0, 0.5, "Havuz", "orta", "")] }), ozet);
+var ikiYapi = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [.. y.Paftalar, new("F3", "kat_plani", "Havuz Zemin", 0, 0.5, "Havuz", null, "orta", "")] }), ozet);
 Kontrol(ikiYapi.Gecerli && ikiYapi.Uyarilar.Count == 0, "Farklı yapının zemin katı uyarı vermez");
 var tekrar = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [.. y.Paftalar, y.Paftalar[0]] }), ozet);
-Kontrol(tekrar.Uyarilar.Any(u => u.Contains("birden çok kez")), "Aynı pafta iki kez uyarı");
+Kontrol(tekrar.Uyarilar.Any(u => u.Contains("bölge verilmedi")), "Bölgesiz aynı pafta iki kez uyarı");
+var ikiBolge = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [
+    y.Paftalar[1] with { Bolge = [0, 0, 400, 1000], Bina = "Spor" },
+    y.Paftalar[1] with { Bolge = [500, 0, 1000, 1000], Bina = "Kütüphane" }] }), ozet);
+Kontrol(ikiBolge.Gecerli && ikiBolge.Uyarilar.Count == 0, "Bir pafta iki yapı: ayrı bölgelerle geçerli, uyarısız" +
+    string.Concat(ikiBolge.Hatalar.Concat(ikiBolge.Uyarilar).Select(x => " | " + x)));
+var tersBolge = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [y.Paftalar[1] with { Bolge = [400, 0, 0, 1000] }] }), ozet);
+Kontrol(!tersBolge.Gecerli, "Bozuk bölge (min > max) hata");
+var disBolge = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [y.Paftalar[1] with { Bolge = [5000, 0, 6000, 1000] }] }), ozet);
+Kontrol(!disBolge.Gecerli && disBolge.Hatalar.Any(h => h.Contains("paftanın dışında")), "Pafta dışındaki bölge hata");
+var ikiMahal = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { AdKaynagi = y.AdKaynagi with {
+    Bloklar = [.. y.AdKaynagi.Bloklar, new("AAM-MAHAL", "MAHAL", "MAHNO", "MAHAL#2")] } }), ozet);
+Kontrol(ikiMahal.Hatalar.Count == 1 && ikiMahal.Hatalar[0].Contains("'AAM-MAHAL' bloğu"), "Listedeki her mahal bloğu ayrı denetlenir");
+var bosMahal = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { AdKaynagi = y.AdKaynagi with { Bloklar = [new("AAMAHAL", "", "", "MAHAL#2")] } }), ozet);
+Kontrol(!bosMahal.Gecerli, "Ne ad ne numara etiketi olan mahal bloğu hata");
+var duvarsiz = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { OdaKaynagi = y.OdaKaynagi with { DuvarKatmanlari = [] } }), ozet);
+Kontrol(duvarsiz.Gecerli && duvarsiz.Uyarilar.Any(u => u.Contains("duvar katmanı verilmedi")), "Poligon stratejisinde duvar katmanı yoksa uyarı");
 var katYok = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { Paftalar = [y.Paftalar[3]] }), ozet);
 Kontrol(!katYok.Gecerli, "Hiç kat planı yoksa hata");
 var duvar = CizimYorumuDogrulayici.Denetle(Yorum(y => y with { OdaKaynagi = new("duvar_boslugu", [], [], "dusuk", "") }), ozet);
@@ -121,13 +137,128 @@ Kontrol(!celiski.Gecerli, "Hem oda kaynağı hem yoksayılan katman hata");
 Console.WriteLine("Okuma");
 string json = JsonSerializer.Serialize(Yorum());
 var geri = CizimYorumuSozlesmesi.Oku(json);
-Kontrol(geri.Paftalar.Count == 4 && geri.Paftalar[3].TabanKotuM is null && geri.Aciklik.DogramaEtiketi?.KodEtiketi == "KOD", "Yorum JSON'u geri okunur (null kot, iç içe nesne)");
-string nullDograma = json.Replace(JsonSerializer.Serialize(Yorum().Aciklik.DogramaEtiketi), "null");
-Kontrol(CizimYorumuSozlesmesi.Oku(nullDograma).Aciklik.DogramaEtiketi is null, "Doğrama etiketi null olabilir");
+Kontrol(geri.Paftalar.Count == 4 && geri.Paftalar[3].TabanKotuM is null && geri.Paftalar[0].Bolge is null &&
+    geri.Aciklik.DogramaEtiketleri.Single().KodEtiketi == "KOD" && geri.AdKaynagi.Bloklar.Single().AlanEtiketi == "MAHAL#2",
+    "Yorum JSON'u geri okunur (null kot ve bölge, iç içe listeler)");
+// Faz 2'de kaydedilen sürüm 1 biçimi: tek mahal bloğu, tek doğrama etiketi, bölgesiz pafta.
+var v1 = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+foreach (var p in v1["Paftalar"]!.AsArray()) p!.AsObject().Remove("Bolge");
+var adV1 = v1["AdKaynagi"]!.AsObject();
+adV1.Remove("Bloklar");
+adV1["Blok"] = "AAMAHAL"; adV1["AdEtiketi"] = "MAHAL"; adV1["NoEtiketi"] = "MAHNO"; adV1["AlanEtiketi"] = "MAHAL#2";
+var acV1 = v1["Aciklik"]!.AsObject();
+acV1["DogramaEtiketi"] = acV1["DogramaEtiketleri"]![0]!.DeepClone();
+acV1.Remove("DogramaEtiketleri");
+var yukseltilen = CizimYorumuSozlesmesi.Oku(v1.ToJsonString());
+Kontrol(yukseltilen.AdKaynagi.Bloklar.Single() == new YorumMahalBlogu("AAMAHAL", "MAHAL", "MAHNO", "MAHAL#2") &&
+    yukseltilen.Aciklik.DogramaEtiketleri.Single().Blok == "PK ELIPS" && yukseltilen.Paftalar.All(p => p.Bolge is null) &&
+    CizimYorumuDogrulayici.Denetle(yukseltilen, ozet).Gecerli, "Sürüm 1 yorumu sürüm 2'ye yükseltilerek okunur");
+acV1["DogramaEtiketi"] = null;
+Kontrol(CizimYorumuSozlesmesi.Oku(v1.ToJsonString()).Aciklik.DogramaEtiketleri.Count == 0, "Sürüm 1'de null doğrama etiketi boş liste olur");
 bool eksikAlanReddedildi;
 try { CizimYorumuSozlesmesi.Oku("""{"Birim":{"Secim":"cm","Guven":"yuksek","Gerekce":""}}"""); eksikAlanReddedildi = false; }
 catch (JsonException) { eksikAlanReddedildi = true; }
 Kontrol(eksikAlanReddedildi, "Zorunlu alanı eksik yorum reddedilir");
+
+Console.WriteLine("Strateji motoru (sentetik DXF, cm)");
+{
+    var dxf = new netDxf.DxfDocument();
+    netDxf.Entities.Polyline2D Kutu(double x0, double y0, double x1, double y1, string katman) =>
+        new(new netDxf.Vector2[] { new(x0, y0), new(x1, y0), new(x1, y1), new(x0, y1) }, true) { Layer = new netDxf.Tables.Layer(katman) };
+    var mahal = new netDxf.Blocks.Block("MAHAL");
+    foreach (var tag in new[] { "AD", "NO", "ALAN" }) mahal.AttributeDefinitions.Add(new netDxf.Entities.AttributeDefinition(tag));
+    // Tek kanat: menteşe tabanda, kapalı kanat +X boyunca 90 cm; kasa çizgileri kutuyu 110 cm'ye büyütür.
+    var kapi = new netDxf.Blocks.Block("KAPI");
+    kapi.Entities.Add(new netDxf.Entities.Arc(netDxf.Vector2.Zero, 90, 0, 90));
+    kapi.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(0, 0), new netDxf.Vector2(0, 90)));
+    kapi.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(-10, -10), new netDxf.Vector2(-10, 10)));
+    kapi.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(100, -10), new netDxf.Vector2(100, 10)));
+    // Çift kanat: 60 + 60 cm, menteşeler karşılıklı kasalarda.
+    var ciftBlok = new netDxf.Blocks.Block("CIFT");
+    ciftBlok.Entities.Add(new netDxf.Entities.Arc(netDxf.Vector2.Zero, 60, 0, 90));
+    ciftBlok.Entities.Add(new netDxf.Entities.Arc(new netDxf.Vector2(120, 0), 60, 90, 180));
+    ciftBlok.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(-15, -10), new netDxf.Vector2(135, -10)));
+    // Pencere: 100 × 20 cm, uzun eksen yerel X.
+    var pen = new netDxf.Blocks.Block("PEN");
+    pen.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(0, 0), new netDxf.Vector2(100, 0)));
+    pen.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(0, 20), new netDxf.Vector2(100, 20)));
+    var dog = new netDxf.Blocks.Block("DOG");
+    foreach (var tag in new[] { "KOD", "EN", "BOY" }) dog.AttributeDefinitions.Add(new netDxf.Entities.AttributeDefinition(tag));
+
+    void Ekle(netDxf.Blocks.Block b, double x, double y, double aci, string katman, params (string Tag, string Deger)[] degerler)
+    {
+        var ins = new netDxf.Entities.Insert(b, new netDxf.Vector3(x, y, 0)) { Rotation = aci, Layer = new netDxf.Tables.Layer(katman) };
+        foreach (var a in ins.Attributes)
+            foreach (var d in degerler) if (a.Tag == d.Tag) a.Value = d.Deger;
+        dxf.Entities.Add(ins);
+    }
+    for (int kat = 0; kat < 2; kat++)
+    {
+        double ox = kat * 4000;
+        dxf.Entities.Add(Kutu(ox, 0, ox + 3000, 2000, "PAFTA"));
+        dxf.Entities.Add(Kutu(ox + 100, 100, ox + 600, 500, "ODA"));     // A: 5 × 4 m
+        dxf.Entities.Add(Kutu(ox + 620, 100, ox + 1020, 500, "ODA"));    // B: 4 × 4 m, 20 cm duvar
+        Ekle(mahal, ox + 350, 300, 0, "MAHAL", ("AD", "OFİS"), ("NO", $"{kat}01"), ("ALAN", "20.00 m²"));
+        Ekle(mahal, ox + 820, 300, 0, "MAHAL", ("AD", "ARŞİV"), ("NO", $"{kat}02"), ("ALAN", "16.00"));
+        Ekle(kapi, ox + 600, 250, 90, "KAPI");                               // A–B arası, y 250 → 340
+        Ekle(ciftBlok, ox + 200, 100, 0, "KAPI");                                // A alt cephesi, x 200 → 320
+        Ekle(dog, ox + 560, 300, 0, "DIMPK", ("KOD", "K1"), ("EN", "90"), ("BOY", "210"));
+    }
+    // 1. katta 60 cm'lik kalın iç duvar: M08 bölmeyi duvar eksenine taşır, pencere oda yüzünde kalır.
+    dxf.Entities.Add(Kutu(4000 + 1080, 100, 4000 + 1480, 500, "ODA"));
+    Ekle(mahal, 4000 + 1280, 300, 0, "MAHAL", ("AD", "WC"), ("NO", "103"), ("ALAN", "16"));
+    Ekle(pen, 4000 + 1040, 300, 90, "PENCERE");
+    // Zemin katta poligonu çizilmemiş, yalnız duvarla kapanan mahal: duvar boşluğundan tamamlanmalı.
+    dxf.Entities.Add(Kutu(100, 520, 600, 900, "DUVAR"));
+    Ekle(mahal, 350, 710, 0, "MAHAL", ("AD", "DEPO"), ("NO", "003"), ("ALAN", "19"));
+
+    var yorum = new CizimYorumu
+    {
+        Birim = new("cm", "yuksek", ""),
+        Paftalar =
+        [
+            new("C1", "kat_plani", "Zemin Kat", 0, 0.0, "", null, "yuksek", ""),
+            new("C2", "kat_plani", "1. Kat", 1, 3.2, "", null, "yuksek", ""),
+        ],
+        OdaKaynagi = new("kapali_poligon_katmani", ["ODA"], ["DUVAR"], "yuksek", ""),
+        AdKaynagi = new("blok_attribute", [new("MAHAL", "AD", "NO", "ALAN")], [], "yuksek", ""),
+        Aciklik = new([new("KAPI", "kapi"), new("CIFT", "kapi"), new("PEN", "pencere")], [], [new("blok_attribute", "DOG", "DIMPK", "KOD", "EN", "BOY")], "yuksek", ""),
+        Kotlar = new("yok", "", "", [], ""),
+        Yoksay = new([], []),
+        Notlar = [],
+    };
+    var sonuc = CizimYorumuMotoru.Uygula(dxf, yorum);
+    var denetim = CizimYorumuDogrulayici.Denetle(yorum, CizimOzetiServisi.Json(sonuc.Ozet));
+    Kontrol(denetim.Gecerli, "Sentetik yorum kendi özetine göre geçerli" + string.Concat(denetim.Hatalar.Select(x => " | " + x)));
+    var bina = sonuc.Binalar.Single();
+    var geo = bina.Geometri;
+    Kontrol(geo.Katlar.Select(k => k.Ad).SequenceEqual(["1. Kat", "Zemin Kat"]) && geo.Katlar[0].KatNo == 1,
+        "Katlar üstten alta sıralanır (KatNo = sıra)");
+    Kontrol(geo.Katlar.All(k => Math.Abs(k.KatYuksekligiM - 3.2) < 1e-6), "Kat yüksekliği ardışık kot farkından (3,20 m)");
+    var zemin = geo.Katlar[1];
+    var zRapor = bina.Katlar.Single(k => k.KatAdi == "Zemin Kat");
+    Kontrol(zemin.Odalar.Any(o => o.Ad == "001 OFİS" && Math.Abs(o.AlanM2 - 20) < 0.01) && zemin.Odalar.Any(o => o.Ad == "002 ARŞİV"),
+        "Oda adı mahal bloğundan 'No Ad' ve alan poligondan");
+    Kontrol(zRapor.TamamlananOda == 1 && zemin.Odalar.Any(o => o.Ad == "003 DEPO" && Math.Abs(o.AlanM2 - 19) < 0.5),
+        "Poligonu olmayan mahal duvar boşluğundan tamamlanır" + $" (tamamlanan {zRapor.TamamlananOda}; odalar: {string.Join(", ", zemin.Odalar.Select(o => $"{o.Ad} {o.AlanM2:0.#}"))})");
+    var kapilar = zemin.Acikliklar.Where(a => !a.Kaynak.EndsWith("-yansima")).ToList();
+    var tek = kapilar.FirstOrDefault(a => Math.Abs(a.Bas.X - a.Bit.X) < 0.01);
+    Kontrol(tek is not null && Math.Abs(tek.GenislikM - 0.90) < 0.02,
+        $"Tek kanat genişliği yaydan: 0,90 m (kutu 1,10 m) — bulunan {tek?.GenislikM:0.00}");
+    var ciftKapi = kapilar.FirstOrDefault(a => Math.Abs(a.Bas.Y - a.Bit.Y) < 0.01);
+    Kontrol(ciftKapi is not null && Math.Abs(ciftKapi.GenislikM - 1.20) < 0.02,
+        $"Çift kanat genişliği iki menteşe arası: 1,20 m — bulunan {ciftKapi?.GenislikM:0.00}");
+    Kontrol(tek is not null && tek.Kaynak == "yorum:K1" && Math.Abs(tek.YukseklikM - 2.10) < 0.01,
+        "Doğrama etiketi açıklığa eşleşir (kod ve BOY yüksekliği)");
+    Kontrol(zRapor.Yansima >= 1 && zemin.Acikliklar.Any(a => a.Kaynak == "yorum:K1-yansima"), "Ara duvardaki kapı komşu oda yüzüne yansıtılır");
+    Kontrol(zRapor.YerlesmeyenAciklik == 0 && zRapor.YerlesmeyenMahalEtiketi == 0, "Zemin katta yerleşmeyen blok ya da mahal yok");
+    Kontrol(geo.Katlar[0].Acikliklar.Count(a => a.Tip == BinaAciklikTipi.Pencere) == 2,
+        "60 cm iç duvardaki pencere bir oda yüzüne oturur ve karşı yüze yansır");
+    var m08 = Kst.Acoustics.Core.BuildingAcoustics.Geometry.BinaGeometriMekanAdapteri.Uygula(
+        new Kst.Acoustics.Core.BuildingAcoustics.Models.BinaProje(), geo);
+    Kontrol(m08.EslesmeyenAciklik == 0 && m08.AtananAciklik == geo.Katlar.Sum(k => k.Acikliklar.Count),
+        $"M08 kuru çalıştırma: bütün açıklıklar bölmeye atanır ({m08.AtananAciklik} atandı, {m08.EslesmeyenAciklik} eşleşmedi)");
+}
 
 Console.WriteLine();
 Console.WriteLine($"BinaYorum regresyonu: {gecen}/{gecen + kalan} geçti");

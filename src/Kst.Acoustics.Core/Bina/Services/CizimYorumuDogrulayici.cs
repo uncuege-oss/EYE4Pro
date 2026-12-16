@@ -39,12 +39,19 @@ public static class CizimYorumuDogrulayici
         if (ad.OnerilenBirim is { } oneri && oneri != yorum.Birim.Secim)
             uyarilar.Add($"Birim: yorum '{yorum.Birim.Secim}', yerel kanıt '{oneri}' diyor.");
 
-        var kaynaklar = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in yorum.Paftalar)
         {
-            if (!ad.Kimlikler.Contains(p.Kaynak)) hatalar.Add($"Pafta: '{p.Kaynak}' kimliği özette yok.");
-            if (!kaynaklar.Add(p.Kaynak)) uyarilar.Add($"Pafta: '{p.Kaynak}' birden çok kez listelendi.");
+            if (!ad.Kimlikler.TryGetValue(p.Kaynak, out var sinir)) hatalar.Add($"Pafta: '{p.Kaynak}' kimliği özette yok.");
+            if (p.Bolge is null) continue;
+            if (p.Bolge.Count != 4 || p.Bolge[0] >= p.Bolge[2] || p.Bolge[1] >= p.Bolge[3])
+                hatalar.Add($"Pafta {p.Kaynak} ({p.KatAdi}): bölge [minX, minY, maxX, maxY] biçiminde değil.");
+            else if (sinir is { Length: 4 } && !Kesisir(p.Bolge, sinir))
+                hatalar.Add($"Pafta {p.Kaynak} ({p.KatAdi}): bölge paftanın dışında.");
         }
+        // Aynı pafta yalnız her kaydı ayrı bölgeyle verilmişse birden çok kez listelenebilir.
+        foreach (var g in yorum.Paftalar.GroupBy(p => p.Kaynak, StringComparer.Ordinal).Where(g => g.Count() > 1))
+            if (g.Any(p => p.Bolge is null))
+                uyarilar.Add($"Pafta: '{g.Key}' {g.Count()} kez listelendi ama her kayda bölge verilmedi; motor öğeleri ayıramaz.");
         var katPlanlari = yorum.Paftalar.Where(p => p.Tur == "kat_plani").ToList();
         if (katPlanlari.Count == 0) hatalar.Add("Paftalar: hiç kat planı seçilmedi.");
         foreach (var cift in katPlanlari.GroupBy(p => (p.Bina, p.KatSirasi)).Where(g => g.Count() > 1))
@@ -58,29 +65,35 @@ public static class CizimYorumuDogrulayici
             hatalar.Add("OdaKaynagi: poligon/tarama stratejisi seçildi ama katman yok.");
 
         var ak = yorum.AdKaynagi;
-        if (ak.Strateji == "blok_attribute")
+        if (ak.Strateji == "blok_attribute" && ak.Bloklar.Count == 0)
+            hatalar.Add("AdKaynagi: blok_attribute stratejisi seçildi ama blok yok.");
+        foreach (var m in ak.Bloklar)
         {
-            if (string.IsNullOrEmpty(ak.Blok)) hatalar.Add("AdKaynagi: blok_attribute stratejisi seçildi ama blok yok.");
-            Blok(ak.Blok, "AdKaynagi");
-            Etiket(ak.AdEtiketi, "AdKaynagi.AdEtiketi");
-            Etiket(ak.NoEtiketi, "AdKaynagi.NoEtiketi");
-            Etiket(ak.AlanEtiketi, "AdKaynagi.AlanEtiketi");
+            if (string.IsNullOrEmpty(m.Blok)) { hatalar.Add("AdKaynagi: blok adı boş."); continue; }
+            Blok(m.Blok, "AdKaynagi");
+            if (string.IsNullOrEmpty(m.AdEtiketi) && string.IsNullOrEmpty(m.NoEtiketi))
+                hatalar.Add($"AdKaynagi: '{m.Blok}' için ne ad ne numara etiketi verildi.");
+            Etiket(m.AdEtiketi, $"AdKaynagi[{m.Blok}].AdEtiketi");
+            Etiket(m.NoEtiketi, $"AdKaynagi[{m.Blok}].NoEtiketi");
+            Etiket(m.AlanEtiketi, $"AdKaynagi[{m.Blok}].AlanEtiketi");
         }
         foreach (var k in ak.MetinKatmanlari) Katman(k, "AdKaynagi.MetinKatmanlari");
 
         foreach (var b in yorum.Aciklik.Bloklar) Blok(b.Blok, "Aciklik");
         foreach (var k in yorum.Aciklik.YayKatmanlari) Katman(k, "Aciklik.YayKatmanlari");
-        if (yorum.Aciklik.DogramaEtiketi is { } d)
+        foreach (var d in yorum.Aciklik.DogramaEtiketleri)
         {
             if (d.Kaynak == "blok_attribute")
             {
-                Blok(d.Blok, "DogramaEtiketi");
-                Etiket(d.KodEtiketi, "DogramaEtiketi.KodEtiketi");
-                Etiket(d.EnEtiketi, "DogramaEtiketi.EnEtiketi");
-                Etiket(d.BoyEtiketi, "DogramaEtiketi.BoyEtiketi");
+                Blok(d.Blok, "DogramaEtiketleri");
+                Etiket(d.KodEtiketi, $"DogramaEtiketleri[{d.Blok}].KodEtiketi");
+                Etiket(d.EnEtiketi, $"DogramaEtiketleri[{d.Blok}].EnEtiketi");
+                Etiket(d.BoyEtiketi, $"DogramaEtiketleri[{d.Blok}].BoyEtiketi");
             }
-            Katman(d.Katman, "DogramaEtiketi");
+            Katman(d.Katman, "DogramaEtiketleri");
         }
+        if (yorum.OdaKaynagi.Strateji is "kapali_poligon_katmani" or "tarama_katmani" && yorum.OdaKaynagi.DuvarKatmanlari.Count == 0)
+            uyarilar.Add("OdaKaynagi: duvar katmanı verilmedi; poligonu olmayan katlar boş kalır.");
         if (yorum.Aciklik.Bloklar.Count == 0 && yorum.Aciklik.YayKatmanlari.Count == 0)
             uyarilar.Add("Aciklik: ne kapı/pencere bloğu ne yay katmanı seçildi.");
 
@@ -101,15 +114,18 @@ public static class CizimYorumuDogrulayici
         return new YorumDenetimi(hatalar, uyarilar);
     }
 
+    private static bool Kesisir(IReadOnlyList<double> a, IReadOnlyList<double> b) =>
+        a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+
     private sealed record OzetAdlari(HashSet<string> Katmanlar, HashSet<string> Bloklar, HashSet<string> Attributeler,
-        HashSet<string> Kimlikler, string? OnerilenBirim)
+        Dictionary<string, double[]> Kimlikler, string? OnerilenBirim)
     {
         public static OzetAdlari Topla(JsonElement kok)
         {
             var katman = new HashSet<string>(StringComparer.Ordinal);
             var blok = new HashSet<string>(StringComparer.Ordinal);
             var attr = new HashSet<string>(StringComparer.Ordinal);
-            var kimlik = new HashSet<string>(StringComparer.Ordinal);
+            var kimlik = new Dictionary<string, double[]>(StringComparer.Ordinal);
 
             foreach (var k in Dizi(kok, "Katmanlar"))
             {
@@ -133,8 +149,13 @@ public static class CizimYorumuDogrulayici
                         foreach (var p in s.Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)) attr.Add(p);
                 }
             foreach (var b in Dizi(kok, "Basliklar")) Ekle(katman, b, "Katman");
-            foreach (var c in Dizi(kok, "Cerceveler")) { Ekle(kimlik, c, "Id"); Ekle(katman, c, "Katman"); }
-            foreach (var f in Dizi(kok, "Kumeler")) Ekle(kimlik, f, "Id");
+            foreach (var c in Dizi(kok, "Cerceveler")) { Kimlik(c); Ekle(katman, c, "Katman"); }
+            foreach (var f in Dizi(kok, "Kumeler")) Kimlik(f);
+            void Kimlik(JsonElement e)
+            {
+                if (!e.TryGetProperty("Id", out var id) || id.GetString() is not { Length: > 0 } s) return;
+                kimlik[s] = Dizi(e, "Sinirlar").Where(v => v.ValueKind == JsonValueKind.Number).Select(v => v.GetDouble()).ToArray();
+            }
 
             string? oneri = null;
             if (kok.TryGetProperty("Birim", out var birim) && birim.TryGetProperty("OnerilenMetreBirim", out var mb) && mb.TryGetDouble(out var m))

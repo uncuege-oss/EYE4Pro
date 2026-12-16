@@ -2,6 +2,8 @@ using Kst.Acoustics.Core.Geometry;
 using Kst.Acoustics.Core.Importing;
 using Kst.Acoustics.Core.Projects;
 
+if (args.Contains("--uret"))
+    return await CizimUretimKomutu.CalistirAsync(args);
 if (args.Contains("--yorum"))
     return await CizimYorumuKomutu.CalistirAsync(args);
 if (args.Contains("--cizim-ozeti"))

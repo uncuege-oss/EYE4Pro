@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 3 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)** ve **Faz 2 (YORUM fizibilitesi)**
-> tamamlandı — sonuçlar §10, §11, §12 ve codex50 §17, §18, §19. Faz 3 başlamadı.
+> **Durum:** Sürüm 4 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
+> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. Faz 4 (KONTROL çağrısı) başlamadı.
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -218,7 +218,7 @@ aynı katalog oradan da kullanılır.
 | **0. Dış program yönetimi** ✅ | Katalog, algılama, Gerekli Programlar penceresi, ilk çalıştırma sihirbazı, indirme + imza doğrulama + kurulum; Metraj ortak ayar | ODA eksik bir bilgisayarda programdan indirilip kuruluyor; imzasız/yanlış dosya reddediliyor | Yok |
 | **1. Çizim özeti** ✅ | `CizimOzeti` üretici + `ImportPreview` CLI komutu; Yeşilova, Beylerbeyi, berecik özetleri | Özet boyutu ölçülü ve sabit; Yeşilova özetinde mahal blokları, net alan katmanı, doğrama etiketleri ve birim kanıtı görünüyor | Yok |
 | **2. Fizibilite (YORUM çağrısı)** ✅ | Şema + talimat taslağı; Yeşilova özetiyle tek çağrı; yorumun elle doğrulanması | Doğru birim, kat paftaları, oda/ad/açıklık kaynakları; **token, süre ve maliyet ölçülmüş** | Birkaç çağrı, kullanıcı onayıyla |
-| **3. Strateji motoru** | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal; kapı/pencere sayıları doğrama etiketleriyle tutarlı; M08 kuru çalıştırmada eşleşmeyen açıklık hedefi | Faz 2 yorumu yeniden kullanılır |
+| **3. Strateji motoru** ✅ | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal (**116**); kapı/pencere sayıları doğrama etiketleriyle tutarlı (**kısmen**: 153/313 etiket eşleşti, §13); M08 kuru çalıştırmada eşleşmeyen açıklık (**0**) | Faz 2 yorumu yeniden kullanıldı; harcama yok |
 | **4. KONTROL çağrısı + güvenlik ağı** | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor; bozuk öneriler reddediliyor | Az, onayla |
 | **5. M50 arayüzü** | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor | Kullanım başına |
 | **6. Kalite döngüsü** | Arşiv, fark ölçümü, test koşucusu, talimat sürümleme | Her değişiklik test setinde ölçülüyor | Test başına, onayla |
@@ -337,3 +337,45 @@ Token sayıları kaba tahmindir (karakter/3,2); Faz 2'de API token sayacıyla ke
 - **Özeti küçültmek.** En büyük kalem 1500 satırlık etiket listesi ve oda aday satırları. Koordinat ondalıklarını kısaltmak ve tekrarlı "ad" metinlerini atmak girişi belirgin düşürür. Hedef ≤50 bin token, yani ≈$0,20 giriş.
 - **Effort.** Kullanıcı kararıyla (2026-12-16) varsayılan `medium` yapıldı; Opus 5.5'in kendi varsayılanı da budur. Yukarıdaki Yeşilova ölçümü `high` ile yapılmıştı; `medium` ölçümü henüz yapılmadı. Süre ve çıkış token'ının düşmesi bekleniyor. Kalite yine elle cevapla karşılaştırılarak değerlendirilmeli.
 - **Önbellek.** Talimat ve şema yalnız ≈4 bin token; özet her dosyada değiştiği için önbellek kazancı küçük. Aynı dosyada KONTROL çağrısı (§4.4) özeti yeniden kullanırsa orada fark eder.
+
+## 13. Faz 3 sonucu — strateji motoru (2026-12-16)
+
+Motor `CizimYorumuMotoru`, YORUM kararlarını çizime uygular ve her yapı için bir `BinaGeometri` kurar. Yeni API çağrısı yapılmadı; Faz 2 yorumu sürüm 2 şemaya elle çevrilerek kullanıldı (`outputs/cizim-ozeti/yesilova_havuz_kutuphane29122025.yorum-v2.json`, yerel denetim 0 hata, 0 uyarı).
+
+**Şema sürüm 2** (§12'deki dört eksik kapatıldı):
+- Pafta kaydına `Bolge` [minX, minY, maxX, maxY] eklendi. Bir paftada iki yapı ayrı bölgelerle verilir. Her öğe, onu içeren **en küçük** kat bölgesine atanır; iç içe çerçeveler de bu kuralla ayrılır.
+- `AdKaynagi.Bloklar` ve `Aciklik.DogramaEtiketleri` liste oldu.
+- `OdaKaynagi.DuvarKatmanlari` her zaman doldurulur: poligonu olmayan katta oda duvar boşluğundan üretilir.
+- Sürüm 1 yorumlar okunurken otomatik yükseltilir.
+
+**Motorun kuralları (özet):**
+- Oda: seçilen katmandaki kapalı poligonlar (0,8–5000 m², tekrarlar ve başka odanın içinde kalanlar atılır). Katta poligon yoksa duvar boşluğu taraması.
+- Poligonu çizilmemiş mahal (merdiven, asansör, teknik oda): duvar boşluğu hücresinin alanı yazılı alanın %50–160'ı ise oda olarak eklenir; mevcut odayla örtüşen hücre alınmaz.
+- Ad: mahal bloğundan "No Ad". Bir odaya birden çok etiket düşerse yazılı alanı poligona en yakın olan ad olur; diğerleri `KaynakMahalAdlari`'na yazılır. Yazılı alan poligondan %10'dan (en az 1 m²) fazla farklıysa not düşülür.
+- Kapı genişliği **bloktaki 90° kanat yayından** okunur: tek kanatta menteşe → kanat ucu, çift kanatta iki menteşe arası. Sınır kutusu yay ve kasayı da içerdiği için kapıları %20–50 geniş ölçüyordu (EN 100 → 1,88 m). Yaysız bloklarda kutu ekseni kullanılır.
+- Açıklık en yakın paralel oda kenarına yapıştırılır (≤0,6 m) ve komşu oda yüzüne yansıtılır.
+- Doğrama etiketi (KOD/EN/BOY) ≤3 m içindeki, genişliği uyan açıklığa eşlenir; BOY yüksekliğe, KOD kaynağa yazılır.
+- Kat yüksekliği ardışık kot farkından; kat sırası üstten alta (M50 kuralı).
+
+**Yeşilova uçtan uca** (`--uret`, dönüştürme 5,5 sn + motor 8,1 sn):
+
+| Yapı | Kat | Oda | Adlı | Kapı | Pencere | Doğrama etiketi | M08 eşleşmeyen açıklık |
+|---|---|---|---|---|---|---|---|
+| Kütüphane | 4 (C18, C14, C12, C8) | 29 | 16 | 30 | 2 | 25/62 | 0 / 42 |
+| Spor Kompleksi | 4 (C14 bölge, C11, C7, C6) | 100 | 100 | 125 | 24 | 128/251 | 0 / 249 |
+
+- **Adlı mahal 116** (hedef ≥108). Spor kompleksinin bütün odaları adlı; Bodrum'da 4 mahal duvar boşluğundan tamamlandı.
+- **M08 kuru çalıştırma:** 129 mekan, 2624 bölme; 291 açıklığın hepsi bir bölmeye atandı.
+- **Doğrama etiketi 153/313 (%49).** Hedefin kısmen tutturulduğu yer burası. Eşleşmeyenlerin başlıcaları:
+  - oda içindeki WC kabin kapıları (LK, EN 85): serbest yay olarak çizilmiş, duvar kenarına oturmadıkları için modele alınmıyorlar (bilinçli);
+  - kütüphane bodrumları: oda duvar boşluğundan üretildiği için kenarlar gerçek duvarla örtüşmüyor;
+  - poligonu olmayan alanlar (havuz, teras, 2. kat).
+- **Hâlâ odaya düşmeyen 28 mahal etiketi:** asansör ve merdiven kuyuları, havuz, teras, sığınak. Bunlar için kapalı duvar hücresi de oluşmuyor; Faz 4 KONTROL çağrısının ya da elle düzeltmenin konusu.
+- Kütüphane bodrumları (C12, C8) zayıf: duvar boşluğu taraması 3 ve 14 oda verdi, adlar büyük ölçüde düşmüyor.
+
+**M08 tarafında küçük düzeltme:** M08 ortak bölmeyi 0,80 m'ye kadar kalın duvarlarda duvar eksenine taşıyor (yüzden 0,40 m). Açıklık ise 0,20 m içinde aranıyordu; kalın iç duvardaki WC pencereleri bu yüzden eşleşmiyordu (14 açıklık). Eşleşme bulunamazsa yalnız komşulu bölmelerde 0,45 m'ye kadar ikinci arama yapılıyor. Bölme üretimi değişmedi.
+
+**Faz 4'e devreden işler:**
+- Kuyu (asansör/merdiven) ve açık alan mahalleri için oda önerisi.
+- Duvar boşluğu katlarında ad ve açıklık oturtma kalitesi.
+- Tip çelişkisi (P/W kodlu kapı) ve büyük alan farkları KONTROL çağrısına aday listesi olarak verilebilir.

@@ -271,7 +271,10 @@ public static class BinaGeometriMekanAdapteri
         int eslesen = 0;
         foreach (var a in kaynak.Acikliklar.Where(a => !a.IptalEdildi))
         {
-            var yuz = EnYakinDuvar(a, duvarlar, 0.20);
+            // Ortak bölme duvar eksenine taşınır (OdaTespitServisi: 0,80 m'ye kadar kalınlık → yüzden 0,40 m);
+            // oda yüzüne çizilmiş açıklık kalın iç duvarda yalnız ikinci, komşulu bölmelerle sınırlı geçişte bulunur.
+            var yuz = EnYakinDuvar(a, duvarlar, 0.20)
+                   ?? EnYakinDuvar(a, duvarlar.Where(b => b.AliciMekan is not null), 0.45);
             if (yuz == null) continue;
             eslesen++;
             var yuzler = new List<Bolme> { yuz };

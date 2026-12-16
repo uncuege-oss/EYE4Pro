@@ -53,11 +53,14 @@ public static partial class CizimOzetiServisi
     public static CizimOzeti Olustur(string dxfYolu, CizimOzetiAyarlari? ayar = null)
         => Olustur(DxfKatPlaniParser.GeometriBelgesiniOku(dxfYolu), ayar);
 
-    public static CizimOzeti Olustur(DxfDocument dxf, CizimOzetiAyarlari? ayar = null)
+    public static CizimOzeti Olustur(DxfDocument dxf, CizimOzetiAyarlari? ayar = null) => Olustur(dxf, ayar, out _);
+
+    /// Yorum motoru özetin C/F kimliklerini ve aynı ham toplamayı kullanır; çizim bir kez gezilir.
+    internal static CizimOzeti Olustur(DxfDocument dxf, CizimOzetiAyarlari? ayar, out Toplayici toplayici)
     {
         ArgumentNullException.ThrowIfNull(dxf);
         ayar ??= new CizimOzetiAyarlari();
-        var t = new Toplayici();
+        var t = toplayici = new Toplayici();
         t.Gez(dxf.Entities.All, null, null, -1, 0, null);
         var kesintiler = new List<string>();
         if (t.PatlatmaHatasi > 0) kesintiler.Add($"{t.PatlatmaHatasi} blok açılamadı; içerikleri özete girmedi.");
@@ -296,7 +299,7 @@ public static partial class CizimOzetiServisi
                     Ad = g.Key.Name, Adet = g.Count(),
                     Katmanlar = g.GroupBy(i => i.Katman, StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Count())
                         .Take(3).Select(x => x.Key).ToList(),
-                    BoyutM = [M(o.Genislik * s), M(o.Derinlik * s)], Cizgi = o.Cizgi, Yay90 = o.Yay90R.Count,
+                    BoyutM = [M(o.Genislik * s), M(o.Derinlik * s)], Cizgi = o.Cizgi, Yay90 = o.Yaylar.Count,
                     Attributeler = attr.Count == 0 ? null : attr, Ozellik = ozellik.Count == 0 ? null : ozellik
                 };
             })

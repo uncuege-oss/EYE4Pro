@@ -7,9 +7,9 @@ namespace Kst.Acoustics.Core.Bina.Services;
 // Çizimi tek geçişte ham birimde toplar. Ölçek kararı ve aday seçimi bu verinin üzerinde yapılır.
 public static partial class CizimOzetiServisi
 {
-    private readonly record struct P(double X, double Y);
+    internal readonly record struct P(double X, double Y);
 
-    private sealed class KatmanSayaci
+    internal sealed class KatmanSayaci
     {
         public int Nesne, Metin, Yay90;
         public readonly Dictionary<string, int> Tipler = new(StringComparer.Ordinal);
@@ -20,7 +20,7 @@ public static partial class CizimOzetiServisi
         public readonly List<double> PoligonAlanHam = new();
     }
 
-    private sealed class HamPoligon
+    internal sealed class HamPoligon
     {
         public required string Katman { get; init; }
         public required string Kaynak { get; init; }
@@ -36,16 +36,16 @@ public static partial class CizimOzetiServisi
         public int SegSon { get; init; } = -1;
     }
 
-    private sealed record HamMetin(string Katman, P Konum, string Deger, string? Blok);
+    internal sealed record HamMetin(string Katman, P Konum, string Deger, string? Blok);
 
-    private sealed record HamAttribute(string Etiket, string Deger, P Konum);
+    internal sealed record HamAttribute(string Etiket, string Deger, P Konum);
 
-    private sealed record HamInsert(Block Blok, string Katman, P Konum, double Donus, double Sx, double Sy,
+    internal sealed record HamInsert(Block Blok, string Katman, P Konum, double Donus, double Sx, double Sy,
         List<HamAttribute> Attributeler, string? DisBlok, int Ebeveyn);
 
-    private sealed record HamYay(string Katman, P Merkez, double R, double Bas, double Bit, string? Blok, int Ebeveyn);
+    internal sealed record HamYay(string Katman, P Merkez, double R, double Bas, double Bit, string? Blok, int Ebeveyn);
 
-    private sealed class Toplayici
+    internal sealed class Toplayici
     {
         public readonly Dictionary<string, KatmanSayaci> Katmanlar = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<HamPoligon> Poligonlar = new();
@@ -212,17 +212,21 @@ public static partial class CizimOzetiServisi
         }
     }
 
+    /// Blok içindeki 90° yay, blok tabanına göre: menteşe merkezi, yarıçap ve açılar (derece, saat yönü tersine).
+    internal readonly record struct BlokYayi(double X, double Y, double R, double Bas, double Bit);
+
     /// Blok tanımının kendi koordinatlarındaki boyutu ve kapı/pencere ipuçları.
-    private sealed record BlokOzelligi(double MinX, double MinY, double MaxX, double MaxY, int Cizgi, List<double> Yay90R)
+    internal sealed record BlokOzelligi(double MinX, double MinY, double MaxX, double MaxY, int Cizgi, List<BlokYayi> Yaylar)
     {
         public double Genislik => MaxX >= MinX ? MaxX - MinX : 0;
         public double Derinlik => MaxY >= MinY ? MaxY - MinY : 0;
+        public IEnumerable<double> Yay90R => Yaylar.Select(y => y.R);
     }
 
-    private static BlokOzelligi BlokOzelliginiHesapla(Block blok)
+    internal static BlokOzelligi BlokOzelliginiHesapla(Block blok)
     {
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity, maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
-        int cizgi = 0; var yaylar = new List<double>();
+        int cizgi = 0; var yaylar = new List<BlokYayi>();
         void Ekle(double x, double y)
         {
             x -= blok.Origin.X; y -= blok.Origin.Y;
@@ -246,7 +250,13 @@ public static partial class CizimOzetiServisi
                     case Arc a:
                         foreach (var n in a.PolygonalVertexes(8)) O(n.X, n.Y);
                         double tarama = ((a.EndAngle - a.StartAngle) % 360 + 360) % 360;
-                        if (tarama is >= 75 and <= 105 && a.Radius > 0) yaylar.Add(a.Radius);
+                        if (tarama is >= 75 and <= 105 && a.Radius > 0)
+                        {
+                            // Ters normalde (aynalı yay) X ekseni döner: θ → 180° − θ, yön de tersine döner.
+                            double cx = (ters ? -a.Center.X : a.Center.X) - blok.Origin.X, cy = a.Center.Y - blok.Origin.Y;
+                            yaylar.Add(ters ? new BlokYayi(cx, cy, a.Radius, 180 - a.EndAngle, 180 - a.StartAngle)
+                                            : new BlokYayi(cx, cy, a.Radius, a.StartAngle, a.EndAngle));
+                        }
                         break;
                     case Circle c: foreach (var n in c.PolygonalVertexes(8)) O(n.X, n.Y); break;
                     case Insert i:
@@ -262,14 +272,14 @@ public static partial class CizimOzetiServisi
     private static bool Yakin(P a, P b) => Math.Abs(a.X - b.X) < 1e-9 * Math.Max(1, Math.Abs(a.X)) + 1e-9 &&
                                           Math.Abs(a.Y - b.Y) < 1e-9 * Math.Max(1, Math.Abs(a.Y)) + 1e-9;
 
-    private static double Alan(IReadOnlyList<P> p)
+    internal static double Alan(IReadOnlyList<P> p)
     {
         double a = 0;
         for (int i = 0, j = p.Count - 1; i < p.Count; j = i++) a += p[j].X * p[i].Y - p[i].X * p[j].Y;
         return Math.Abs(a) / 2;
     }
 
-    private static P Agirlik(IReadOnlyList<P> p)
+    internal static P Agirlik(IReadOnlyList<P> p)
     {
         double a = 0, cx = 0, cy = 0;
         for (int i = 0, j = p.Count - 1; i < p.Count; j = i++)
@@ -281,7 +291,7 @@ public static partial class CizimOzetiServisi
         return new P(cx / (3 * a), cy / (3 * a));
     }
 
-    private static bool Icinde(HamPoligon poligon, P q)
+    internal static bool Icinde(HamPoligon poligon, P q)
     {
         if (q.X < poligon.MinX || q.X > poligon.MaxX || q.Y < poligon.MinY || q.Y > poligon.MaxY) return false;
         var p = poligon.Noktalar; bool icinde = false;

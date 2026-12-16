@@ -604,3 +604,34 @@ Sonuç yerel denetimden 0 hata, 1 uyarı ile geçti.
 - `yesilova_havuz_kutuphane29122025.yorum.json`
 - `.yorum-rapor.txt`
 - `yesilova.beklenen-yorum.json`
+
+## 20. Akıllı içe aktarma Faz 3: strateji motoru — 2026-12-16
+
+Plan: `m50-akilli-ice-aktarma-plani.md` §13. Uygulama arayüzü henüz motoru çağırmıyor; çalıştırma ImportPreview aracından.
+
+**Kod**
+- Core:
+  - `Bina/Models/CizimYorumu.cs`, `CizimYorumuSozlesmesi.cs`: şema sürüm 2 (pafta `Bolge`, mahal bloğu listesi, doğrama etiketi listesi). Sürüm 1 JSON okunurken yükseltilir.
+  - `CizimYorumuDogrulayici.cs`: bölge denetimi (4 değer, min < max, pafta ile kesişme), her mahal/doğrama bloğu ayrı denetlenir, duvar katmanı verilmeyen poligon stratejisi uyarı.
+  - `CizimOzetiServisi.Toplama.cs`: ham toplayıcı türleri `internal` oldu; `BlokOzelligi` artık 90° yayları menteşe merkezi, yarıçap ve açılarıyla tutuyor (`BlokYayi`; aynalı yaylar düzeltilir).
+  - Yeni `Bina/Services/CizimYorumuMotoru.cs`: bölgeler, oda, mahal adı, poligonsuz mahalin duvar boşluğundan tamamlanması, açıklık (yaydan kapı genişliği, kenara yapıştırma, komşu yüz yansıması), doğrama etiketi, kat yüksekliği, yapı başına `BinaGeometri`. Kat raporu (`MotorKatRaporu`) sayaçları ve tanı satırlarını taşır.
+  - `BuildingAcoustics/Geometry/BinaGeometriMekanAdapteri.cs`: açıklık 0,20 m içinde bölme bulamazsa komşulu bölmelerde 0,45 m'ye kadar ikinci arama. Neden: `OdaTespitServisi` ortak bölmeyi 0,80 m'ye kadar kalın duvarda eksene taşıyor.
+- ImportPreview: yeni `--uret <dwg|dxf> --yorum-dosyasi x.json [--cikti-klasoru k] [--tani]`.
+  - Yorumu özete göre denetler; hata varsa geometri yazmaz (çıkış 4).
+  - Kat tablosu, M08 kuru çalıştırma, yapı başına `.e4bina` ve `.uretim-rapor.txt`.
+  - `--tani`: oturmayan blok, eşleşmeyen etiket, odaya düşmeyen mahal ve M08'in atayamadığı açıklık satırları.
+
+**Yeşilova** (Faz 2 yorumu, API çağrısı yok): Kütüphane 29 oda / 16 adlı, Spor Kompleksi 100 oda / 100 adlı; toplam 116 adlı mahal. 155 kapı, 26 pencere; doğrama etiketi 153/313. M08 kuru çalıştırmada 291 açıklığın hepsi atandı (önce 12–14 eşleşmiyordu).
+
+**Doğrulama**
+- `tests/BinaYorum.Regression` **40/40**. Yeni sentetik DXF senaryosu (cm, iki kat):
+  - kat sırası ve kot farkından kat yüksekliği,
+  - mahal bloğundan oda adı, poligonsuz mahalin duvar boşluğundan tamamlanması,
+  - tek kanat 0,90 m (kutu 1,10 m) ve çift kanat 1,20 m genişliği,
+  - doğrama etiketi eşleşmesi (kod, BOY), komşu yüz yansıması,
+  - 60 cm iç duvardaki pencerenin M08'de atanması (eski 0,20 m toleransla düştüğü doğrulandı).
+- Diğer regresyonlar: Bina3D, BinaAciklikYenile, BinaDrawingReview, BinaExisting, BinaImport, BinaKalite, BinaKat, BinaKatman, BinaMetin, BinaMimariOrnek, BinaOdaSinir, BinaOzet, BinaYukseklik, DisProgram, SalonEditor geçti; Core testleri 121, Metraj testleri 38 geçti.
+- `Kst.Acoustics.Tests`: 362/363. Düşen `M08ReportHardeningRegressionTests.IncompleteFacadeIsDataMissingWithoutNumericMargin` son commit'te (344d17c) de düşüyor; bu işten bağımsız.
+- Çözüm derlemesi 0 hata.
+
+**Çıktılar** (`outputs/cizim-ozeti/`, git dışı): `yesilova_havuz_kutuphane29122025.yorum-v2.json`, `uretim/*.e4bina`, `uretim/*.uretim-rapor.txt`.

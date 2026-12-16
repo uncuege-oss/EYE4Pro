@@ -177,12 +177,14 @@ internal static class CizimYorumuKomutu
         var d = CizimYorumuDogrulayici.Denetle(yorum, ozetJson);
         rapor.AppendLine($"Birim: {yorum.Birim.Secim} ({yorum.Birim.Guven}) — {yorum.Birim.Gerekce}");
         foreach (var p in yorum.Paftalar.OrderBy(p => p.Tur != "kat_plani").ThenBy(p => p.Bina).ThenBy(p => p.KatSirasi))
-            rapor.AppendLine($"  {p.Kaynak,-4} {p.Tur,-10} {(p.Bina is "" ? "" : p.Bina + " · ")}{p.KatAdi} (sıra {p.KatSirasi}, kot {p.TabanKotuM?.ToString("+0.00;-0.00;±0.00") ?? "?"}) [{p.Guven}] {p.Gerekce}");
+            rapor.AppendLine($"  {p.Kaynak,-4} {p.Tur,-10} {(p.Bina is "" ? "" : p.Bina + " · ")}{p.KatAdi} (sıra {p.KatSirasi}, kot {p.TabanKotuM?.ToString("+0.00;-0.00;±0.00") ?? "?"}){(p.Bolge is { Count: 4 } b ? $" bölge [{string.Join(", ", b.Select(v => v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)))}]" : "")} [{p.Guven}] {p.Gerekce}");
         rapor.AppendLine($"Oda kaynağı: {yorum.OdaKaynagi.Strateji} [{string.Join(", ", yorum.OdaKaynagi.Katmanlar)}] duvar [{string.Join(", ", yorum.OdaKaynagi.DuvarKatmanlari)}] ({yorum.OdaKaynagi.Guven}) — {yorum.OdaKaynagi.Gerekce}");
         var a = yorum.AdKaynagi;
-        rapor.AppendLine($"Ad kaynağı: {a.Strateji} blok '{a.Blok}' ad '{a.AdEtiketi}' no '{a.NoEtiketi}' alan '{a.AlanEtiketi}' ({a.Guven}) — {a.Gerekce}");
+        rapor.AppendLine($"Ad kaynağı: {a.Strateji} ({a.Guven}) — {a.Gerekce}");
+        foreach (var m in a.Bloklar)
+            rapor.AppendLine($"  Mahal bloğu '{m.Blok}': ad '{m.AdEtiketi}' no '{m.NoEtiketi}' alan '{m.AlanEtiketi}'");
         rapor.AppendLine($"Açıklık: {string.Join(", ", yorum.Aciklik.Bloklar.Select(b => $"{b.Blok}={b.Tip}"))}; yay katmanları [{string.Join(", ", yorum.Aciklik.YayKatmanlari)}] ({yorum.Aciklik.Guven})");
-        if (yorum.Aciklik.DogramaEtiketi is { } de)
+        foreach (var de in yorum.Aciklik.DogramaEtiketleri)
             rapor.AppendLine($"  Doğrama etiketi: {de.Kaynak} blok '{de.Blok}' katman '{de.Katman}' kod '{de.KodEtiketi}' en '{de.EnEtiketi}' boy '{de.BoyEtiketi}'");
         rapor.AppendLine($"Kotlar: {yorum.Kotlar.Strateji} blok '{yorum.Kotlar.Blok}' etiket '{yorum.Kotlar.Etiket}' — {yorum.Kotlar.Gerekce}");
         rapor.AppendLine($"Yoksay: {yorum.Yoksay.Katmanlar.Count} katman, {yorum.Yoksay.Bloklar.Count} blok");

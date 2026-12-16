@@ -4,6 +4,7 @@ namespace Kst.Acoustics.Core.Bina.Models;
 /// m50 akıllı içe aktarma §4.2: Claude'un YORUM çağrısının yapılandırılmış cevabı.
 /// Geometri içermez; motorun bu çizimde hangi kaynakları kullanacağını seçer.
 /// Alan adları <see cref="Kst.Acoustics.Core.Bina.Services.CizimYorumuSozlesmesi.Sema"/> ile birebir aynıdır.
+/// Sürüm 2 (Faz 3): pafta bölgesi, birden çok mahal bloğu ve doğrama etiketi bloğu.
 /// </summary>
 public sealed record CizimYorumu
 {
@@ -19,14 +20,18 @@ public sealed record CizimYorumu
 
 public sealed record YorumBirim(string Secim, string Guven, string Gerekce);
 
+/// <param name="Bolge">Ham çizim biriminde [minX, minY, maxX, maxY]; null = paftanın tamamı.
+/// Aynı paftada birden çok yapı varsa her yapının planı ayrı bölgeyle verilir.</param>
 public sealed record YorumPafta(string Kaynak, string Tur, string KatAdi, int KatSirasi, double? TabanKotuM,
-    string Bina, string Guven, string Gerekce);
+    string Bina, List<double>? Bolge, string Guven, string Gerekce);
 
 public sealed record YorumOdaKaynagi(string Strateji, List<string> Katmanlar, List<string> DuvarKatmanlari,
     string Guven, string Gerekce);
 
-public sealed record YorumAdKaynagi(string Strateji, string Blok, string AdEtiketi, string NoEtiketi,
-    string AlanEtiketi, List<string> MetinKatmanlari, string Guven, string Gerekce);
+public sealed record YorumMahalBlogu(string Blok, string AdEtiketi, string NoEtiketi, string AlanEtiketi);
+
+public sealed record YorumAdKaynagi(string Strateji, List<YorumMahalBlogu> Bloklar, List<string> MetinKatmanlari,
+    string Guven, string Gerekce);
 
 public sealed record YorumAciklikBlogu(string Blok, string Tip);
 
@@ -34,7 +39,7 @@ public sealed record YorumDogramaEtiketi(string Kaynak, string Blok, string Katm
     string EnEtiketi, string BoyEtiketi);
 
 public sealed record YorumAciklik(List<YorumAciklikBlogu> Bloklar, List<string> YayKatmanlari,
-    YorumDogramaEtiketi? DogramaEtiketi, string Guven, string Gerekce);
+    List<YorumDogramaEtiketi> DogramaEtiketleri, string Guven, string Gerekce);
 
 public sealed record YorumKotlar(string Strateji, string Blok, string Etiket, List<string> MetinKatmanlari, string Gerekce);
 
