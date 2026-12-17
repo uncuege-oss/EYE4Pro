@@ -8,7 +8,7 @@ using Kst.Acoustics.Core.Bina.Services;
 /// <code>
 /// --kontrol &lt;dwg|dxf&gt; --yorum-dosyasi x.yorum.json                 ücretsiz: modeli kurar, kat görüntülerini ve listeyi yazar, tutarı tahmin eder
 ///           [--duzeltme-dosyasi x.kontrol.json]                         ücretsiz: kayıtlı KONTROL cevabını güvenlik ağından geçirip uygular
-///           [--gonder [--saglayici claude|chatgpt] [--model ad] [--effort medium] [--maks-cikis N]]   ÜCRETLİ: tek çağrı
+///           [--gonder [--saglayici claude|chatgpt|gemini] [--model ad] [--effort medium] [--maks-cikis N]]   ÜCRETLİ: tek çağrı
 ///           [--cikti-klasoru klasör] [--onbellege-yaz]                     yorum ve cevabı uygulamanın akıllı içe aktarma önbelleğine koyar
 /// </code>
 /// Çıktılar: &lt;ad&gt;-kontrol/ klasöründe kat görüntüleri (önce/sonra), paket metni, cevap, rapor ve düzeltilmiş `.e4bina`.
@@ -32,7 +32,7 @@ internal static class CizimKontrolKomutu
         var yorumYolu = Deger("--yorum-dosyasi");
         if (yol is null || yorumYolu is null)
         {
-            Console.Error.WriteLine("Kullanım: --kontrol <dosya.dwg|dxf> --yorum-dosyasi x.yorum.json [--duzeltme-dosyasi x.kontrol.json | --gonder [--saglayici claude|chatgpt] [--model ad] [--effort medium] [--maks-cikis N]] [--cikti-klasoru klasör]");
+            Console.Error.WriteLine("Kullanım: --kontrol <dosya.dwg|dxf> --yorum-dosyasi x.yorum.json [--duzeltme-dosyasi x.kontrol.json | --gonder [--saglayici claude|chatgpt|gemini] [--model ad] [--effort medium] [--maks-cikis N]] [--cikti-klasoru klasör]");
             return 64;
         }
         int maksCikis = int.TryParse(Deger("--maks-cikis"), out var mc) && mc > 0 ? mc : VarsayilanMaksCikis;
@@ -76,7 +76,7 @@ internal static class CizimKontrolKomutu
             double gorselToken = gorseller.Sum(g => GorselToken(g.Png));
             Yaz($"Tahmini giriş ≈{(metinToken + gorselToken) / 1000:F0} bin token (metin ≈{metinToken / 1000:F0} bin + {gorseller.Count} görüntü ≈{gorselToken / 1000:F0} bin). Çıkış üst sınırı {maksCikis:N0}.");
             foreach (var s in YapayZekaCagrisi.Saglayicilar)
-                Yaz($"  {s.Ad,-20} {s.VarsayilanModel,-16} giriş ≈${(metinToken + gorselToken) * s.GirisFiyati / 1e6:F2}, çıkış en fazla ${maksCikis * s.CikisFiyati / 1e6:F2}");
+                Yaz($"  {s.Ad,-20} {YapayZekaCagrisi.ModelSec(s),-18} giriş ≈${(metinToken + gorselToken) * YapayZekaCagrisi.Giris(s) / 1e6:F2}, çıkış en fazla ${maksCikis * YapayZekaCagrisi.Cikis(s) / 1e6:F2}");
             Yaz($"Görüntüler ve liste: {klasor}");
 
             string? cevapJson = null;
@@ -90,14 +90,14 @@ internal static class CizimKontrolKomutu
             {
                 var saglayici = YapayZekaCagrisi.Sec(Deger("--saglayici"), "KONTROL çağrısı hangi sağlayıcıyla yapılsın?");
                 if (saglayici is null) return 64;
-                string model = Deger("--model") ?? saglayici.VarsayilanModel;
-                string effort = Deger("--effort") ?? "medium";
+                string model = Deger("--model") ?? YapayZekaCagrisi.ModelSec(saglayici);
+                string effort = Deger("--effort") ?? YapayZekaCagrisi.EffortSec(saglayici, model);
                 Yaz($"Gönderiliyor: {saglayici.Ad}, {model}, effort {effort}…");
                 var sure = Stopwatch.StartNew();
                 var c = await YapayZekaCagrisi.CagirAsync(saglayici, model, effort, maksCikis, CizimKontroluSozlesmesi.Talimat,
                     CizimKontroluSozlesmesi.Sema, "cizim_kontrolu", mesaj, gorseller, sure);
                 sure.Stop();
-                double tutar = (c.Giris * saglayici.GirisFiyati + c.Cikis * saglayici.CikisFiyati) / 1e6;
+                double tutar = (c.Giris * YapayZekaCagrisi.Giris(saglayici, model) + c.Cikis * YapayZekaCagrisi.Cikis(saglayici, model)) / 1e6;
                 Yaz($"Sağlayıcı: {saglayici.Ad}  model: {c.Model}  effort: {effort}  durma: {c.Durma}");
                 Yaz($"Süre: {sure.Elapsed.TotalSeconds:F1} sn {c.Ayrinti}");
                 Yaz($"Giriş: {c.Giris:N0} token  Çıkış: {c.Cikis:N0} token  Tutar: ${tutar:F3}");

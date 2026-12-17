@@ -11,7 +11,7 @@ using Kst.Acoustics.Core.Bina.Services;
 /// --yorum &lt;dwg|dxf|ozet.json&gt;                     ücretsiz: isteği hazırlar, boyutu ve iki sağlayıcı için tahmini tutarı yazar
 /// --yorum &lt;...&gt; --say                             ücretsiz API: gerçek giriş token sayısı (yalnız Claude)
 /// --yorum &lt;...&gt; --gonder [--effort medium]        ÜCRETLİ: tek çağrı; özetten sonra sağlayıcı sorulur
-///         [--saglayici claude|chatgpt] [--model ad]  soruyu atlar / modeli değiştirir
+///         [--saglayici claude|chatgpt|gemini] [--model ad]  soruyu atlar / modeli değiştirir
 /// --yorum &lt;...&gt; --yorum-dosyasi x.yorum.json      ücretsiz: kayıtlı yorumu özete göre yeniden denetler
 /// </code>
 /// Kimlik: ANTHROPIC_API_KEY (ya da `ant auth login` profili) ve OPENAI_API_KEY. Anahtar bu süreçte yoksa
@@ -30,7 +30,7 @@ internal static class CizimYorumuKomutu
             !degerliBayraklar.Any(b => Array.IndexOf(args, a) > 0 && args[Array.IndexOf(args, a) - 1] == b));
         if (yol is null)
         {
-            Console.Error.WriteLine("Kullanım: --yorum <dosya.dwg|dxf|ozet.json> [--say | --gonder [--saglayici claude|chatgpt] [--model ad] [--effort low|medium|high|xhigh|max] [--maks-cikis N] | --yorum-dosyasi x.json] [--cikti-klasoru klasör]");
+            Console.Error.WriteLine("Kullanım: --yorum <dosya.dwg|dxf|ozet.json> [--say | --gonder [--saglayici claude|chatgpt|gemini] [--model ad] [--effort low|medium|high|xhigh|max] [--maks-cikis N] | --yorum-dosyasi x.json] [--cikti-klasoru klasör]");
             return 64;
         }
         yol = Path.GetFullPath(yol);
@@ -45,9 +45,9 @@ internal static class CizimYorumuKomutu
             int karakter = CizimYorumuSozlesmesi.Talimat.Length + CizimYorumuSozlesmesi.Sema.Length + mesaj.Length;
             double tahminiGiris = karakter / 1.5; // Faz 2 ölçümü (Claude): Yeşilova 147.030 karakter = 96.421 token
             Console.WriteLine($"İstek: talimat {CizimYorumuSozlesmesi.Talimat.Length:N0} + şema {CizimYorumuSozlesmesi.Sema.Length:N0} + özet {ozetJson.Length:N0} karakter");
-            Console.WriteLine($"Tahmini giriş ≈{tahminiGiris / 1000:F0} bin token (karakter/1,5; Claude ölçümü, ChatGPT için kaba). Çıkış üst sınırı {MaksCikis:N0} token.");
+            Console.WriteLine($"Tahmini giriş ≈{tahminiGiris / 1000:F0} bin token (karakter/1,5; Claude ölçümü, ChatGPT ve Gemini için kaba). Çıkış üst sınırı {MaksCikis:N0} token.");
             foreach (var s in YapayZekaCagrisi.Saglayicilar)
-                Console.WriteLine($"  {s.Ad,-20} {s.VarsayilanModel,-16} giriş ≈${tahminiGiris * s.GirisFiyati / 1e6:F2}, çıkış en fazla ${MaksCikis * s.CikisFiyati / 1e6:F2}");
+                Console.WriteLine($"  {s.Ad,-20} {YapayZekaCagrisi.ModelSec(s),-18} giriş ≈${tahminiGiris * YapayZekaCagrisi.Giris(s) / 1e6:F2}, çıkış en fazla ${MaksCikis * YapayZekaCagrisi.Cikis(s) / 1e6:F2}");
 
             if (Deger("--yorum-dosyasi") is { } kayitli)
                 return Denetle(CizimYorumuSozlesmesi.Oku(await File.ReadAllTextAsync(kayitli)), ozetJson);
@@ -61,15 +61,15 @@ internal static class CizimYorumuKomutu
 
             var saglayici = YapayZekaCagrisi.Sec(Deger("--saglayici"), "YORUM çağrısı hangi sağlayıcıyla yapılsın?");
             if (saglayici is null) return 64;
-            string model = Deger("--model") ?? saglayici.VarsayilanModel;
-            string effort = Deger("--effort") ?? "medium";
+            string model = Deger("--model") ?? YapayZekaCagrisi.ModelSec(saglayici);
+            string effort = Deger("--effort") ?? YapayZekaCagrisi.EffortSec(saglayici, model);
 
             if (say)
             {
                 if (saglayici == YapayZekaCagrisi.Claude)
                 {
                     long sayim = await YapayZekaCagrisi.ClaudeSayAsync(model, CizimYorumuSozlesmesi.Talimat, CizimYorumuSozlesmesi.Sema, mesaj, []);
-                    Console.WriteLine($"Gerçek giriş: {sayim:N0} token → ${sayim * saglayici.GirisFiyati / 1e6:F3} (kaba tahmin {tahminiGiris:N0} idi)");
+                    Console.WriteLine($"Gerçek giriş: {sayim:N0} token → ${sayim * YapayZekaCagrisi.Giris(saglayici, model) / 1e6:F3} (kaba tahmin {tahminiGiris:N0} idi)");
                 }
                 else Console.WriteLine("ChatGPT için ücretsiz token sayımı bu araçta yok; yukarıdaki kaba tahmin geçerli.");
                 if (!gonder) return 0;
@@ -80,7 +80,7 @@ internal static class CizimYorumuKomutu
             var sonuc = await YapayZekaCagrisi.CagirAsync(saglayici, model, effort, MaksCikis, CizimYorumuSozlesmesi.Talimat,
                 CizimYorumuSozlesmesi.Sema, "cizim_yorumu", mesaj, [], sure);
 
-            double tutar = (sonuc.Giris * saglayici.GirisFiyati + sonuc.Cikis * saglayici.CikisFiyati) / 1e6;
+            double tutar = (sonuc.Giris * YapayZekaCagrisi.Giris(saglayici, model) + sonuc.Cikis * YapayZekaCagrisi.Cikis(saglayici, model)) / 1e6;
             string ek = saglayici == YapayZekaCagrisi.Claude ? "" : "-" + saglayici.Kod;
             string yorumYolu = Path.Combine(klasor, ad + ".yorum" + ek + ".json");
             string raporYolu = Path.Combine(klasor, ad + ".yorum" + ek + "-rapor.txt");
@@ -90,7 +90,7 @@ internal static class CizimYorumuKomutu
                 .AppendLine($"Sağlayıcı: {saglayici.Ad}  model: {sonuc.Model}  effort: {effort}  durma: {sonuc.Durma}")
                 .AppendLine($"Süre: {sure.Elapsed.TotalSeconds:F1} sn {sonuc.Ayrinti}")
                 .AppendLine($"Giriş: {sonuc.Giris:N0} token  Çıkış: {sonuc.Cikis:N0} token (düşünme dahil)")
-                .AppendLine($"Tutar: ${tutar:F3} (liste fiyatı: giriş ${saglayici.GirisFiyati}/M, çıkış ${saglayici.CikisFiyati}/M)");
+                .AppendLine($"Tutar: ${tutar:F3} (liste fiyatı: giriş ${YapayZekaCagrisi.Giris(saglayici, model)}/M, çıkış ${YapayZekaCagrisi.Cikis(saglayici, model)}/M)");
             Console.Write(rapor);
 
             if (!sonuc.Tamam)

@@ -12,12 +12,32 @@ namespace Kst.Acoustics.YapayZeka;
 /// </summary>
 public sealed class YapayZekaAyarlari
 {
-    /// "claude" / "chatgpt"; boşsa her yüklemede sorulur.
+    /// "claude" / "chatgpt" / "gemini"; boşsa her yüklemede sorulur.
     public string VarsayilanSaglayici { get; set; } = "";
+    /// Eski tek effort ayarı; sağlayıcı başına tercih yoksa ve model destekliyorsa kullanılır.
     public string Effort { get; set; } = "medium";
     public bool KontrolYap { get; set; } = true;
     /// Faz 6: her yüklemeyi kalite döngüsü arşivine yaz (özet, yorum, kontrol, üretilen ve düzeltilmiş model; DWG yazılmaz).
     public bool ArsiveYaz { get; set; } = true;
+    /// Sağlayıcı kodu → seçilen model ve effort (ekrandan). Yoksa katalogdaki varsayılan model ve onun varsayılan effort'u.
+    public Dictionary<string, SaglayiciTercihi> Tercihler { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// Seçili model: tercih katalogda varsa o, yoksa sağlayıcının varsayılan modeli.
+    public string ModelSec(SaglayiciTanimi t) =>
+        Tercihler.TryGetValue(t.Kod, out var p) && t.ModelBul(p.Model) is { } m ? m.Kod : t.VarsayilanModel;
+
+    /// Seçili effort: tercih modelin desteklediği düzeylerdeyse o; değilse eski tek "Effort" ayarı (destekleniyorsa); yoksa modelin varsayılanı.
+    public string EffortSec(SaglayiciTanimi t, string? model = null)
+    {
+        model ??= ModelSec(t);
+        var m = t.ModelBul(model);
+        if (m is null) return Tercihler.TryGetValue(t.Kod, out var x) && x.Effort.Length > 0 ? x.Effort : Effort;
+        if (Tercihler.TryGetValue(t.Kod, out var p) && m.Effortlar.Contains(p.Effort)) return p.Effort;
+        return !Tercihler.ContainsKey(t.Kod) && m.Effortlar.Contains(Effort) ? Effort : m.VarsayilanEffort;
+    }
+
+    public void TercihAyarla(SaglayiciTanimi t, string model, string effort) => Tercihler[t.Kod] = new SaglayiciTercihi { Model = model, Effort = effort };
+
     /// Değişken adı → DPAPI ile şifrelenmiş anahtarın Base64'ü.
     public Dictionary<string, string> SifreliAnahtarlar { get; set; } = new(StringComparer.Ordinal);
 
@@ -35,6 +55,7 @@ public sealed class YapayZekaAyarlari
             if (!File.Exists(yol)) return new YapayZekaAyarlari();
             var a = JsonSerializer.Deserialize<YapayZekaAyarlari>(File.ReadAllText(yol)) ?? new YapayZekaAyarlari();
             a.SifreliAnahtarlar = new Dictionary<string, string>(a.SifreliAnahtarlar ?? new(), StringComparer.Ordinal);
+            a.Tercihler = new Dictionary<string, SaglayiciTercihi>(a.Tercihler ?? new(), StringComparer.OrdinalIgnoreCase);
             return a;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -82,4 +103,11 @@ public sealed class YapayZekaAyarlari
     /// Ekranda göstermek için: yalnız ilk 3 ve son 4 karakter.
     public static string Maskele(string anahtar) =>
         anahtar.Length <= 10 ? new string('•', anahtar.Length) : $"{anahtar[..3]}…{anahtar[^4..]}";
+}
+
+/// Bir sağlayıcı için ekrandan seçilen model ve effort.
+public sealed class SaglayiciTercihi
+{
+    public string Model { get; set; } = "";
+    public string Effort { get; set; } = "";
 }

@@ -178,7 +178,7 @@ public sealed class AkilliIceAktarmaWindow : Window
             var r = new RadioButton
             {
                 GroupName = "saglayici", IsEnabled = hazir, Foreground = Brush.Parse("#D8E6F0"),
-                Content = $"{t.Ad} — {t.VarsayilanModel}" + (hazir ? "" : "  (anahtar yok: Ayarlar…)")
+                Content = t.Ad + (hazir ? "" : "  (anahtar yok: Ayarlar…)")
             };
             secenekler.Add((r, t));
             panel.Children.Add(r);
@@ -186,6 +186,10 @@ public sealed class AkilliIceAktarmaWindow : Window
         var varsayilan = secenekler.FirstOrDefault(s => s.Dugme.IsEnabled && s.Tanim.Kod == _ayar.VarsayilanSaglayici);
         if (varsayilan.Dugme is null) varsayilan = secenekler.FirstOrDefault(s => s.Dugme.IsEnabled);
         if (varsayilan.Dugme is not null) varsayilan.Dugme.IsChecked = true;
+        // Seçili sağlayıcının modeli ve effort'u (varsayılanı ayardan; Başlat'ta yeni varsayılan olarak kaydedilir).
+        var secimler = YapayZekaSaglayicilari.Tum.ToDictionary(t => t.Kod, t => (Model: _ayar.ModelSec(t), Effort: _ayar.EffortSec(t)));
+        var modelSatiri = new WrapPanel { ItemSpacing = 8, LineSpacing = 6, Margin = new Thickness(28, 0, 0, 0) };
+        panel.Children.Add(modelSatiri);
         var kontrol = new CheckBox { IsChecked = _ayar.KontrolYap, Foreground = Brush.Parse("#D8E6F0"), Content = "Model kurulduktan sonra KONTROL çağrısı yap (kat görüntüleriyle denetim)" };
         panel.Children.Add(kontrol);
         var tutar = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#F0D060") };
@@ -197,13 +201,15 @@ public sealed class AkilliIceAktarmaWindow : Window
                    $"Hazırlık {h.Sure.TotalSeconds.ToString("0.0", Tr)} sn sürdü."
         });
 
-        SaglayiciTanimi? Secili() => secenekler.FirstOrDefault(s => s.Dugme.IsChecked == true).Tanim;
+        // Seçili sağlayıcı olaydan izlenir: yeni düğmenin "seçildi" olayı eskisinin seçimi kalkmadan gelir.
+        SaglayiciTanimi? seciliTanim = secenekler.FirstOrDefault(s => s.Dugme.IsChecked == true).Tanim;
+        SaglayiciTanimi? Secili() => seciliTanim;
         AkilliIceAktarmaSecenekleri Secenek() => new()
         {
-            Saglayici = Secili() is { } t ? YapayZekaSaglayicilari.Olustur(t, _ayar) : null,
+            Saglayici = Secili() is { } t ? YapayZekaSaglayicilari.Olustur(t, _ayar, secimler[t.Kod].Model) : null,
             OnbellegiKullan = onbellekKutusu?.IsChecked != false,
             KontrolYap = kontrol.IsChecked == true,
-            Effort = _ayar.Effort,
+            Effort = Secili() is { } e ? secimler[e.Kod].Effort : "medium",
             Arsiv = _ayar.ArsiveYaz ? new AkilliArsiv() : null,
         };
         var baslat = Dugme("Başlat", vurgulu: true);
@@ -219,17 +225,45 @@ public sealed class AkilliIceAktarmaWindow : Window
             {
                 double enFazla = h.EnFazlaTutar(o.Saglayici, o);
                 tutar.Text = enFazla <= 0 ? "Bu yükleme ücretsiz: yorum" + (o.KontrolYap ? " ve kontrol" : "") + " kayıtlı" + (o.KontrolYap ? "." : ", kontrol kapalı.")
-                    : $"Tahmini en fazla tutar: ${enFazla.ToString("0.00", Tr)} ({o.Saglayici.Ad}, effort {o.Effort}). " +
+                    : $"Tahmini en fazla tutar: ${enFazla.ToString("0.00", Tr)} ({o.Saglayici.Ad} {o.Saglayici.Model}, effort {o.Effort}). " +
                       (yorumVar ? "Yorum kayıtlı (ücretsiz); tutar yalnız kontrol çağrısı içindir. " : $"Yorum girişi ≈{(h.YorumGirisTahmini / 1000).ToString("0", Tr)} bin token. ") + "Gerçek tutar genelde bunun altındadır " +
                       "(Yeşilova: yorum $0,19, kontrol $0,07).";
             }
         }
-        foreach (var s in secenekler) s.Dugme.IsCheckedChanged += (_, _) => Guncelle();
+        void ModelSatiriniKur()
+        {
+            modelSatiri.Children.Clear();
+            if (seciliTanim is not { } t) return;
+            var gecici = new YapayZekaAyarlari { Effort = secimler[t.Kod].Effort };
+            gecici.TercihAyarla(t, secimler[t.Kod].Model, secimler[t.Kod].Effort);
+            var (m, e) = YapayZekaAyarlariWindow.ModelSecicileri(gecici, t, (model, effort) => { secimler[t.Kod] = (model, effort); Guncelle(); });
+            modelSatiri.Children.Add(new TextBlock { Text = "Model", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#A8BED0") });
+            modelSatiri.Children.Add(m);
+            modelSatiri.Children.Add(new TextBlock { Text = "Effort", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#A8BED0") });
+            modelSatiri.Children.Add(e);
+        }
+        foreach (var s in secenekler)
+            s.Dugme.IsCheckedChanged += (_, _) =>
+            {
+                if (s.Dugme.IsChecked == true) { seciliTanim = s.Tanim; ModelSatiriniKur(); }
+                else if (seciliTanim == s.Tanim) seciliTanim = secenekler.FirstOrDefault(x => x.Dugme.IsChecked == true).Tanim;
+                Guncelle();
+            };
+        ModelSatiriniKur();
         kontrol.IsCheckedChanged += (_, _) => Guncelle();
         if (onbellekKutusu is not null) onbellekKutusu.IsCheckedChanged += (_, _) => Guncelle();
         Guncelle();
 
-        baslat.Click += async (_, _) => await CalistirAsync(Secenek());
+        baslat.Click += async (_, _) =>
+        {
+            if (Secili() is { } t)
+            {
+                // Bu yüklemede seçilen model ve effort, sağlayıcının yeni varsayılanı olur.
+                _ayar.TercihAyarla(t, secimler[t.Kod].Model, secimler[t.Kod].Effort);
+                try { _ayar.Kaydet(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            await CalistirAsync(Secenek());
+        };
         var ayarlar = Dugme("Ayarlar…");
         ayarlar.Click += async (_, _) =>
         {

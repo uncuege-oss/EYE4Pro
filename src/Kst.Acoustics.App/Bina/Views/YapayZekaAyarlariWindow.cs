@@ -9,9 +9,9 @@ using Kst.Acoustics.YapayZeka;
 namespace Kst.Acoustics.App.Bina.Views;
 
 /// <summary>
-/// m50 akıllı içe aktarma Faz 5 (plan §4.6): yapay zekâ sağlayıcısı, effort, kontrol çağrısı ve API anahtarları.
+/// m50 akıllı içe aktarma Faz 5 (plan §4.6): varsayılan sağlayıcı, sağlayıcı başına model ve effort, kontrol çağrısı ve API anahtarları.
 /// Anahtar Windows DPAPI ile yalnız bu kullanıcı için şifrelenir; ekranda yalnız maskeli hâli görünür.
-/// Ortam değişkeni (ANTHROPIC_API_KEY / OPENAI_API_KEY) tanımlıysa o önceliklidir.
+/// Ortam değişkeni (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY) tanımlıysa o önceliklidir.
 /// </summary>
 public sealed class YapayZekaAyarlariWindow : Window
 {
@@ -30,12 +30,10 @@ public sealed class YapayZekaAyarlariWindow : Window
 
         var saglayici = new ComboBox { MinWidth = 220 };
         saglayici.Items.Add("Her yüklemede sor");
-        foreach (var t in YapayZekaSaglayicilari.Tum) saglayici.Items.Add($"{t.Ad} — {t.VarsayilanModel}");
+        foreach (var t in YapayZekaSaglayicilari.Tum) saglayici.Items.Add(t.Ad);
         int secili = Array.FindIndex(YapayZekaSaglayicilari.Tum, t => t.Kod == _ayar.VarsayilanSaglayici);
         saglayici.SelectedIndex = secili + 1;
 
-        string[] effortlar = ["low", "medium", "high"];
-        var effort = new ComboBox { MinWidth = 120, ItemsSource = effortlar, SelectedItem = effortlar.Contains(_ayar.Effort) ? _ayar.Effort : "medium" };
         var kontrol = new CheckBox { Content = "Model kurulduktan sonra KONTROL çağrısı yap (kat görüntüleriyle denetim)", IsChecked = _ayar.KontrolYap, Foreground = Brush.Parse("#D8E6F0") };
         var arsiv = new CheckBox
         {
@@ -47,7 +45,6 @@ public sealed class YapayZekaAyarlariWindow : Window
         kaydet.Click += (_, _) =>
         {
             _ayar.VarsayilanSaglayici = saglayici.SelectedIndex <= 0 ? "" : YapayZekaSaglayicilari.Tum[saglayici.SelectedIndex - 1].Kod;
-            _ayar.Effort = effort.SelectedItem as string ?? "medium";
             _ayar.KontrolYap = kontrol.IsChecked == true;
             _ayar.ArsiveYaz = arsiv.IsChecked == true;
             _ayar.Kaydet();
@@ -70,10 +67,9 @@ public sealed class YapayZekaAyarlariWindow : Window
                     Foreground = Brush.Parse("#8BA4BA"), TextWrapping = TextWrapping.Wrap
                 },
                 Satir("Sağlayıcı", saglayici),
-                Satir("Effort", effort),
                 kontrol,
                 arsiv,
-                new TextBlock { Text = "API anahtarları", FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse("#C8E4F4"), Margin = new Thickness(0, 6, 0, 0) },
+                new TextBlock { Text = "Modeller ve API anahtarları", FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse("#C8E4F4"), Margin = new Thickness(0, 6, 0, 0) },
                 _anahtarlar,
                 _durum,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { kaydet, vazgec } }
@@ -86,6 +82,41 @@ public sealed class YapayZekaAyarlariWindow : Window
         Orientation = Orientation.Horizontal, Spacing = 10,
         Children = { new TextBlock { Text = etiket, Width = 90, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#A8BED0") }, deger }
     };
+
+    /// <summary>
+    /// Bir sağlayıcı için model ve effort seçicileri. Model listesi fiyatıyla gösterilir; effort listesi seçilen modelin desteklediği
+    /// düzeylerle yeniden kurulur (model değişince önceki effort destekleniyorsa korunur, değilse modelin varsayılanı seçilir).
+    /// Her değişiklikte <paramref name="degisti"/> (model kodu, effort) çağrılır. Onay ekranı da aynı seçicileri kullanır.
+    /// </summary>
+    internal static (ComboBox Model, ComboBox Effort) ModelSecicileri(YapayZekaAyarlari ayar, SaglayiciTanimi t, Action<string, string> degisti)
+    {
+        var modeller = t.Modeller.ToList();
+        var model = new ComboBox { MinWidth = 300, MaxWidth = 400, ItemsSource = modeller.Select(m => m.Etiket).ToList() };
+        model.SelectedIndex = Math.Max(0, modeller.FindIndex(m => m.Kod == ayar.ModelSec(t)));
+        var effort = new ComboBox { MinWidth = 100 };
+        Avalonia.Automation.AutomationProperties.SetName(model, $"{t.Ad} modeli");
+        Avalonia.Automation.AutomationProperties.SetName(effort, $"{t.Ad} effort");
+        bool kuruluyor = false;
+        void EffortlariKur(string? tercih)
+        {
+            var m = modeller[Math.Max(0, model.SelectedIndex)];
+            kuruluyor = true;
+            effort.ItemsSource = m.Effortlar;
+            effort.SelectedItem = tercih is not null && m.Effortlar.Contains(tercih) ? tercih : m.VarsayilanEffort;
+            kuruluyor = false;
+        }
+        EffortlariKur(ayar.EffortSec(t));
+        model.SelectionChanged += (_, _) =>
+        {
+            EffortlariKur(effort.SelectedItem as string);
+            degisti(modeller[Math.Max(0, model.SelectedIndex)].Kod, effort.SelectedItem as string ?? "medium");
+        };
+        effort.SelectionChanged += (_, _) =>
+        {
+            if (!kuruluyor && effort.SelectedItem is string e) degisti(modeller[Math.Max(0, model.SelectedIndex)].Kod, e);
+        };
+        return (model, effort);
+    }
 
     private void AnahtarlariCiz()
     {
@@ -121,6 +152,7 @@ public sealed class YapayZekaAyarlariWindow : Window
                 _durum.Text = $"{t.Ad} anahtarının programdaki kaydı silindi.";
                 AnahtarlariCiz();
             };
+            var (modelKutusu, effortKutusu) = ModelSecicileri(_ayar, t, (m, e) => _ayar.TercihAyarla(t, m, e));
             _anahtarlar.Children.Add(new Border
             {
                 Background = Brush.Parse("#132332"), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 10),
@@ -129,7 +161,16 @@ public sealed class YapayZekaAyarlariWindow : Window
                     Spacing = 6,
                     Children =
                     {
-                        new TextBlock { Text = $"{t.Ad} · {t.VarsayilanModel} · giriş ${t.GirisFiyati}/M, çıkış ${t.CikisFiyati}/M token", Foreground = Brush.Parse("#E4F0F8"), FontWeight = FontWeight.SemiBold },
+                        new TextBlock { Text = t.Ad, Foreground = Brush.Parse("#E4F0F8"), FontWeight = FontWeight.SemiBold },
+                        new WrapPanel
+                        {
+                            ItemSpacing = 8, LineSpacing = 6,
+                            Children =
+                            {
+                                new TextBlock { Text = "Model", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#A8BED0") }, modelKutusu,
+                                new TextBlock { Text = "Effort", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#A8BED0"), Margin = new Thickness(6, 0, 0, 0) }, effortKutusu,
+                            }
+                        },
                         new TextBlock { Text = durum, Foreground = Brush.Parse(kaynak == YapayZekaAyarlari.AnahtarKaynagi.Yok ? "#F0A04B" : "#5FC48A"), TextWrapping = TextWrapping.Wrap },
                         new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { giris, kaydet, sil } }
                     }

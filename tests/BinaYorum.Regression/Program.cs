@@ -718,6 +718,113 @@ Console.WriteLine("Açıklıklar: uzak orijinli blok, cam katmanı, doğrama yaz
         $"Düz yazı doğrama etiketi: 'K1 90/210' kapıya kod ve yükseklik, ölçüsüz 'P1' pencereye kod verir ({Liste()})");
 }
 
+// ── Gemini sağlayıcısı: istek gövdesi (ağa çıkmaz) ──
+Console.WriteLine("Gemini isteği");
+{
+    var t = Kst.Acoustics.YapayZeka.YapayZekaSaglayicilari.Bul("gemini");
+    Kontrol(t is not null && t.VarsayilanModel == "gemini-4-carbon" && t.AnahtarDegiskeni == "GEMINI_API_KEY" && t.GirisFiyati == 4.0 && t.CikisFiyati == 20.0 &&
+            Kst.Acoustics.YapayZeka.YapayZekaSaglayicilari.Tum.Length == 3,
+        "Gemini üçüncü sağlayıcı: gemini-4-carbon, GEMINI_API_KEY, $4 / $20");
+    var istek = new YapayZekaIstegi("TALİMAT", CizimKontroluSozlesmesi.Sema, "cizim_kontrolu", "MESAJ",
+        [new YapayZekaGorseli("K1 · Zemin", [1, 2, 3])], "medium", 16000);
+    var (icerik, ayar) = Kst.Acoustics.YapayZeka.GeminiSaglayicisi.IstekKur(istek);
+    string ayarJson = JsonSerializer.Serialize(ayar);
+    var parcalar = icerik.Single().Parts!;
+    Kontrol(ayarJson.Contains("\"thinkingLevel\":\"MEDIUM\"") && ayarJson.Contains("\"responseMimeType\":\"application/json\"") &&
+            ayarJson.Contains("\"responseJsonSchema\"") && ayarJson.Contains("\"maxOutputTokens\":16000") && ayar.SystemInstruction!.Parts![0].Text == "TALİMAT",
+        "Ayar: sistem talimatı, katı JSON şeması, düşünme düzeyi medium, çıkış sınırı");
+    Kontrol(parcalar.Count == 3 && parcalar[0].Text == "K1 · Zemin" && parcalar[1].InlineData?.MimeType == "image/png" &&
+            parcalar[1].InlineData!.Data!.SequenceEqual(new byte[] { 1, 2, 3 }) && parcalar[2].Text == "MESAJ",
+        "İçerik: her görüntünün önünde başlığı, mesaj en sonda");
+    var (_, yuksek) = Kst.Acoustics.YapayZeka.GeminiSaglayicisi.IstekKur(istek with { Effort = "max" });
+    Kontrol(JsonSerializer.Serialize(yuksek).Contains("\"thinkingLevel\":\"HIGH\""), "Carbon'un desteklemediği xhigh/max, high'a iner");
+}
+
+// ── Sağlayıcı başına model ve effort seçimi ──
+Console.WriteLine("Model ve effort seçimi");
+{
+    var Y = Kst.Acoustics.YapayZeka.YapayZekaSaglayicilari.Tum;
+    Kontrol(Y.All(t => t.ModelBul(t.VarsayilanModel) is { } m && m.GirisFiyati == t.GirisFiyati && m.CikisFiyati == t.CikisFiyati) &&
+            Y.SelectMany(t => t.Modeller).All(m => m.Effortlar.Contains(m.VarsayilanEffort)) && Y.All(t => t.Modeller.Count >= 4),
+        $"Katalog tutarlı: varsayılan model listede ve fiyatı aynı, her modelin varsayılan effort'u kendi listesinde ({Y.Sum(t => t.Modeller.Count)} model)");
+    var g = Kst.Acoustics.YapayZeka.YapayZekaSaglayicilari.Gemini;
+    var c = Kst.Acoustics.YapayZeka.YapayZekaSaglayicilari.Claude;
+    var a = new Kst.Acoustics.YapayZeka.YapayZekaAyarlari { Effort = "high" };
+    Kontrol(a.ModelSec(g) == "gemini-4-carbon" && a.EffortSec(c) == "high" && a.EffortSec(g, "gemini-3.5-flash-lite") == "high" &&
+            new Kst.Acoustics.YapayZeka.YapayZekaAyarlari { Effort = "xhigh" }.EffortSec(g) == "medium",
+        "Tercih yoksa varsayılan model; eski tek effort destekleniyorsa kullanılır, desteklenmiyorsa modelin varsayılanı");
+    a.TercihAyarla(g, "gemini-3.8-flash", "high");
+    a.TercihAyarla(c, "olmayan-model", "max");
+    Kontrol(a.ModelSec(g) == "gemini-3.8-flash" && a.EffortSec(g) == "high" && a.ModelSec(c) == "claude-opus-5-5" && a.EffortSec(g, "gemini-4-carbon") == "high",
+        "Tercih edilen model ve effort; katalogda olmayan model varsayılana döner");
+    a.TercihAyarla(g, "gemini-4-carbon", "xhigh");
+    Kontrol(a.EffortSec(g) == "medium", "Modelin desteklemediği effort (Carbon'da xhigh) modelin varsayılanına iner");
+    string yol = Path.Combine(Path.GetTempPath(), "eye4pro-tercih-" + Guid.NewGuid().ToString("N")[..8] + ".json");
+    try
+    {
+        a.TercihAyarla(g, "gemini-4-neon", "xhigh");
+        a.Kaydet(yol);
+        var b = Kst.Acoustics.YapayZeka.YapayZekaAyarlari.Yukle(yol);
+        Kontrol(b.ModelSec(g) == "gemini-4-neon" && b.EffortSec(g) == "xhigh" && b.ModelSec(c) == "claude-opus-5-5",
+            "Tercihler dosyaya yazılıp geri okunur");
+    }
+    finally { File.Delete(yol); }
+    var flash = new Kst.Acoustics.YapayZeka.GeminiSaglayicisi(g, "gemini-3.8-flash", "test");
+    var sonnet = new Kst.Acoustics.YapayZeka.ClaudeSaglayicisi(c, "claude-sonnet-5-5", "test");
+    Kontrol(flash.GirisFiyati == 0.75 && flash.CikisFiyati == 3.75 && sonnet.GirisFiyati == 2.0 && sonnet.CikisFiyati == 10.0,
+        "Tutar seçilen modelin fiyatıyla hesaplanır");
+    var ist = new YapayZekaIstegi("T", "{\"type\":\"object\"}", "x", "M", [], "xhigh", 100);
+    string Duzey(string model, string effort) => JsonSerializer.Serialize(Kst.Acoustics.YapayZeka.GeminiSaglayicisi.IstekKur(ist with { Effort = effort }, model).Ayar.ThinkingConfig);
+    Kontrol(Duzey("gemini-4-neon", "xhigh").Contains("XHIGH") && Duzey("gemini-4-carbon", "xhigh").Contains("\"HIGH\"") &&
+            Duzey("gemini-3.5-flash-lite", "minimal").Contains("MINIMAL"),
+        "Gemini düşünme düzeyi modele göre: Neon xhigh, Carbon xhigh→high, Flash-Lite minimal");
+}
+
+// ── Kısımlar tek binada (kullanıcı kararı 2026-12-17) ──
+Console.WriteLine("Kısımların tek binada birleşmesi");
+{
+    netDxf.Entities.Polyline2D Kutu(double x0, double y0, double x1, double y1, string katman) =>
+        new(new netDxf.Vector2[] { new(x0, y0), new(x1, y0), new(x1, y1), new(x0, y1) }, true) { Layer = new netDxf.Tables.Layer(katman) };
+    netDxf.Entities.Text Yazi(string s, double x, double y, double h) => new(s, new netDxf.Vector2(x, y), h) { Layer = new netDxf.Tables.Layer("YAZI") };
+    var dxf = new netDxf.DxfDocument();
+    dxf.Entities.Add(Kutu(0, 0, 3000, 2000, "PAFTA"));
+    dxf.Entities.Add(Kutu(200, 200, 700, 600, "ODA"));      // A kısmı: 20 m²
+    dxf.Entities.Add(Kutu(1700, 300, 2100, 700, "ODA"));    // B kısmı: 16 m²
+    foreach (var t in new[] { Yazi("OFİS", 400, 400, 20), Yazi("ALAN: 20,00 m2", 380, 370, 15), Yazi("SALON", 1850, 500, 20), Yazi("ALAN: 16,00 m2", 1830, 470, 15),
+                              Yazi("DEPO", 300, 300, 20), Yazi("ARŞİV", 1800, 350, 20) })
+        dxf.Entities.Add(t);
+    var yorum = new CizimYorumu
+    {
+        Birim = new("cm", "yuksek", ""),
+        Paftalar =
+        [
+            new("C1", "kat_plani", "Zemin Kat", 0, 0.0, "A Bloğu", [0, 0, 1500, 2000], "yuksek", ""),
+            new("C1", "kat_plani", "Yükseltilmiş Zemin", 0, 1.5, "B Bloğu", [1500, 0, 3000, 2000], "yuksek", ""),
+        ],
+        OdaKaynagi = new("kapali_poligon_katmani", ["ODA"], [], "yuksek", ""),
+        AdKaynagi = new("metin_katmani", [], ["YAZI"], "orta", ""),
+        Aciklik = new([], [], [], "dusuk", ""),
+        Kotlar = new("yok", "", "", [], ""),
+        Yoksay = new([], []),
+        Notlar = [],
+    };
+    var s = CizimYorumuMotoru.Uygula(dxf, yorum);
+    var bina = s.Binalar.SingleOrDefault();
+    var kat = bina?.Geometri.Katlar.SingleOrDefault();
+    var ofis = kat?.Odalar.FirstOrDefault(o => o.Ad == "OFİS");
+    var salon = kat?.Odalar.FirstOrDefault(o => o.Ad == "SALON");
+    Kontrol(s.Binalar.Count == 1 && bina!.Ad == "" && kat is not null && kat.TabanKotuM == 0.0 && bina.Katlar.Count == 1,
+        $"İki kısım tek binada, aynı kat sırası tek M50 katında ({s.Binalar.Count} yapı, {bina?.Geometri.Katlar.Count} kat)");
+    Kontrol(ofis is not null && salon is not null && ofis.TabanKotuOverrideM is null && salon.TabanKotuOverrideM == 1.5,
+        "Ana kısmın odası katın kotunda; diğer kısmın odası kendi kotunu (+1,50) oda başı taşır");
+    Kontrol(ofis is not null && salon is not null && Math.Abs(Kst.Acoustics.Core.Common.Geometry.PoligonYardimci.Centroid(salon.Poligon).X - Kst.Acoustics.Core.Common.Geometry.PoligonYardimci.Centroid(ofis.Poligon).X - 14.5) < 0.05 &&
+            kat!.Odalar.SelectMany(o => o.Poligon).Min(q => q.X) >= -1e-9,
+        "Kısımlar paftadaki göreli konumlarını korur (merkezler arası 14,5 m); kat sol alt köşesi sıfırda");
+    Kontrol(kat?.IceriAktarimNotlari.Any(n => n.StartsWith("Bu kat birden çok kısımdan birleşti", StringComparison.Ordinal)) == true &&
+            s.Notlar.Any(n => n.Contains("tek bina olarak birleştirildi")),
+        "Birleşme kat notuna ve sonuç notlarına yazılır");
+}
+
 // ── Kayıtlı KONTROL cevabının kodlarını yeni pakete taşıma ──
 Console.WriteLine("Kontrol kodu eşleme");
 {

@@ -14,6 +14,12 @@ internal static class YapayZekaCagrisi
     internal static SaglayiciTanimi ChatGpt => YapayZekaSaglayicilari.ChatGpt;
     internal static SaglayiciTanimi[] Saglayicilar => YapayZekaSaglayicilari.Tum;
 
+    /// Ekrandan (Yapay Zekâ Ayarları) seçilen model ve effort; komut satırında --model / --effort önceliklidir.
+    internal static string ModelSec(SaglayiciTanimi s) => Ayar.ModelSec(s);
+    internal static string EffortSec(SaglayiciTanimi s, string model) => Ayar.EffortSec(s, model);
+    internal static double Giris(SaglayiciTanimi s, string? model = null) => s.ModelBul(model ?? ModelSec(s))?.GirisFiyati ?? s.GirisFiyati;
+    internal static double Cikis(SaglayiciTanimi s, string? model = null) => s.ModelBul(model ?? ModelSec(s))?.CikisFiyati ?? s.CikisFiyati;
+
     /// Çağrının sağlayıcıdan bağımsız sonucu.
     internal sealed record CagriSonucu(string Metin, bool Tamam, string Durma, string Model, long Giris, long Cikis, string Ayrinti, bool Reddedildi);
 
@@ -28,7 +34,7 @@ internal static class YapayZekaCagrisi
         {
             var s = Saglayicilar.FirstOrDefault(x => x.Kod.Equals(bayrak, StringComparison.OrdinalIgnoreCase));
             if (s is null) Console.Error.WriteLine($"Bilinmeyen sağlayıcı '{bayrak}'. Seçenekler: {string.Join(", ", Saglayicilar.Select(x => x.Kod))}.");
-            else if (s == ChatGpt && Anahtar(s.AnahtarDegiskeni) is null) { Console.Error.WriteLine($"{s.AnahtarDegiskeni} tanımlı değil."); return null; }
+            else if (s != Claude && Anahtar(s.AnahtarDegiskeni) is null) { Console.Error.WriteLine($"{s.AnahtarDegiskeni} tanımlı değil."); return null; }
             return s;
         }
 
@@ -39,11 +45,11 @@ internal static class YapayZekaCagrisi
             var s = Saglayicilar[i];
             string durum = Anahtar(s.AnahtarDegiskeni) is not null ? "anahtar hazır"
                 : s == Claude ? $"{s.AnahtarDegiskeni} yok (ant profili varsa çalışır)" : $"{s.AnahtarDegiskeni} yok";
-            Console.WriteLine($"  [{i + 1}] {s.Ad,-20} {s.VarsayilanModel,-16} {durum}");
+            Console.WriteLine($"  [{i + 1}] {s.Ad,-20} {ModelSec(s),-18} {durum}");
         }
         if (Console.IsInputRedirected)
         {
-            Console.Error.WriteLine("Etkileşimsiz çalıştırma: sağlayıcıyı --saglayici claude|chatgpt ile verin.");
+            Console.Error.WriteLine("Etkileşimsiz çalıştırma: sağlayıcıyı --saglayici claude|chatgpt|gemini ile verin.");
             return null;
         }
         while (true)
@@ -54,7 +60,7 @@ internal static class YapayZekaCagrisi
             var s = int.TryParse(cevap, out int n) && n >= 1 && n <= Saglayicilar.Length ? Saglayicilar[n - 1]
                 : Saglayicilar.FirstOrDefault(x => x.Kod.Equals(cevap, StringComparison.OrdinalIgnoreCase));
             if (s is null) continue;
-            if (s == ChatGpt && Anahtar(s.AnahtarDegiskeni) is null)
+            if (s != Claude && Anahtar(s.AnahtarDegiskeni) is null)
             {
                 Console.WriteLine($"{s.AnahtarDegiskeni} tanımlı değil; başka bir seçim yapın.");
                 continue;

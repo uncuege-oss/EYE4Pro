@@ -27,19 +27,38 @@ public static class KontrolKodEsleme
             return new Sonuc(cevap, cevap.Duzeltmeler.Count + cevap.KontrolListesi.Count, 0, true);
         var eski = Coz(eskiPaket);
         var yeni = Coz(yeniPaket);
+        // Katlar arası yedek: bir anahtar bütün yeni pakette tek yerdeyse oraya gider (kısımlar birleşince kat başlıkları değişir).
+        var genel = new Dictionary<string, List<(Kat Kat, string Kod)>>(StringComparer.Ordinal);
+        foreach (var y in yeni.Values)
+            foreach (var (anahtar, kod) in y.AnahtardanKod)
+                (genel.TryGetValue(anahtar, out var l) ? l : genel[anahtar] = []).Add((y, kod));
+        (Kat Kat, string Kod)? Tek(string anahtar) => genel.TryGetValue(anahtar, out var l) && l.Count == 1 ? l[0] : null;
+
         var katEslesme = new Dictionary<string, Kat>(StringComparer.OrdinalIgnoreCase);
         foreach (var (baslik, k) in eski)
-            if (yeni.TryGetValue(baslik, out var y)) katEslesme[k.Kod] = y;
+        {
+            if (yeni.TryGetValue(baslik, out var y)) { katEslesme[k.Kod] = y; continue; }
+            // Başlık yoksa: eski katın öğelerinin çoğunun gittiği yeni kat.
+            var oy = k.KoddanAnahtar.Values.Select(Tek).OfType<(Kat Kat, string Kod)>().GroupBy(x => x.Kat).MaxBy(g => g.Count());
+            if (oy is not null) katEslesme[k.Kod] = oy.Key;
+        }
         Kat? EskiKat(string kod) => eski.Values.FirstOrDefault(k => k.Kod.Equals(kod.Trim(), StringComparison.OrdinalIgnoreCase));
 
         string? Hedef(string katKod, string hedef, out string? yeniKat)
         {
             yeniKat = null;
             var e = EskiKat(katKod);
-            if (e is null || !katEslesme.TryGetValue(e.Kod, out var y)) return null;
-            yeniKat = y.Kod;
-            if (string.IsNullOrWhiteSpace(hedef)) return "";
-            return e.KoddanAnahtar.TryGetValue(hedef.Trim(), out var anahtar) && y.AnahtardanKod.TryGetValue(anahtar, out var yk) ? yk : null;
+            if (e is null) return null;
+            katEslesme.TryGetValue(e.Kod, out var y);
+            if (string.IsNullOrWhiteSpace(hedef))
+            {
+                yeniKat = y?.Kod;
+                return y is null ? null : "";
+            }
+            if (!e.KoddanAnahtar.TryGetValue(hedef.Trim(), out var anahtar)) return null;
+            if (y is not null && y.AnahtardanKod.TryGetValue(anahtar, out var yk)) { yeniKat = y.Kod; return yk; }
+            if (Tek(anahtar) is { } t) { yeniKat = t.Kat.Kod; return t.Kod; }
+            return null;
         }
 
         int eslenen = 0, dusen = 0;

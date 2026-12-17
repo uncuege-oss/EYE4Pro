@@ -130,6 +130,25 @@ public static class AkilliOlcum
     {
         var c = CultureInfo.GetCultureInfo("tr-TR");
         var sonuc = new List<OlcutFarki>();
+        if (onceki.Binalar.Count > 1 && yeni.Binalar.Count == 1 && !onceki.Binalar.Any(b => string.Equals(b.Bina, yeni.Binalar[0].Bina, StringComparison.OrdinalIgnoreCase)))
+        {
+            // m50 Faz 7: kısımlar tek binada birleşti; önceki yapıların toplamı karşılaştırılır (kat adları değiştiği için
+            // oda başı alan sapması kullanılmaz, sayısal karşılaştırmaya düşülür).
+            var t = onceki.Binalar;
+            var toplam = new AkilliBinaOlcutu
+            {
+                Bina = yeni.Binalar[0].Bina, Kat = t.Sum(b => b.Kat), Oda = t.Sum(b => b.Oda), AdliOda = t.Sum(b => b.AdliOda),
+                MahalEtiketi = t.Sum(b => b.MahalEtiketi), DusmeyenEtiket = t.Sum(b => b.DusmeyenEtiket), AlanOlculenOda = t.Sum(b => b.AlanOlculenOda),
+                AlanSapanOda = t.Sum(b => b.AlanSapanOda), AlanHatasiMedyanYuzde = yeni.Binalar[0].AlanHatasiMedyanYuzde,
+                Kapi = t.Sum(b => b.Kapi), Pencere = t.Sum(b => b.Pencere), DogramaEtiketi = t.Sum(b => b.DogramaEtiketi),
+                EslesenDogramaEtiketi = t.Sum(b => b.EslesenDogramaEtiketi), M08Aciklik = t.Sum(b => b.M08Aciklik), M08Eslesmeyen = t.Sum(b => b.M08Eslesmeyen),
+            };
+            sonuc.Add(new(yeni.Binalar[0].Bina is "" ? "(yapı)" : yeni.Binalar[0].Bina, "yapılar birleşti",
+                string.Join(" + ", t.Select(b => b.Bina)), "tek bina", false, false));
+            var tek = yeni.Binalar[0] with { OdaAlanSapmalari = [] };
+            // Kat sayısı birleşmede doğal olarak azalır; tarafsız raporlanır.
+            return [.. sonuc, .. Karsilastir(onceki with { Binalar = [toplam with { Kat = tek.Kat }] }, yeni with { Binalar = [tek] })];
+        }
         foreach (var o in onceki.Binalar)
         {
             var y = yeni.Binalar.FirstOrDefault(b => string.Equals(b.Bina, o.Bina, StringComparison.OrdinalIgnoreCase));

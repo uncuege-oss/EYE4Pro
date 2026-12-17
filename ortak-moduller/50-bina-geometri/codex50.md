@@ -786,3 +786,43 @@ Plan §20. Ücretli çağrı yok.
   - `--test-seti` kontrol eşleme notunu gösterir.
 - **Test:** `BinaYorum.Regression` 101/101 (6 yeni). Test seti: kötüleşme yok; Beylerbeyi kapı/pencere/doğrama 26/0/0 → 42/43/48, berecik 4/0/0 → 12/2/10.
 - **Bilinen, düzeltilmeyen:** Ana toplayıcı ve `DxfKatPlaniParser`'da da `PolygonalVertexes` merkezsiz kullanılıyor. Düzeltme özeti değiştirip kayıtlı yorumları geçersiz kıldığı için geri alındı (plan §20).
+
+## 28. Akıllı içe aktarma: kısımlar tek binada — 2026-12-17
+
+Plan §21. Kullanıcı kararı: proje tek parça açılır, kotu farklı kısımlar oda başı kot taşır.
+
+- **Core:**
+  - `CizimYorumuMotoru`:
+    - `KisimlariBirlestir` ve `KatEkle`: aynı kat sırası tek kat. Ana kısım alanı en büyük olandır; diğer kısmın öğeleri `OriginOffset` farkıyla taşınır; oda başı `TabanKotuOverrideM` ve `YukseklikOverrideM`; kat köşesi yeniden sıfıra getirilir; kat notu yazılır.
+    - `Uygula` her zaman tek `MotorBinasi` döndürür.
+  - `AkilliOlcum.Karsilastir`: çok yapı → tek yapı geçişinde toplam karşılaştırması.
+  - `KontrolKodEsleme`: katlar arası yedek eşleme.
+- **Test:** `BinaYorum.Regression` 105/105 (4 yeni). Test seti: 4 kayıt, kötüleşme yok, referanslar yenilendi.
+
+## 29. Akıllı içe aktarma: üçüncü sağlayıcı Gemini — 2026-12-17
+
+Plan §22. Kullanıcı kararı: `gemini-4-carbon`, düşünme düzeyi medium, `GEMINI_API_KEY`.
+
+- **YapayZeka:**
+  - `Google.GenAI` 2.6.0 paketi.
+  - `GeminiSaglayicisi`: akış, katı JSON şeması, düşünme düzeyi, görüntü; `IstekKur` ayrı.
+  - Katalogda `Gemini` ($4 / $20).
+- **ImportPreview:** `--saglayici gemini`; anahtar denetimi Claude dışındaki bütün sağlayıcılarda.
+- **App:** liste döngüyle kurulduğu için kod değişikliği gerekmedi; yalnız ayar penceresinin açıklama yorumu güncellendi.
+- **Test:** `BinaYorum.Regression` 109/109 (4 yeni). Gerçek çağrı yapılmadı.
+
+## 30. Akıllı içe aktarma: sağlayıcı başına model ve effort seçimi — 2026-12-17
+
+Plan §23.
+
+- **YapayZeka:**
+  - `ModelTanimi` ve `SaglayiciTanimi.Modeller`: 13 model, fiyat ve effort listeleri.
+  - `SaglayiciTemeli` fiyatı seçilen modelden alır.
+  - Claude `fallbacks` Haiku'da gönderilmez.
+  - Gemini `IstekKur(istek, model)`: minimal…xhigh.
+  - `YapayZekaAyarlari.Tercihler`, `ModelSec`, `EffortSec`, `TercihAyarla`.
+- **App:**
+  - `YapayZekaAyarlariWindow.ModelSecicileri` (ortak seçici); kartlarda model ve effort.
+  - `AkilliIceAktarmaWindow`: seçili sağlayıcının altında seçiciler, canlı tutar, Başlat'ta tercih kaydı; seçili sağlayıcı olaydan izlenir.
+- **ImportPreview:** `YapayZekaCagrisi.ModelSec/EffortSec/Giris/Cikis`; komutlar ekrandaki seçimi varsayılan alır.
+- **Test:** `BinaYorum.Regression` 116/116 (7 yeni); başsız Avalonia ekran görüntüleriyle iki pencere denendi.

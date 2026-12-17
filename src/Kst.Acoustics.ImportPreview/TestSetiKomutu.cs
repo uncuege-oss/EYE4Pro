@@ -11,7 +11,7 @@ using Kst.Acoustics.YapayZeka;
 /// --test-seti --ekle &lt;dwg|dxf&gt;                       ücretsiz: önbellekteki yorum/kontrolle yükleyip arşive kayıt ekler
 ///             [--yorum-dosyasi x.json [--duzeltme-dosyasi k.json]]   önbellek yerine kayıtlı yorum (ve kontrol) dosyası
 /// --test-seti --kos [--kayit ad]                      ücretsiz: kayıtlı yorum + kontrolü bugünkü motorla yeniden uygular, referansla karşılaştırır
-///             [--gonder --saglayici claude|chatgpt [--kontrol-cagir] [--effort medium]]   ÜCRETLİ: YORUM'u bugünkü talimatla yeniden çağırır
+///             [--gonder --saglayici claude|chatgpt|gemini [--kontrol-cagir] [--effort medium]]   ÜCRETLİ: YORUM'u bugünkü talimatla yeniden çağırır
 ///             [--referans-guncelle]                   kötüleşme yoksa sonucu yeni referans yapar
 ///             [--referans-zorla]                      kötüleşme olsa da yeni referans yapar (yalnız kullanıcı inceleyip kabul ettiyse)
 /// </code>
@@ -53,7 +53,8 @@ internal static class TestSetiKomutu
             {
                 var tanim = YapayZekaCagrisi.Sec(Deger("--saglayici"), "Test seti hangi sağlayıcıyla yeniden çağrılsın?");
                 if (tanim is null) return 64;
-                saglayici = YapayZekaSaglayicilari.Olustur(tanim, YapayZekaCagrisi.Ayar, tanim.VarsayilanModel, profilDene: true);
+                saglayici = YapayZekaSaglayicilari.Olustur(tanim, YapayZekaCagrisi.Ayar, Deger("--model") ?? YapayZekaCagrisi.ModelSec(tanim), profilDene: true);
+                if (saglayici is not null) effort = Deger("--effort") ?? YapayZekaCagrisi.EffortSec(tanim, saglayici.Model);
                 if (saglayici is null) { Console.Error.WriteLine($"{tanim.AnahtarDegiskeni} bulunamadı."); return 64; }
                 // Her koşu gerçek ücret doğurur (plan §6): tahmin gösterilir, açık onay istenir.
                 double tahmin = 0;

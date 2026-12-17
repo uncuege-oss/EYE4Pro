@@ -73,7 +73,7 @@ public sealed class AkilliIceAktarmaHazirligi
     public bool OnbellekKontrolu { get; init; }
     public TimeSpan Sure { get; init; }
 
-    /// Faz 2 ölçümü: karakter/1,5 ≈ token (Claude; ChatGPT için kaba).
+    /// Faz 2 ölçümü: karakter/1,5 ≈ token (Claude; ChatGPT ve Gemini için kaba).
     public double YorumGirisTahmini => (CizimYorumuSozlesmesi.Talimat.Length + CizimYorumuSozlesmesi.Sema.Length +
                                         CizimYorumuSozlesmesi.KullaniciMesaji(OzetJson).Length) / 1.5;
     /// Faz 4 ölçümü (Yeşilova, 8 kat): ≈24–30 bin token. Kat sayısı bilinmeden üst tahmin.

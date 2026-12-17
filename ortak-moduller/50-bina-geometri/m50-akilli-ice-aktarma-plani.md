@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 8 (2026-12-17). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
-> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22). **Faz 5 (M50 arayüzü)** tamamlandı (§16, codex50 §23). **Faz 6 (kalite döngüsü)** tamamlandı (§17, codex50 §24). **Faz 7 (zor dosyalar)** ilk turu yapıldı (§18, codex50 §25).
+> **Durum:** Sürüm 9 (2026-12-17). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
+> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22). **Faz 5 (M50 arayüzü)** tamamlandı (§16, codex50 §23). **Faz 6 (kalite döngüsü)** tamamlandı (§17, codex50 §24). **Faz 7 (zor dosyalar)** sürüyor: metinden mahal, kapı boşluğu, kontrol kodu eşleme, açıklıklar ve kısımların tek binada birleşmesi (§18–§21, codex50 §25–§28).
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -780,3 +780,140 @@ Kötüleşme yok; referanslar `--referans-guncelle` ile yazıldı.
 - Beylerbeyi zemindeki ikinci çizim ve 298 m²'lik birleşik "HOL".
 - Yeni çizimlerde KONTROL çağrısı.
 - 2 m²'den küçük kabinler.
+
+## 21. Kısımlar tek binada (kullanıcı kararı, 2026-12-17)
+
+**Kullanıcı kararı:** Proje tek parça açılmalı. Çizimde kotu farklı kısımlar varsa (Yeşilova: Kütüphane ve Spor/Havuz bloğu) bunlar aynı binanın içinde, kendi kotlarıyla tanımlanmalı. Önceki davranışta motor yorumun "Bina" alanına göre her kısmı ayrı M50 binası yapıyordu. Kullanıcının kendi ücretli yüklemesinde (YORUM $0,190 + KONTROL $0,075) M50 hangi yapının açılacağını sordu.
+
+**Yeni davranış** (`CizimYorumuMotoru.KisimlariBirlestir`):
+- Motor her zaman tek `MotorBinasi` döndürür. Birden çok kısım varsa binanın adı boş kalır; M50 dosya adını kullanır.
+- Kat yüksekliği önce her kısmın kendi ardışık kotlarından hesaplanır.
+- Aynı kat sırasındaki farklı kısımların katları tek M50 katında birleşir:
+  - Odalarının toplam alanı en büyük kısım katın kotunu, yüksekliğini ve adını verir.
+  - Diğer kısmın odaları kot farklıysa kendi taban kotunu (`TabanKotuOverrideM`), kot ya da yükseklik farklıysa kendi kat yüksekliğini (`YukseklikOverrideM`) taşır. Bu alanlar M50'de odada düzenlenebilen, 3D görünümün ve M08'in zaten kullandığı alanlar; `.e4bina` biçimi değişmedi.
+- Diğer kısmın öğeleri ana katın çerçevesine taşınır: odalar, açıklıklar, arka plan çizgileri, kontrol adayları ve etiketler. Katlar arası hizalamadaki pafta çerçevesi kuralı (`OriginOffset`) kullanılır. Birleşen katın sol alt köşesi yine sıfıra getirilir.
+- Yalnız bir kısımda bulunan sıra ayrı kat olur; bir kısmın aynı sıradaki ikinci katı da ayrı kalır.
+- Birleşme kat notuna yazılır ("Bu kat birden çok kısımdan birleşti: … kot … h …").
+
+**Yeşilova** (kullanıcının yüklemesinin yorumu; ücretsiz yeniden kurulum):
+
+| M50 katı | Kat kotu / h | Diğer kısmın odaları |
+|---|---|---|
+| 1. Kat | +6,00 / 5,50 (Spor) | 10 Kütüphane odası: +4,50, h 4,00 |
+| Zemin Kat | +0,50 / 5,50 (Spor) | 7 Kütüphane odası: aynı kot, h 4,00 |
+| Bodrum Kat | −5,00 / 5,50 (Spor) | 20 Kütüphane odası: −3,50, h 4,00 |
+| 2. Bodrum Kat | −7,50 / 4,00 | yalnız Kütüphane |
+
+- Kat görüntülerinde iki kısım farklı paftalardan gelse de bitişik ve hizalı duruyor (zemin: C7 + C14, bodrum: C6 + C12).
+- M08 kuru çalıştırma: 163 mekân, 305 açıklığın hepsi bir duvara eşlendi.
+- Eski Yeşilova kaydında iki kısmın toplamı tek binayla birebir aynı (164 oda, 138 adlı, 159 kapı, 27 pencere, doğrama 159/313, M08 eşleşmeyen 0).
+
+**Araçlar:**
+- **Karşılaştırma:** Önceki koşuda birden çok yapı varken yeni koşuda tek yapı varsa, `AkilliOlcum.Karsilastir` önceki yapıların toplamını karşılaştırır ve "yapılar birleşti" satırı yazar. Kat adları değiştiği için oda başı alan karşılaştırmasına bu durumda girilmez. Referanslar tek bina yapısıyla yenilendi (4 kayıt; kullanıcının bu yüklemesi de arşivde).
+- **Kontrol kodu eşleme:** Kat başlıkları değişince (yapı adı başlıktan düşüyor) katlar arası yedek kullanılır. Hedef anahtarı bütün yeni pakette tek yerdeyse oraya gider; kat düzeyindeki madde, eski katın öğelerinin çoğunun gittiği yeni kata taşınır. Kullanıcının kaydında 25 öğenin 25'i, eski kayıtta 23 öğenin 15'i taşındı.
+
+**Testler:** `BinaYorum.Regression` 105/105 (4 yeni):
+- iki kısım tek binada ve tek katta;
+- ana kısım katın kotunda, diğeri +1,50'yi oda başı taşıyor;
+- göreli konum korunuyor ve kat köşesi sıfırda;
+- birleşme notu.
+
+**Açık kalan:** Kat sırası yoruma bağlı. Yorum iki kısmın katlarını yanlış sıraya koyarsa birleşme de yanlış olur; KONTROL ve kullanıcı bunu kat notundan görebilir. Uygulamadaki yayın (`publish/`) henüz bu değişikliği içermiyor.
+
+## 22. Üçüncü sağlayıcı: Gemini (2026-12-17)
+
+**Kullanıcı kararı (2026-12-17):** YORUM ve KONTROL çağrıları Gemini ile de yapılabilmeli. Model `gemini-4-carbon`, düşünme düzeyi medium. Anahtar `GEMINI_API_KEY` (Windows kullanıcı ortamı; kullanıcı kurdu). Yeni AI Studio anahtarları "auth key" biçiminde (`AQ.` ile başlıyor).
+
+**Kaynak** (aistudio.google.com belgeleri, 2026-12-17):
+- `gemini-4-carbon`: kararlı, en yetenekli model.
+  - Bağlam 1.048.576 token, çıkış varsayılan 65.536.
+  - Görüntü girişi var.
+  - Yapılandırılmış çıktı (JSON Schema) var.
+  - Düşünme düzeyleri low / medium / high (varsayılan medium); düşünme tamamen kapatılamaz.
+- Fiyat (standart katman): $4 / $20 milyon token; düşünme token'ları çıkış fiyatından ücretlendirilir. Ücretsiz katmanı yok.
+- Ücretli katmanda içerik "ürünleri geliştirmek için kullanılmaz"; ücretsiz katmanda kullanılabilir.
+- 12 Ocak 2027'den itibaren Gemini 4 önbellek yazımları giriş fiyatının 1,25 katı. Biz bağlam önbelleği kullanmıyoruz.
+
+**Uygulama:**
+- `Kst.Acoustics.YapayZeka`'ya `Google.GenAI` 2.6.0 paketi eklendi.
+- `GeminiSaglayicisi`:
+  - `Models.GenerateContentStreamAsync` (akış), `SystemInstruction`, `ResponseMimeType = application/json` + `ResponseJsonSchema` (aynı katı şema; `additionalProperties`, `required`, `enum` destekleniyor).
+  - `ThinkingConfig.ThinkingLevel`: medium, low ya da high. Carbon'un desteklemediği xhigh ve max, high'a iner.
+  - Her görüntü `InlineData` (image/png) olarak, önünde başlığıyla gider.
+  - Düşünme parçaları (`Thought`) metne katılmaz.
+  - Çıkış = `CandidatesTokenCount + ThoughtsTokenCount`; tutar bunun üzerinden hesaplanır.
+  - `FinishReason.Stop` tamam sayılır. `PromptFeedback.BlockReason` ya da Safety, ProhibitedContent, Blocklist, Spii, Recitation bitişi ret sayılır.
+  - İstek zaman aşımı 15 dk.
+  - İstek gövdesi `IstekKur` ile ayrı kurulur; ağa çıkmadan test ediliyor.
+- `YapayZekaSaglayicilari.Tum` = Claude, ChatGPT, Gemini. Uygulamadaki sağlayıcı seçimi ve Yapay Zekâ Ayarları penceresi listeyi döngüyle kurduğu için Gemini kendiliğinden görünür; anahtar programda şifreli de kaydedilebilir.
+- Komut satırı:
+  - `--saglayici claude|chatgpt|gemini`.
+  - Anahtar zorunluluğu Claude dışındaki bütün sağlayıcılara uygulanır.
+  - Kuru çalıştırma üç sağlayıcının tahminini yazar.
+  - Gemini için ücretsiz token sayımı (`countTokens`) henüz eklenmedi.
+
+**Doğrulama (ücretsiz):**
+- Yerel denemede bitiş nedeninin değer türü olduğu ve `Equals`'ın çalıştığı, düşünme parçası ayrımı ve kullanım okuma doğrulandı. İstek JSON'unda `responseJsonSchema` ve `thinkingLevel: MEDIUM` var.
+- `BinaYorum.Regression` 109/109 (4 yeni):
+  - katalog kaydı;
+  - ayar gövdesi;
+  - görüntü/başlık/mesaj sırası;
+  - xhigh → high.
+- Gerçek Gemini çağrısı henüz yapılmadı. İlk çağrı kullanıcı onayıyla yapılacak; şemanın Gemini tarafından kabulü ve gerçek token sayıları o zaman ölçülecek.
+
+## 23. Sağlayıcı başına model ve effort seçimi (2026-12-17)
+
+**Kullanıcı isteği:** Her yapay zekâ sağlayıcısının modeli ve effort'u ekrandan seçilebilmeli.
+
+**Model kataloğu** (`YapayZekaSaglayicilari`, `ModelTanimi`: fiyat, desteklenen effort düzeyleri, varsayılan effort, not):
+
+| Sağlayıcı | Model | $ giriş / çıkış (milyon token) | Effort düzeyleri (varsayılan) |
+|---|---|---|---|
+| Claude | claude-opus-5-5 (varsayılan) | 4 / 20 | low…max (medium) |
+| | claude-sonnet-5-5 | 2 / 10 | low…max (high) |
+| | claude-haiku-5-5 | 0,10 / 0,50 (100 bin token üstünde 0,50 / 2,50) | low…max (medium) |
+| | claude-fable-5-2 | 8 / 40 | low…max (high) |
+| ChatGPT | gpt-6.3-astra | 8 / 40 | low…max (medium) |
+| | gpt-6.2-sol (varsayılan) | 2 / 10 | low…max (medium) |
+| | gpt-6.1-terra | 1 / 5 | low…max (medium) |
+| | gpt-6-luna | 0,10 / 0,50 | low…max (medium) |
+| Gemini | gemini-4-carbon (varsayılan) | 4 / 20 | low, medium, high (medium) |
+| | gemini-4-neon | 3 / 15 | low…xhigh (high) |
+| | gemini-4-hydrogen | 1,50 / 7,50 | low…xhigh (high) |
+| | gemini-3.8-flash | 0,75 / 3,75 (1 Ocak 2027'den itibaren 1,50 / 7,50) | low, medium, high (medium) |
+| | gemini-3.5-flash-lite | 0,30 / 2,50 | minimal…high (minimal) |
+
+Kaynaklar:
+- Claude: Claude API belgesi.
+- ChatGPT: developers.openai.com modeller ve fiyat sayfası (2026-12-17). 272 bin giriş token'ının üstünde uzun bağlam fiyatı uygulanır; bizim isteklerimiz altında kalır.
+- Gemini: aistudio.google.com modeller, düşünme ve fiyat sayfaları (2026-12-17).
+
+OpenAI sayfaları model başına JSON şeması desteğini ve varsayılan effort'u yazmıyor; varsayılan medium kabul edildi.
+
+**Davranış:**
+- **Ayar:** `YapayZekaAyarlari.Tercihler` (sağlayıcı → model, effort).
+  - `ModelSec`: tercih katalogda yoksa varsayılan model.
+  - `EffortSec`: tercih modelin listesinde yoksa önce eski tek "Effort" ayarı (destekleniyorsa), sonra modelin varsayılanı.
+  - Eski ayar dosyaları okunmaya devam eder.
+- **Yapay Zekâ Ayarları penceresi:** Genel effort satırı kaldırıldı. Her sağlayıcı kartında model listesi (fiyatıyla) ve effort seçicisi var. Effort listesi seçilen modelin desteklediği düzeylerle yeniden kurulur; önceki effort destekleniyorsa korunur, desteklenmiyorsa modelin varsayılanı seçilir.
+- **Onay ekranı:** Seçili sağlayıcının altında aynı model ve effort seçicileri var; tahmini en fazla tutar seçilen modelin fiyatıyla canlı hesaplanır. Başlat'a basılınca seçim o sağlayıcının yeni varsayılanı olarak kaydedilir.
+- **Tutar:** Sağlayıcı nesnesinin fiyatı seçilen modelden gelir. Katalogda olmayan model (komut satırında `--model`) sağlayıcının varsayılan fiyatıyla tahmin edilir.
+- **Claude:** Sunucu tarafı yedek model (`fallbacks`) yalnız destekleyen modellerde gönderilir; Haiku 5.5'te gönderilmez.
+- **Gemini:** Düşünme düzeyi modele göre minimal…xhigh. Desteklenmeyen düzey (Carbon'da xhigh) high'a iner.
+- **Komut satırı:** Ekrandaki seçim varsayılandır; `--model` ve `--effort` öncelikli. Kuru çalıştırma her sağlayıcının seçili modelini ve fiyatını yazar.
+
+**Doğrulama:**
+- `BinaYorum.Regression` 116/116 (7 yeni):
+  - katalog tutarlılığı;
+  - varsayılan, tercih ve eski ayar önceliği;
+  - desteklenmeyen effort'un varsayılana inmesi;
+  - dosyaya yazma ve geri okuma;
+  - model fiyatıyla tutar;
+  - Gemini düşünme düzeyi eşlemesi.
+- Başsız (headless) Avalonia ile ekran görüntüsü:
+  - Ayarlar penceresinde üç kart, model listeleri ve effort seçicileri görünüyor; Flash-Lite seçilince minimal, Neon seçilince xhigh listeye geliyor.
+  - Onay ekranında (berecik, ücretsiz hazırlık) Gemini seçilince Gemini modelleri geliyor; Flash seçilince tahmini en fazla tutar $1,14'ten $0,21'e iniyor.
+- Denemede bulunup düzeltilenler:
+  - Radyo düğmesi değişiminde yeni sağlayıcının olayı eskisinin seçimi kalkmadan geldiği için model satırı eski sağlayıcıyla kuruluyordu; seçili sağlayıcı artık olaydan izleniyor.
+  - Uzun fiyat notu effort seçicisini pencere dışına itiyordu; satır sarmalı düzene (`WrapPanel`) geçti ve model kutusuna üst genişlik verildi.
+- Gerçek çağrı yapılmadı. Yeni modellerin (özellikle OpenAI astra/terra/luna, Gemini Neon/Hydrogen/Flash) katı JSON şemasını kabul edip etmediği ilk kullanımda görülecek.

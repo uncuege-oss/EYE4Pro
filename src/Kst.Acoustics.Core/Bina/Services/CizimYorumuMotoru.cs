@@ -116,24 +116,133 @@ public static class CizimYorumuMotoru
         var ctx = new Baglam(t, s, yorum, bolgeler);
         var katlar = bolgeler.Select((_, i) => KatKur(ctx, i, kaynakYolu)).ToList();
 
-        var binalar = new List<MotorBinasi>();
-        foreach (var g in katlar.GroupBy(k => k.Rapor.Bina).OrderBy(g => g.Key, StringComparer.CurrentCulture))
+        // Kat yüksekliği her kısmın (yorumdaki "Bina") kendi ardışık kotlarından.
+        var kisimlar = katlar.GroupBy(k => k.Rapor.Bina).OrderBy(g => g.Key, StringComparer.CurrentCulture).ToList();
+        foreach (var g in kisimlar)
+            KatYukseklikleriniBelirle(g.OrderBy(k => k.Rapor.KatSirasi).ThenBy(k => k.Rapor.TabanKotuM ?? 0).ToList());
+
+        // m50 Faz 7 (kullanıcı kararı 2026-12-17): proje tek bina olarak açılır. Yorumun ayırdığı kısımlar (Yeşilova:
+        // Kütüphane ve Spor Kompleksi) aynı kat sırasında tek M50 katında birleşir; farklı kottaki kısmın odaları kendi
+        // kotunu ve yüksekliğini oda başı değer olarak taşır (TabanKotuOverrideM / YukseklikOverrideM; format değişmez).
+        var sirali = KisimlariBirlestir(katlar, kisimlar.Count > 1).OrderBy(k => k.Rapor.KatSirasi).ThenBy(k => k.Rapor.TabanKotuM ?? 0).ToList();
+        foreach (var adGrubu in sirali.GroupBy(k => k.Kat.Ad, StringComparer.CurrentCultureIgnoreCase).Where(x => x.Count() > 1))
+            foreach (var k in adGrubu) k.Kat.Ad = $"{k.Kat.Ad} ({k.Rapor.Kaynak})";
+        string binaAdi = kisimlar.Count == 1 ? kisimlar[0].Key : "";
+        var geo = BinaGeometriServisi.YeniOlustur(binaAdi);
+        // M50 düzeni: listedeki ilk kat en üstte, son kat tabanda.
+        sirali.Reverse();
+        for (int i = 0; i < sirali.Count; i++)
         {
-            var sirali = g.OrderBy(k => k.Rapor.KatSirasi).ThenBy(k => k.Rapor.TabanKotuM ?? 0).ToList();
-            KatYukseklikleriniBelirle(sirali);
-            foreach (var adGrubu in sirali.GroupBy(k => k.Kat.Ad, StringComparer.CurrentCultureIgnoreCase).Where(x => x.Count() > 1))
-                foreach (var k in adGrubu) k.Kat.Ad = $"{k.Kat.Ad} ({k.Rapor.Kaynak})";
-            var geo = BinaGeometriServisi.YeniOlustur(g.Key);
-            // M50 düzeni: listedeki ilk kat en üstte, son kat tabanda.
-            sirali.Reverse();
-            for (int i = 0; i < sirali.Count; i++)
-            {
-                sirali[i].Kat.KatNo = i + 1;
-                geo.Katlar.Add(sirali[i].Kat);
-            }
-            binalar.Add(new MotorBinasi(g.Key, geo, sirali.Select(k => k.Rapor).ToList()));
+            sirali[i].Kat.KatNo = i + 1;
+            geo.Katlar.Add(sirali[i].Kat);
         }
-        return new MotorSonucu(s, binalar, notlar, ozet);
+        if (kisimlar.Count > 1)
+            notlar.Add($"Yorum çizimde {kisimlar.Count} kısım ayırdı ({string.Join(", ", kisimlar.Select(g => g.Key))}); tek bina olarak birleştirildi, farklı kottaki kısımlar oda başı kot taşır.");
+        return new MotorSonucu(s, [new MotorBinasi(binaAdi, geo, sirali.Select(k => k.Rapor).ToList())], notlar, ozet);
+    }
+
+    // ── Kısımların tek binada birleşmesi ───────────────────────────────────────
+
+    /// <summary>
+    /// Aynı kat sırasındaki farklı kısımların katlarını tek M50 katında birleştirir. Odası (alanı) en büyük kısım katın
+    /// kotunu, yüksekliğini ve adını verir; diğer kısımların öğeleri pafta hizasıyla aynı çerçeveye taşınır, odaları kot ya da
+    /// yükseklik farklıysa kendi değerlerini oda başı taşır. Bir kısımda aynı sırada iki kat varsa ikincisi ayrı kat kalır.
+    /// </summary>
+    private static List<KurulanKat> KisimlariBirlestir(List<KurulanKat> katlar, bool birdenCokKisim)
+    {
+        if (!birdenCokKisim) return katlar;
+        var sonuc = new List<KurulanKat>();
+        foreach (var grup in katlar.GroupBy(k => k.Rapor.KatSirasi))
+        {
+            var kalan = grup.OrderByDescending(k => k.Kat.Odalar.Sum(o => o.AlanM2)).ToList();
+            while (kalan.Count > 0)
+            {
+                var ana = kalan[0];
+                kalan.RemoveAt(0);
+                var eklenenler = new List<KurulanKat>();
+                foreach (var k in kalan.ToList())
+                {
+                    if (k.Rapor.Bina == ana.Rapor.Bina || eklenenler.Any(e => e.Rapor.Bina == k.Rapor.Bina)) continue;
+                    KatEkle(ana, k);
+                    eklenenler.Add(k);
+                    kalan.Remove(k);
+                }
+                if (eklenenler.Count > 0)
+                {
+                    string Kisim(KurulanKat k) =>
+                        $"{k.Rapor.Bina} {k.Rapor.KatAdi} (pafta {k.Rapor.Kaynak}, kot {k.Rapor.TabanKotuM?.ToString("+0.00;-0.00;±0.00", CultureInfo.InvariantCulture) ?? "?"}, h {k.Kat.KatYuksekligiM:0.00} m)";
+                    ana.Kat.IceriAktarimNotlari.Insert(0,
+                        $"Bu kat birden çok kısımdan birleşti: {string.Join("; ", eklenenler.Prepend(ana).Select(Kisim))}. Kotu farklı kısmın odaları kendi taban kotunu ve yüksekliğini taşır.");
+                }
+                sonuc.Add(ana);
+            }
+        }
+        return sonuc;
+    }
+
+    /// <paramref name="ek"/> katın odalarını, açıklıklarını, arka planını ve kontrol kayıtlarını <paramref name="ana"/> kata taşır.
+    private static void KatEkle(KurulanKat ana, KurulanKat ek)
+    {
+        var a = ana.Kat; var k = ek.Kat;
+        // Her kat kendi odalarının sol alt köşesine sıfırlanmış; OriginOffset pafta hizasına göre konumdur.
+        double dx = k.OriginOffset.X - a.OriginOffset.X, dy = k.OriginOffset.Y - a.OriginOffset.Y;
+        Point2D T(Point2D q) => new(q.X + dx, q.Y + dy);
+        double? kot = ek.Rapor.TabanKotuM is { } ekKot && (ana.Rapor.TabanKotuM is not { } anaKot || Math.Abs(ekKot - anaKot) > 0.02) ? ekKot : null;
+        bool yukseklikFarkli = kot is not null || Math.Abs(k.KatYuksekligiM - a.KatYuksekligiM) > 0.02;
+        foreach (var oda in k.Odalar)
+        {
+            oda.Poligon = oda.Poligon.Select(T).ToList();
+            oda.TabanKotuOverrideM ??= kot;
+            if (yukseklikFarkli) oda.YukseklikOverrideM ??= k.KatYuksekligiM;
+            a.Odalar.Add(oda);
+        }
+        foreach (var ac in k.Acikliklar)
+        {
+            ac.Bas = T(ac.Bas); ac.Bit = T(ac.Bit);
+            a.Acikliklar.Add(ac);
+        }
+        foreach (var yay in k.DxfArclar) { yay.Merkez = T(yay.Merkez); a.DxfArclar.Add(yay); }
+        foreach (var s in k.DxfSegmentler) { s.A = T(s.A); s.B = T(s.B); a.DxfSegmentler.Add(s); }
+        foreach (var s in k.KayitliTespitSegmentleri ?? []) { s.A = T(s.A); s.B = T(s.B); (a.KayitliTespitSegmentleri ??= []).Add(s); }
+        a.HamSegmentler.AddRange(k.HamSegmentler.Select(s => (T(s.A), T(s.B))));
+        a.HamTespitSegmentler.AddRange(k.HamTespitSegmentler.Select(s => (T(s.A), T(s.B))));
+        a.HamMetinler.AddRange(k.HamMetinler.Select(m => (T(m.Pos), m.Value)));
+        a.KaynakKatmanlari = (a.KaynakKatmanlari ?? []).Union(k.KaynakKatmanlari ?? [], StringComparer.OrdinalIgnoreCase).ToList();
+        a.IceriAktarimNotlari.AddRange(k.IceriAktarimNotlari.Select(n => $"{ek.Rapor.Bina}: {n}"));
+
+        var r = ana.Rapor; var e = ek.Rapor;
+        r.Oda += e.Oda; r.AdliOda += e.AdliOda; r.MetinAdliOda += e.MetinAdliOda; r.BirdenCokMahalliOda += e.BirdenCokMahalliOda;
+        r.TamamlananOda += e.TamamlananOda; r.MahalEtiketi += e.MahalEtiketi; r.YerlesmeyenMahalEtiketi += e.YerlesmeyenMahalEtiketi;
+        r.AlanFarkli += e.AlanFarkli; r.Kapi += e.Kapi; r.Pencere += e.Pencere; r.YayKapisi += e.YayKapisi;
+        r.YerlesmeyenAciklik += e.YerlesmeyenAciklik; r.YerlesmeyenYay += e.YerlesmeyenYay; r.TekrarAciklik += e.TekrarAciklik;
+        r.Yansima += e.Yansima; r.DogramaEtiketi += e.DogramaEtiketi; r.EslesenDogramaEtiketi += e.EslesenDogramaEtiketi;
+        r.Notlar.AddRange(e.Notlar.Select(n => $"{e.Bina}: {n}"));
+        r.Tani.AddRange(e.Tani.Select(n => $"{e.Bina}: {n}"));
+        r.Adaylar.AddRange(e.Adaylar.Select(d => d with { Bas = T(d.Bas), Bit = T(d.Bit) }));
+        r.MahalEtiketleri.AddRange(e.MahalEtiketleri.Select(m => m with { Konum = T(m.Konum) }));
+
+        // Birleşen kat yine sol alt köşesi sıfırda olmalı (M50 kanvası ve hizalama bunu varsayar).
+        var noktalar = a.Odalar.SelectMany(o => o.Poligon).ToList();
+        double mx = noktalar.Min(q => q.X), my = noktalar.Min(q => q.Y);
+        if (mx < -1e-9 || my < -1e-9)
+        {
+            double ox = Math.Min(0, mx), oy = Math.Min(0, my);
+            Point2D U(Point2D q) => new(q.X - ox, q.Y - oy);
+            foreach (var oda in a.Odalar) oda.Poligon = oda.Poligon.Select(U).ToList();
+            foreach (var ac in a.Acikliklar) { ac.Bas = U(ac.Bas); ac.Bit = U(ac.Bit); }
+            foreach (var yay in a.DxfArclar) yay.Merkez = U(yay.Merkez);
+            foreach (var s in a.DxfSegmentler) { s.A = U(s.A); s.B = U(s.B); }
+            foreach (var s in a.KayitliTespitSegmentleri ?? []) { s.A = U(s.A); s.B = U(s.B); }
+            a.HamSegmentler = a.HamSegmentler.Select(s => (U(s.A), U(s.B))).ToList();
+            a.HamTespitSegmentler = a.HamTespitSegmentler.Select(s => (U(s.A), U(s.B))).ToList();
+            a.HamMetinler = a.HamMetinler.Select(m => (U(m.Pos), m.Value)).ToList();
+            var adaylar = r.Adaylar.Select(d => d with { Bas = U(d.Bas), Bit = U(d.Bit) }).ToList();
+            var etiketler = r.MahalEtiketleri.Select(m => m with { Konum = U(m.Konum) }).ToList();
+            r.Adaylar.Clear(); r.Adaylar.AddRange(adaylar);
+            r.MahalEtiketleri.Clear(); r.MahalEtiketleri.AddRange(etiketler);
+            a.OriginOffset = new Point2D(a.OriginOffset.X + ox, a.OriginOffset.Y + oy);
+        }
+        a.SayilariYenile();
     }
 
     // ── Kat kurulumu ───────────────────────────────────────────────────────────
