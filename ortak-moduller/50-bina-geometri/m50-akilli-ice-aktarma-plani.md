@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 7 (2026-12-17). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
-> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22). **Faz 5 (M50 arayüzü)** tamamlandı (§16, codex50 §23). **Faz 6 (kalite döngüsü)** tamamlandı (§17, codex50 §24).
+> **Durum:** Sürüm 8 (2026-12-17). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
+> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22). **Faz 5 (M50 arayüzü)** tamamlandı (§16, codex50 §23). **Faz 6 (kalite döngüsü)** tamamlandı (§17, codex50 §24). **Faz 7 (zor dosyalar)** ilk turu yapıldı (§18, codex50 §25).
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -222,7 +222,7 @@ aynı katalog oradan da kullanılır.
 | **4. KONTROL çağrısı + güvenlik ağı** ✅ | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor (**✓** K1 WC odası "104 MERDİVEN" adlıydı, düzeltildi); bozuk öneriler reddediliyor (**✓**, elle 12 öneride 8 ret; gerçek çağrıda 2 zararlı silme reddedildi) | ChatGPT tek çağrı **$0,074** |
 | **5. M50 arayüzü** ✅ | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor (**✓** Yeşilova uygulamada önbellekle uçtan uca açıldı; kontrol listesi tıklanınca çizimde gösteriliyor; kaydetme mevcut M50 akışı) | Önbellekle ücretsiz; kullanımda yükleme başına onaylı |
 | **6. Kalite döngüsü** ✅ | Arşiv, fark ölçümü, test koşucusu, talimat sürümleme | Her değişiklik test setinde ölçülüyor (**✓** kuru koşu ücretsiz; çağrılı koşu onaylı; kötüleşmede çıkış kodu 5) | Kuru koşu ücretsiz; çağrılı koşu test başına, onayla |
-| **7. Zor dosyalar** | Yeni DWG'lerle strateji sözlüğünü genişletme | Ölçütler dosya çeşitliliğiyle iyileşiyor | Onayla |
+| **7. Zor dosyalar** ◐ | Yeni DWG'lerle strateji sözlüğünü genişletme | Ölçütler dosya çeşitliliğiyle iyileşiyor (**ilk tur:** berecik ve Beylerbeyi eklendi; metin katmanı mahal okuyucusu, çerçeve ve duvar gövdesi süzgeci; §18) | ChatGPT iki YORUM çağrısı **$0,206** |
 
 - Faz 0 ile Faz 1 birbirinden bağımsızdır; paralel yürüyebilir.
 - Mevcut yerel içe aktarma hattı silinmez; yeni motorun yerel adımları onun servislerini kullanır.
@@ -601,3 +601,110 @@ Her yükleme artık arşive yazılıyor. Kullanıcının M50'de kaydettiği düz
 - Çağrılı test koşusu gerçek bir sağlayıcıyla denenmedi; ilk talimat değişikliğinde kullanıcı onayıyla yapılacak.
 - Test seti şimdilik tek çizim (Yeşilova). Faz 7'de yeni DWG'ler eklenecek.
 - Uygulamada "Bakıldı" kutusu, arşive yazma ve kaydedince fark ölçümü elle denenmedi (dosya seçme penceresi arka plan denetimine kapalı). Hat ve arşiv işlevleri regresyonda sınandı; arayüz yalnız derlendi.
+
+## 18. Faz 7 ilk turu — zor dosyalar (2026-12-17)
+
+İki yeni çizim test setine girdi. İkisinde de mahal adları blok attribute'u yerine düz yazı. Bu, motorun bilmediği bir kalıptı; strateji sözlüğüne eklendi.
+
+**Ücretli çağrılar (kullanıcı onaylı):** ChatGPT `gpt-6.2-sol`, medium, standart hız; iki YORUM çağrısı, toplam **$0,206**. İki yorum da yerel denetimden 0 hata, 0 uyarı ile geçti. KONTROL çağrısı yapılmadı.
+
+| Çizim | Giriş / çıkış token | Süre | Tutar | Yorumun ana kararları |
+|---|---|---|---|---|
+| berecik (tek kat kafe) | 8.745 / 1.510 | 25 sn | $0,033 | cm; oda: duvar boşluğu (`0` katmanı, düşük güven); ad: `metin_katmani` |
+| Beylerbeyi sosyal merkez | 64.776 / 4.367 | 67 sn | $0,173 | cm; zemin (F3) ve 1. kat (F4, bölgeli); oda: `ME` poligonları + `DUVAR`/`sıva` duvar boşluğu; ad: `metin_katmani` (`YAZI`) |
+
+**Motorun ilk hali iki çizimde de zayıftı:**
+- Etiketle adlanan oda 0 idi. `metin_katmani` için mahal listesi kurulmuyordu. Odalar en yakın yazıyla adlanıyordu: berecik'te "K3 90/220", "DVR 01", "ÇATI İZ DÜŞÜMÜ"; Beylerbeyi'de "KZ11", "K116" gibi kod ve notlar.
+- berecik'te pafta çerçevesi 1.266 m²'lik bir oda oldu ve binanın 20 odası "çerçevenin içinde kalan" diye silindi.
+- Beylerbeyi 1. katta iki duvar çizgisi arasındaki ince hücreler oda sayıldı.
+
+**Strateji sözlüğüne eklenenler** (`CizimYorumuMotoru`; yalnız yorumun seçtiği stratejide çalışır, blok attribute'lu çizimler etkilenmez):
+1. **Metin katmanı mahal okuyucusu.**
+   - Yorumun metin katmanlarındaki yazılardan ad gibi görünenler seçilir: en az üç harf ya da yalnız harf (WC). Kod (KZ09-a, DVR 01, K3), ölçü, alan, "/" içeren ve pafta yazıları (PLANI, ÖLÇEK, PROJE, ÇİZEN…) elenir.
+   - Mahal adı yazı yüksekliği "temiz ad" sayısı × yükseklik ile seçilir. Temiz ad: büyük harf, rakamsız, parantezsiz, en çok dört sözcük. Notlar ve tefriş yazıları çoğunlukla başka yükseklikte ve rakamlı ya da uzundur. Ham metin kaydına yazı yüksekliği eklendi; özet çıktısı değişmedi.
+   - Alt alta yazılmış satırlar birleşir ("ARŞİV" / "ODASI").
+   - Yakındaki "ALAN: 107,57 m2" yazısı yazılı alan olur. Böylece blok attribute'lu çizimlerdeki akışın tamamı metin çizimlerinde de çalışır: poligonu olmayan mahalin duvar boşluğundan tamamlanması, kontrol paketi etiketleri, ölçütler.
+   - Metinden mahal okunabildiyse etiketsiz odaya "en yakın yazı" adı verilmez; oda "Oda n" kalır ve kontrol listesine düşer.
+   - Oda sınırları poligondan geldiyse odaların 2 m dışındaki yazılar etiket sayılmaz (mahal listesi tablosu, aynı paftadaki başka çizim). Duvar boşluğu katında süzülmez; orada dışarıda kalan etiket büyük olasılıkla gerçek bir eksik odadır.
+2. **Çerçeve ve antet hücreleri** (duvar boşluğu): içinde mahal etiketli en az iki hücre olan hücre kap sayılır ve atılır; kabın sınırına en az iki köşesiyle oturan hücreler de (antet bölmeleri) atılır. Oda içindeki tefriş hücrelerinde etiket olmadığı için gerçek oda kap sayılmaz.
+3. **Duvar gövdesi süzgeci** (duvar boşluğu): ortalama kalınlığı (2 × alan / çevre) 0,3 m altındaki hücre oda değildir.
+
+**Sonuç (aynı yorumlarla, ücretsiz):**
+
+| | berecik önce → sonra | Beylerbeyi önce → sonra |
+|---|---|---|
+| Oda | 6 → 21 | 12 → 10 (2 duvar gövdesi ayıklandı) |
+| Mahal etiketi | 0 → 15 | 0 → 44 |
+| Etiketle adlanan oda | 0 → 7 | 0 → 10 |
+| Kod ve notla adlanan oda | 10 → 0 | 7 → 0 |
+| Odaya düşmeyen etiket | 0 → 0 | 0 → 22 |
+| Kapı | 0 → 3 | 15 → 15 |
+| M08 eşleşmeyen açıklık | 0 | 0 |
+
+Yeşilova test setinde değişmedi (kuru koşu, kötüleşme yok).
+
+**Test seti:** Uygulamanın arşivinde (`%LOCALAPPDATA%\EYE4PRO\akilli-ice-aktarma\arsiv`) artık üç kayıt var: Yeşilova, berecik ve Beylerbeyi. `--test-seti --kos --referans-guncelle` ile referanslar bugünkü motorla yazıldı. `--test-seti --ekle` artık `--yorum-dosyasi` (ve `--duzeltme-dosyasi`) ile önbellek olmadan da kayıt ekleyebiliyor.
+
+**Testler:** `BinaYorum.Regression` 90/90 (6 yeni): metin adı ve iki satırlı ad, yazılı alan, metin mahalinin duvar boşluğundan tamamlanması, not/kod/tablo yazılarının elenmesi, odaların dışındaki yazının sayılmaması, çerçeve ve antet hücrelerinin ayıklanması.
+
+**Kalan zayıflıklar (Faz 7 sonraki turları):**
+- **Kapı boşluğu kapatma** (§19'da yapıldı). Duvar boşluğu taraması kapısı açık ya da açık planlı odaları kapalı hücre yapamıyor. Beylerbeyi 1. katta okuma salonu (yazılı 321 m²), giriş holü, bekleme ve WC'ler bu yüzden yok (15 düşmeyen etiket). berecik'te WC'ler ve kafe/mutfak/hol tek hücrede. Tarama M50'nin eski yerel hattıyla ortak (`OdalariBosluklardanYenidenTara`); değişiklik eski hattı da etkileyeceği için ayrı ele alınmalı ve test setiyle birlikte eski hattın regresyonlarında da ölçülmeli. Etiket konumlarından tohumlu, boşluk kapatan bir tarama en umut verici yol.
+- **Beylerbeyi zemin:** `ME` poligonları dükkânların bir kısmını kapsıyor; "HOL" poligonu 298 m² (yazılı 63) ve birden çok hacmi birleştiriyor. F3 kümesinde ikinci bir çizim (KZ kodlu, x ≈ 303.700 ve sonrası) duruyor ve yorum F3'e bölge vermedi. Bu bir YORUM eksikliği; KONTROL bunu işaretleyebilir ya da talimat "aynı kümede iki çizim varsa bölge ver" kuralıyla güçlendirilebilir (talimat değişikliği ücretli test koşusuyla ölçülmeli).
+- **Açıklık:** berecik'te kapı blokları (KP8, KAPI-3, K3-) sınır kutuları bozuk olduğu için oturmuyor; yalnız yaylardan 3 kapı çıkıyor. Pencere iki çizimde de 0. Doğrama metinleri (P1, K3 90/220) henüz eşlenmiyor.
+- KONTROL çağrısı yeni çizimlerde yapılmadı.
+
+## 19. Faz 7 ikinci turu — kapı boşluğu kapatma (2026-12-17)
+
+Ücretli çağrı yapılmadı. Bütün ölçümler test setinde kuru koşuyla yapıldı (Yeşilova, berecik, Beylerbeyi).
+
+**Teşhis:** Ortak tarama (`BosluktanOdaTespitServisi`) duvarları R kadar şişirip çekirdek odaları bulur, sonra odaları duvara kadar geri büyütür; genişliği 2R'den dar boşluklar kapanır. Eski hat yaydan kapı bulunca R'yi 0,20 m'ye indiriyor. Bu yüzden yaysız geçitler ve 0,9–1,2 m'lik kapılar açık kalıyor, odalar birleşiyor ya da hiç kapanmıyordu. Ayrıca cephe ve iç bölmelerdeki cam/doğrama çizgileri duvar katmanında olmadığı için büyük salonlar açık kalıyordu.
+
+**Akıllı hatta yapılanlar** (`CizimYorumuMotoru.DuvarBoslugundanOdalar`; eski yerel hat `OdalariBosluklardanYenidenTara` değişmedi):
+1. **Açıklık katmanları da sınır:** yorumun açıklık yay katmanları (Beylerbeyi'de `CAM`, `KAPI`) duvar katmanlarına eklenir. Beylerbeyi 1. katta tek başına bu değişiklik oda sayısını 7'den 14'e çıkardı ve alanlar yazılı alanların %90–105'ine oturdu (YEMEKHANE 63,85 / 63; HOL 36,0 / 37,7; MESCİT 24,7 / 27).
+2. **Etiket tohumlu iki ölçekli tarama:** aynı servis ince (R = 0,20 m, eski hatla aynı) ve kaba (R = 0,60 m, 1,2 m'ye kadar boşluk kapanır) ölçekte çağrılır. Yaylardan bulunan kapılar iki ölçekte de sanal duvardır. Seçim her mahal etiketi için ayrı yapılır:
+   - ince hücrede başka etiket yoksa ince hücre kalır;
+   - yazılı alan biliniyorsa ve tek etiketli kaba hücre yazılı alana daha yakınsa kaba hücre seçilir;
+   - ince hücre birden çok mahali birleştiriyorsa ya da etiket hiçbir ince hücreye düşmüyorsa, yalnız bu etiketi taşıyan kaba hücre seçilir ve birleşik ince hücre atılır.
+   Tek bir büyük eşik (yalnız 0,60 m) denendi ve reddedildi: 1,2 m'den dar alanları (WC kabini, dar koridor) yok ediyordu (berecik 21 → 13 oda).
+3. **Ölçüt karşılaştırması adil hale geldi** (Faz 6 aracında). Önceki karşılaştırma "alanı sapan oda sayısı"na bakıyordu. Yeni oda bulununca, var olan odalar hiç değişmese bile bu sayı artıyordu. Artık:
+   - Oda başına sapma saklanır (`AkilliBinaOlcutu.OdaAlanSapmalari`, anahtar "kat|etiket").
+   - Alan doğruluğu yalnız iki koşuda da ölçülen odalarda karşılaştırılır.
+   - %15'i aşan ve 5 puandan fazla artan sapma "bozulan oda" sayılır. Ölçülü bir odanın kaybolması da kötüleşmedir.
+   - Yeni bulunan odalar tarafsız raporlanır.
+   - Rapor oda adlarını yazar.
+   - Referanslar, bu turdan önceki motorla yeni ölçütle yeniden yazıldı (eski motor referansı birebir üretti).
+
+**Sonuç (bu turdan önceki referansa göre):**
+
+| | Önce | Sonra |
+|---|---|---|
+| Beylerbeyi: oda / adlı / düşmeyen etiket | 10 / 10 / 22 | 23 / 23 / 5 |
+| berecik: oda / adlı | 21 / 7 | 21 / 10 |
+| Yeşilova Kütüphane: oda / adlı / düşmeyen | 29 / 16 / 7 | 53 / 28 / 2 |
+| Yeşilova Spor: adlı / düşmeyen | 100 / 21 | 110 / 11 |
+| Eşleşen doğrama etiketi (Kütüphane / Spor) | 25 / 128 | 30 / 129 |
+| M08 eşleşmeyen açıklık | 0 | 0 |
+
+Kütüphane Bodrum (C12) 3 odadan 20 odaya çıktı (9 adlı). Faz 3'ten beri zayıf nokta olarak not edilen kat buydu.
+
+**Test setinin bildirdiği kötüleşmeler** (`--test-seti --kos` çıkış kodu 5, oda adlarıyla):
+- **Kütüphane Bodrum B01 KÜTÜPHANE** (yazılı 1.280 m²): sapma %29 → %45; ikinci B01 etiketinin odası %57 → %93. Cam bölmeler artık sınır olduğu için büyük salon parçalara ayrıldı. Yazılı alan bütün kütüphaneyi kapsıyor; camla ayrılmış hacimlerin ayrı oda olması akustikte doğru olabilir. KONTROL çağrısı da önceki 915 m²'lik poligonu "birden çok hacmi birleştiriyor" diye işaretlemişti. Tartışmalı.
+- **Spor Bodrum B20 ACİL ÇIKIŞ MERDİVENİ:** %6 → %25. Tamamlamada açıklık katmanındaki çizgiler hücreyi bölüyor. Gerçek ama küçük bir kötüleşme.
+- **Kütüphane 1. kat 106 BAY WC ve Beylerbeyi 1. kat TEM. OD.** artık ölçülmüyor. 106 BAY WC adını arşivdeki KONTROL düzeltmesi veriyordu ("R5 → 106 BAY WC"). Kontrol cevabı oda kodlarına bağlı ve oda listesi değişince kodlar kayıyor. Bu, kuru koşunun bir sınırı: motor oda listesini değiştirdiğinde arşivdeki kontrol cevabı eski kodlara uygulanır. Güvenlik ağı yanlış ada izin vermiyor, ama düzeltme kaybolabiliyor. TEM. OD. etiketi başka bir etiketle aynı hücreye düştü.
+- Düzelen: **Kütüphane Alt Bodrum B11 MERDİVEN** %823 → %39. 165 m²'lik birleşik hücre ayrıldı.
+- Yeni bulunan 35 alanı ölçülü odanın 17'si yazılı alandan %15'ten fazla sapıyor (çoğu merdiven: yazılı 17,9, poligon 10–11 m²). Bunlar önceden hiç yoktu; yerel uyarı olarak kontrol listesine düşüyorlar.
+
+Plan §6 gereği kötüleşme bildiren değişiklik kullanıcıya soruldu. **Kullanıcı kararı (2026-12-17): kabul edildi.** Referanslar `--test-seti --kos --referans-guncelle --referans-zorla` ile yeni motordan yazıldı; ardından kuru koşu üç kayıtta da "değişmedi" verdi. `--referans-zorla` yeni bir seçenek: kötüleşme olsa da referansı yeniler ve kaydın kaynağına "kullanıcı kabulüyle" yazar; yalnız kullanıcı kötüleşmeyi inceleyip kabul ettiğinde kullanılır.
+
+**Testler:** `BinaYorum.Regression` 95/95 (5 yeni):
+- açıklık katmanı verilmezse cephe açık kalır;
+- verilince yaysız 1 m geçit kapanır ve iki oda ayrılır;
+- 0,9 m genişliğindeki WC kabini kaybolmaz (taramanın en küçük odası 2 m²; daha küçük kabinler eskisi gibi düşer);
+- yeni oda tarafsız sayılır;
+- ortak odanın alanının bozulması kötüleşme, düzelmesi iyileşme sayılır.
+
+**Açık kalanlar:**
+- B20 tipi bölünme. Seçenek: açıklık katmanı çizgilerini yalnız duvar boşluğu stratejili katlarda sınır saymak; ölçüldü, Spor'daki +8 oda kazancını da götürür.
+- Kuru koşuda arşivdeki kontrol cevabının oda kodları. Seçenek: arşive paket metnini de yazmak ve paket değiştiyse kontrolü uygulamamak.
+- 2 m²'den küçük kabinler.
+- berecik'te kapı blokları ve iki çizimde de pencere.

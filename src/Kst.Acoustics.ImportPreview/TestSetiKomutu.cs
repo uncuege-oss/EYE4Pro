@@ -9,9 +9,11 @@ using Kst.Acoustics.YapayZeka;
 /// <code>
 /// --test-seti [--arsiv klasör]                       arşivdeki kayıtları listeler
 /// --test-seti --ekle &lt;dwg|dxf&gt;                       ücretsiz: önbellekteki yorum/kontrolle yükleyip arşive kayıt ekler
+///             [--yorum-dosyasi x.json [--duzeltme-dosyasi k.json]]   önbellek yerine kayıtlı yorum (ve kontrol) dosyası
 /// --test-seti --kos [--kayit ad]                      ücretsiz: kayıtlı yorum + kontrolü bugünkü motorla yeniden uygular, referansla karşılaştırır
 ///             [--gonder --saglayici claude|chatgpt [--kontrol-cagir] [--effort medium]]   ÜCRETLİ: YORUM'u bugünkü talimatla yeniden çağırır
 ///             [--referans-guncelle]                   kötüleşme yoksa sonucu yeni referans yapar
+///             [--referans-zorla]                      kötüleşme olsa da yeni referans yapar (yalnız kullanıcı inceleyip kabul ettiyse)
 /// </code>
 /// Çıkış kodu: 0 kötüleşme yok, 5 en az bir kayıtta kötüleşme var (değişiklik yayınlanmamalı), 64 kullanım, 2 hata.
 /// </summary>
@@ -27,7 +29,7 @@ internal static class TestSetiKomutu
 
         try
         {
-            if (Deger("--ekle") is { } ekle) return await EkleAsync(arsiv, Path.GetFullPath(ekle));
+            if (Deger("--ekle") is { } ekle) return await EkleAsync(arsiv, Path.GetFullPath(ekle), Deger("--yorum-dosyasi"), Deger("--duzeltme-dosyasi"));
 
             var kayitlar = arsiv.Kayitlar();
             if (Deger("--kayit") is { } secim)
@@ -94,7 +96,17 @@ internal static class TestSetiKomutu
                     Yaz($"  {(o.Kotulesti ? "KÖTÜ " : o.Iyilesti ? "İYİ  " : "     ")} {o.Bina}: {o.Olcut} {o.Onceki} → {o.Yeni}");
                 foreach (var f in t.Farklar)
                     Yaz($"  Düzeltilmiş modele fark ({f.Bina}): {(f.ReferansFark is { } r ? r.ToString(c) + " → " : "")}{f.YeniFark}  [{f.Ozet}]");
-                if (t.Kotulesti) { kotu++; Yaz("  SONUÇ: KÖTÜLEŞTİ"); }
+                if (t.Kotulesti)
+                {
+                    kotu++;
+                    Yaz("  SONUÇ: KÖTÜLEŞTİ");
+                    if (args.Contains("--referans-zorla"))
+                    {
+                        // Kullanıcı kötüleşmeyi inceleyip kabul etti (plan §6): referans yine de yenilenir.
+                        AkilliTestKosucusu.ReferansYaz(t, (saglayici is null ? "kuru koşu" : $"{saglayici.Ad} {saglayici.Model}") + ", kullanıcı kabulüyle");
+                        Yaz("  Referans kullanıcı kabulüyle güncellendi.");
+                    }
+                }
                 else
                 {
                     if (t.Iyilesti) iyi++;
@@ -108,7 +120,7 @@ internal static class TestSetiKomutu
             }
             Yaz();
             Yaz($"Toplam: {kayitlar.Count} kayıt, {kotu} kötüleşen, {iyi} iyileşen, {atlanan} atlanan" + (saglayici is null ? "" : $"; ödenen ${toplamTutar:F3}"));
-            if (kotu > 0 && args.Contains("--referans-guncelle")) Yaz("Kötüleşen kayıtların referansı güncellenmedi.");
+            if (kotu > 0 && args.Contains("--referans-guncelle") && !args.Contains("--referans-zorla")) Yaz("Kötüleşen kayıtların referansı güncellenmedi (inceleyip kabul ediyorsanız --referans-zorla).");
             string raporKlasoru = Path.Combine(arsiv.Klasor, "test-kosulari");
             Directory.CreateDirectory(raporKlasoru);
             string raporYolu = Path.Combine(raporKlasoru, $"{DateTimeOffset.Now:yyyyMMdd-HHmmss}-{(saglayici is null ? "kuru" : saglayici.Kod)}.txt");
@@ -124,10 +136,23 @@ internal static class TestSetiKomutu
     }
 
     /// Önbellekteki yorum (ve kontrol) ile ücretsiz yükleme yapıp arşive kayıt ekler. Önbellekte yorum yoksa çağrı yapılmaz.
-    private static async Task<int> EkleAsync(AkilliArsiv arsiv, string yol)
+    private static async Task<int> EkleAsync(AkilliArsiv arsiv, string yol, string? yorumDosyasi, string? kontrolDosyasi)
     {
         var onbellek = new YorumOnbellegi();
         var h = await AkilliIceAktarmaServisi.HazirlaAsync(yol, onbellek);
+        if (yorumDosyasi is not null)
+        {
+            // Kayıtlı yorum (ve varsa kontrol cevabı) dosyadan; önbelleğe yazılmaz.
+            string? kontrol = kontrolDosyasi is null ? null : await File.ReadAllTextAsync(kontrolDosyasi);
+            var d = await AkilliIceAktarmaServisi.CalistirAsync(h, new AkilliIceAktarmaSecenekleri
+            {
+                KayitliYorum = await File.ReadAllTextAsync(yorumDosyasi), KayitliKontrol = kontrol, KontrolYap = kontrol is not null, OnbellegiKullan = false, Arsiv = arsiv,
+            });
+            if (d.ArsivKlasoru is null) { Console.Error.WriteLine("Arşive yazılamadı."); return 2; }
+            Console.WriteLine($"Eklendi: {d.ArsivKlasoru}");
+            foreach (var b in d.Olcutler?.Binalar ?? []) Console.WriteLine("  " + AkilliOlcum.Satir(b));
+            return 0;
+        }
         if (h.OnbellekYorumu is null)
         {
             Console.Error.WriteLine("Bu çizim için önbellekte yorum yok. Önce uygulamada yükleyin ya da --kontrol … --onbellege-yaz kullanın.");

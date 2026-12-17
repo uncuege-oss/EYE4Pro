@@ -228,6 +228,10 @@ public static class CizimYorumuMotoru
         {
             var bulunan = DuvarBoslugundanOdalar(ctx, Bende, duvarKatmanlari, mahaller);
             odalar.AddRange(bulunan.Select(x => new OdaTaslagi(x)).Where(o => o.AlanM2 is >= MinOdaM2 and <= MaksOdaM2));
+            int cerceve = CerceveHucreleriniAt(odalar, mahaller.Select(m => ctx.M(m.Konum)).ToList());
+            if (cerceve > 0) rapor.Notlar.Add($"{cerceve} duvar boşluğu hücresi pafta çerçevesi ya da antet olarak ayıklandı.");
+            int govde = DuvarGovdeleriniAt(odalar);
+            if (govde > 0) rapor.Notlar.Add($"{govde} ince duvar boşluğu hücresi duvar gövdesi olarak ayıklandı.");
             if (odalar.Count > 0)
             {
                 rapor.OdaYontemi = "duvar_boslugu";
@@ -274,6 +278,17 @@ public static class CizimYorumuMotoru
             if (rapor.TamamlananOda > 0)
                 rapor.Notlar.Add($"Oda katmanında poligonu olmayan {rapor.TamamlananOda} mahal duvar boşluğundan tamamlandı (yazılı alanla uyumlu hücreler); kontrol edin.");
         }
+        if (y.AdKaynagi.Bloklar.Count == 0 && rapor.OdaYontemi == "poligon")
+        {
+            // Metin etiketleri: oda sınırları poligondan geldiyse odaların kapladığı alanın 2 m dışındaki yazılar (mahal listesi
+            // tablosu, aynı paftadaki başka bir çizim) etiket sayılmaz. Duvar boşluğunda süzülmez: orada dışarıda kalan etiket
+            // çoğunlukla gerçekten eksik bir odadır ve kontrol listesinde görünmelidir.
+            double x0 = odalar.Min(o => o.Poligon.Min(q => q.X)) - 2, x1 = odalar.Max(o => o.Poligon.Max(q => q.X)) + 2;
+            double y0 = odalar.Min(o => o.Poligon.Min(q => q.Y)) - 2, y1 = odalar.Max(o => o.Poligon.Max(q => q.Y)) + 2;
+            int disarida = dusmeyen.RemoveAll(m => ctx.M(m.Konum) is var q && (q.X < x0 || q.X > x1 || q.Y < y0 || q.Y > y1));
+            rapor.MahalEtiketi -= disarida;
+            if (disarida > 0) rapor.Tani.Add($"{disarida} metin etiketi odaların dışında kaldığı için sayılmadı.");
+        }
         foreach (var m in dusmeyen)
         {
             rapor.YerlesmeyenMahalEtiketi++;
@@ -309,7 +324,7 @@ public static class CizimYorumuMotoru
                     if (alanOrnekleri.Count < 5) alanOrnekleri.Add($"{ana.Etiket}: yazılı {yazili:0.##} m², poligon {oda.AlanM2:0.##} m²");
                 }
             }
-            else if (metinKatmanlari.Count > 0 && MetindenAd(ctx, oda, metinKatmanlari) is { } metin)
+            else if (metinKatmanlari.Count > 0 && (y.AdKaynagi.Bloklar.Count > 0 || mahaller.Count == 0) && MetindenAd(ctx, oda, metinKatmanlari) is { } metin)
             {
                 bo.Ad = metin;
                 rapor.MetinAdliOda++;
@@ -392,6 +407,33 @@ public static class CizimYorumuMotoru
     }
 
     /// Başka bir odanın içinde kalan küçük poligonlar (ör. alan toplamı çizgisi) çıkarılır; örtüşen oda M08'de çift bölme üretir.
+    /// <summary>
+    /// m50 Faz 7: duvar boşluğu taraması pafta çerçevesini ve antet bölmelerini de kapalı hücre olarak bulur
+    /// (berecik: 1.266 m²'lik çerçeve hücresi binanın bütün odalarını "içinde kalan" diye sildiriyordu).
+    /// İçinde mahal etiketli en az iki başka hücrenin merkezi olan hücre kap sayılır ve atılır (oda içindeki tefriş
+    /// hücrelerinde mahal etiketi olmaz, bu yüzden gerçek oda kap sayılmaz); kabın sınırına en az iki köşesiyle
+    /// oturan hücreler (antet bölmeleri, çerçeve şeritleri) de atılır. İçerideki gerçek odalar kalır.
+    /// </summary>
+    private static int CerceveHucreleriniAt(List<OdaTaslagi> odalar, List<Point2D> etiketler)
+    {
+        bool Etiketli(OdaTaslagi o) => etiketler.Any(e => PoligonYardimci.IsPointInside(e, o.Poligon));
+        var kaplar = odalar.Where(b => odalar.Count(k => !ReferenceEquals(k, b) && k.AlanM2 < b.AlanM2 && Etiketli(k) &&
+                                                         PoligonYardimci.IsPointInside(PoligonYardimci.Centroid(k.Poligon), b.Poligon)) >= 2).ToList();
+        if (kaplar.Count == 0) return 0;
+        var atilan = kaplar.ToHashSet();
+        foreach (var o in odalar.Where(o => !atilan.Contains(o)).ToList())
+            if (kaplar.Any(k => o.Poligon.Count(q => KenardaMi(q, k.Poligon)) >= 2))
+                atilan.Add(o);
+        odalar.RemoveAll(atilan.Contains);
+        return atilan.Count;
+    }
+
+    /// m50 Faz 7: iki duvar çizgisi arasındaki ince hücre (duvar gövdesi) oda değildir. Ortalama kalınlık 2·alan/çevre;
+    /// 0,3 m altı duvar sayılır (en dar koridor bile ≈0,8 m verir).
+    private static int DuvarGovdeleriniAt(List<OdaTaslagi> odalar) =>
+        odalar.RemoveAll(o => 2 * o.AlanM2 / Math.Max(1e-9, Enumerable.Range(0, o.Poligon.Count)
+            .Sum(i => Uzaklik(o.Poligon[i], o.Poligon[(i + 1) % o.Poligon.Count]))) < 0.3);
+
     private static int OdalariAyikla(List<OdaTaslagi> odalar)
     {
         var cikan = new HashSet<OdaTaslagi>();
@@ -416,23 +458,75 @@ public static class CizimYorumuMotoru
         return false;
     }
 
+    /// <summary>
+    /// Duvar katmanlarından oda hücreleri. m50 Faz 7: eski yerel hattın taraması (<c>OdalariBosluklardanYenidenTara</c>)
+    /// yaydan kapı bulunca boşluk kapatmayı 0,20 m'ye indirir; yaysız geçitler ve 0,9–1,2 m'lik kapılar açık kalır, odalar
+    /// birleşir ya da hiç kapanmaz. Tek bir büyük eşik de (0,60 m) 1,2 m'den dar alanları (WC kabini, dar koridor) yok eder.
+    /// Akıllı hat aynı servisi iki ölçekte çağırır ve seçimi mahal etiketleriyle yapar (<see cref="EtiketleSec"/>).
+    /// Yaylardan bulunan kapılar iki ölçekte de sanal duvardır. Eski hat değişmez.
+    /// </summary>
     private static List<List<Point2D>> DuvarBoslugundanOdalar(Baglam ctx, Func<P, bool> bende, HashSet<string> duvarKatmanlari,
         List<Mahal> mahaller)
     {
-        var kat = new BinaKat { KatYuksekligiM = 3.0, KaynakKatmanlari = duvarKatmanlari.ToList() };
+        // Açıklık (cam, kapı) katmanları da sınırdır: cephe ve iç bölmelerdeki doğrama çizgileri yoksa oda duvar boşluğundan
+        // kapanmaz (Beylerbeyi 1. kat: CAM eklenince 7 → 14 oda, alanlar yazılı alanın %90–105'i).
+        var sinirKatmanlari = duvarKatmanlari.Concat(ctx.Yorum.Aciklik.YayKatmanlari).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var segmentler = new List<(Point2D A, Point2D B)>();
         foreach (var (ad, sayac) in ctx.T.Katmanlar)
         {
-            if (!duvarKatmanlari.Contains(ad)) continue;
+            if (!sinirKatmanlari.Contains(ad)) continue;
             foreach (var (a, b) in sayac.Segmentler)
-                if (bende(new P((a.X + b.X) / 2, (a.Y + b.Y) / 2))) kat.HamTespitSegmentler.Add((ctx.M(a), ctx.M(b)));
+                if (bende(new P((a.X + b.X) / 2, (a.Y + b.Y) / 2))) segmentler.Add((ctx.M(a), ctx.M(b)));
         }
-        if (kat.HamTespitSegmentler.Count == 0) return [];
-        kat.HamSegmentler = kat.HamTespitSegmentler.ToList();
-        kat.HamMetinler = mahaller.Select(m => (ctx.M(m.Konum), m.Ad)).ToList();
-        kat.DxfArclar = ctx.T.Yaylar.Where(a => bende(a.Merkez))
-            .Select(a => new BinaDxfArc { Merkez = ctx.M(a.Merkez), R = a.R * ctx.S, BasAciDeg = a.Bas, BitAciDeg = a.Bit }).ToList();
-        DxfKatPlaniParser.OdalariBosluklardanYenidenTara(kat);
-        return kat.Odalar.Select(o => Temizle(o.Poligon.ToList())).Where(o => o.Count >= 3).ToList();
+        if (segmentler.Count == 0) return [];
+        var yaylar = ctx.T.Yaylar.Where(a => bende(a.Merkez)).Select(a => (ctx.M(a.Merkez), a.R * ctx.S, a.Bas, a.Bit)).ToList();
+        var sanal = AciklikTespitServisi.Bul(segmentler, yaylar, Array.Empty<BinaAciklik>())
+            .Where(a => !a.IptalEdildi).Select(a => (a.Bas, a.Bit)).ToList();
+        List<List<Point2D>> Tara(double kapatma) =>
+            BosluktanOdaTespitServisi.OdalariBul(segmentler, new BosluktanOdaTespitServisi.Ayarlar { KapiKapatmaM = kapatma }, sanal)
+                .Select(o => Temizle(o)).Where(o => o.Count >= 3).ToList();
+        var ince = Tara(InceKapatmaM);
+        if (mahaller.Count == 0) return ince;
+        return EtiketleSec(ince, Tara(KabaKapatmaM), mahaller.Select(m => (ctx.M(m.Konum), m.YaziliAlanM2)).ToList());
+    }
+
+    /// Duvar boşluğu taramasında kapatılan boşluğun yarısı (m): ince ölçek eski hatla aynı, kaba ölçek 1,2 m'ye kadar kapatır.
+    internal const double InceKapatmaM = 0.20, KabaKapatmaM = 0.60;
+
+    /// <summary>
+    /// İki ölçekli taramadan etiketle seçim. Her etiket için: ince hücresinde başka etiket yoksa ince hücre (yazılı alan
+    /// biliniyor ve tek etiketli kaba hücre ona daha yakınsa kaba hücre); değilse (ince hücre birden çok mahali birleştiriyor
+    /// ya da etiket hiçbir ince hücrede değil) yalnız bu etiketi taşıyan kaba hücre.
+    /// Kaba hücreyle bölünen birleşik ince hücre atılır; etiketsiz ince hücreler, seçilen bir kaba hücrenin içinde değilse kalır.
+    /// </summary>
+    private static List<List<Point2D>> EtiketleSec(List<List<Point2D>> ince, List<List<Point2D>> kaba, List<(Point2D Konum, double? Yazili)> mahaller)
+    {
+        var etiketler = mahaller.Select(m => m.Konum).ToList();
+        List<Point2D>? Hucre(List<List<Point2D>> hucreler, Point2D q) =>
+            hucreler.Where(h => PoligonYardimci.IsPointInside(q, h)).MinBy(h => Math.Abs(PoligonYardimci.Alan(h)));
+        int EtiketSayisi(List<Point2D> h) => etiketler.Count(e => PoligonYardimci.IsPointInside(e, h));
+        double Uzaklik(List<Point2D> h, double yazili) => Math.Abs(Math.Log(Math.Max(1e-6, Math.Abs(PoligonYardimci.Alan(h))) / yazili));
+
+        var secilenKaba = new List<List<Point2D>>();
+        var bolunenInce = new HashSet<List<Point2D>>(ReferenceEqualityComparer.Instance);
+        foreach (var (e, yazili) in mahaller)
+        {
+            var i = Hucre(ince, e);
+            var k = Hucre(kaba, e);
+            if (k is null || EtiketSayisi(k) != 1) continue;
+            if (i is not null && EtiketSayisi(i) == 1 && (yazili is not { } y || Uzaklik(i, y) <= Uzaklik(k, y))) continue;
+            if (!secilenKaba.Contains(k)) secilenKaba.Add(k);
+            if (i is not null) bolunenInce.Add(i);
+        }
+        var sonuc = new List<List<Point2D>>(secilenKaba);
+        foreach (var i in ince)
+        {
+            if (bolunenInce.Contains(i)) continue;
+            var m = PoligonYardimci.Centroid(i);
+            if (secilenKaba.Any(k => PoligonYardimci.IsPointInside(m, k))) continue;
+            sonuc.Add(i);
+        }
+        return sonuc;
     }
 
     // ── Mahal adları ───────────────────────────────────────────────────────────
@@ -442,7 +536,11 @@ public static class CizimYorumuMotoru
         var bloklar = new Dictionary<string, YorumMahalBlogu>(StringComparer.OrdinalIgnoreCase);
         foreach (var b in ctx.Yorum.AdKaynagi.Bloklar) bloklar.TryAdd(b.Blok, b);
         var sonuc = new List<Mahal>();
-        if (bloklar.Count == 0) return sonuc;
+        if (bloklar.Count == 0)
+        {
+            var metinKatmanlari = ctx.Yorum.AdKaynagi.MetinKatmanlari.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return metinKatmanlari.Count == 0 ? sonuc : MetinMahalleri(ctx, bende, metinKatmanlari);
+        }
         foreach (var ins in ctx.T.Insertler)
         {
             if (!bloklar.TryGetValue(ins.Blok.Name, out var tanim) || !bende(ins.Konum)) continue;
@@ -451,6 +549,76 @@ public static class CizimYorumuMotoru
             double? alan = Attribute(ins, tanim.AlanEtiketi) is { } a && Sayi.Match(a) is { Success: true } m &&
                            double.TryParse(m.Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : null;
             sonuc.Add(new Mahal(ad, no, alan, ins.Konum, ins.Attributeler.Select(x => x.Konum).ToList()));
+        }
+        return sonuc;
+    }
+
+    private static readonly Regex KodMetni = new(@"^\p{L}{1,4}\s*[-.]?\s*\d+[\p{L}\d\-./]*\s*:?$", RegexOptions.Compiled);
+    private static readonly Regex UcHarf = new(@"\p{L}{3,}", RegexOptions.Compiled);
+    private static readonly Regex TemizAd = new(@"^[\p{Lu}][\p{Lu}\s.&'-]*$", RegexOptions.Compiled);
+    private static readonly Regex AlanMetni = new(@"(\d+(?:[.,]\d+)?)\s*m(?:²|2)(?![\p{L}\d])", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly string[] PaftaSozcukleri =
+        ["PLANI", "ÖLÇEK", "OLCEK", "PAFTA", "PROJE", "ÇİZEN", "CIZEN", "KESİT", "KESIT", "GÖRÜNÜŞ", "GORUNUS", "TARİH", "TARIH", "DANIŞMAN", "TASARIM", "KONTROL"];
+
+    /// <summary>
+    /// m50 Faz 7: ad kaynağı metin katmanı olan çizimlerde (mahal bloğu yok) mahal etiketlerini düz yazılardan kurar.
+    /// Ad gibi görünen yazılar (en az üç harflik sözcük; kod, ölçü, alan, pafta yazısı değil) arasında en baskın yazı
+    /// yüksekliği (sayı × yükseklik) mahal adı sayılır; tefriş notu ve antet çoğunlukla başka yükseklikte yazılır.
+    /// Alt alta yazılmış iki satır ("BAY TAZİYE" / "GİRİŞİ") birleştirilir; yakındaki "… m2" yazısı yazılı alan olur.
+    /// </summary>
+    private static List<Mahal> MetinMahalleri(Baglam ctx, Func<P, bool> bende, HashSet<string> katmanlar)
+    {
+        var tr = CultureInfo.GetCultureInfo("tr-TR");
+        var metinler = ctx.T.Metinler.Where(m => katmanlar.Contains(m.Katman) && m.Yukseklik > 0 && bende(m.Konum)).ToList();
+        bool AdGibi(string d)
+        {
+            d = d.Trim();
+            if (d.Length is < 2 or > 40 || !(UcHarf.IsMatch(d) || TemizAd.IsMatch(d)) || KodMetni.IsMatch(d) || OlcuMetni.IsMatch(d.ToUpperInvariant()) || AlanMetni.IsMatch(d) || d.Contains('/'))
+                return false;
+            if (d.Count(char.IsDigit) > d.Length * 0.25) return false;
+            string b = d.ToUpper(tr);
+            return !PaftaSozcukleri.Any(s => b.Contains(s, StringComparison.Ordinal));
+        }
+        // Yazı sınıfı "temiz" adlarla seçilir: büyük harf, rakamsız, parantezsiz, en çok dört sözcük (notlar çoğunlukla öyle değildir).
+        bool Temiz(string d) => TemizAd.IsMatch(d.Trim()) && d.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 4;
+        var adaylar = metinler.Where(m => AdGibi(m.Deger)).ToList();
+        var sinif = adaylar.GroupBy(m => Math.Round(m.Yukseklik, 1)).Where(g => g.Count(m => Temiz(m.Deger)) >= 3)
+            .OrderByDescending(g => g.Count(m => Temiz(m.Deger)) * g.Key).ThenByDescending(g => g.Key).FirstOrDefault();
+        if (sinif is null) return [];
+        double h = sinif.Key;
+        var secilen = adaylar.Where(m => Math.Abs(m.Yukseklik - h) <= h * 0.05)
+            .GroupBy(m => (m.Deger.Trim(), Math.Round(m.Konum.X / h), Math.Round(m.Konum.Y / h))).Select(g => g.First()) // üst üste kopyalar
+            .OrderByDescending(m => m.Konum.Y).ThenBy(m => m.Konum.X).ToList();
+        var alanlar = metinler.Select(m => (m.Konum, E: AlanMetni.Match(m.Deger))).Where(x => x.E.Success).ToList();
+        var kullanildi = new bool[secilen.Count];
+        var sonuc = new List<Mahal>();
+        for (int i = 0; i < secilen.Count; i++)
+        {
+            if (kullanildi[i]) continue;
+            kullanildi[i] = true;
+            var ilk = secilen[i];
+            string ad = ilk.Deger.Trim();
+            var noktalar = new List<P> { ilk.Konum };
+            var son = ilk;
+            for (int j = i + 1; j < secilen.Count; j++)
+            {
+                var m = secilen[j];
+                if (kullanildi[j]) continue;
+                double dy = son.Konum.Y - m.Konum.Y;
+                if (dy > 1.9 * h) break;
+                double genislik = Math.Max(son.Deger.Trim().Length, m.Deger.Trim().Length) * h * 0.6;
+                if (dy < 0.5 * h || Math.Abs(m.Konum.X - son.Konum.X) > Math.Max(genislik * 0.5, 2 * h)) continue;
+                kullanildi[j] = true;
+                ad += " " + m.Deger.Trim();
+                noktalar.Add(m.Konum);
+                son = m;
+            }
+            double? alan = null;
+            var yakin = alanlar.Select(a => (a.E, D: noktalar.Min(n => Math.Sqrt((a.Konum.X - n.X) * (a.Konum.X - n.X) + (a.Konum.Y - n.Y) * (a.Konum.Y - n.Y)))))
+                .Where(a => a.D <= 5 * h).OrderBy(a => a.D).FirstOrDefault();
+            if (yakin.E is { } e && double.TryParse(e.Groups[1].Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v is > 0.5 and < 20000)
+                alan = v;
+            sonuc.Add(new Mahal(ad, "", alan, ilk.Konum, noktalar.Skip(1).ToList()));
         }
         return sonuc;
     }

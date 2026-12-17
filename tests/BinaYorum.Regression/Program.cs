@@ -540,6 +540,132 @@ Console.WriteLine("Strateji motoru (sentetik DXF, cm)");
     finally { try { Directory.Delete(gecici, true); } catch (IOException) { } }
 }
 
+// ── Faz 7: metin katmanından mahal adı ve duvar boşluğunda çerçeve/antet hücreleri (sentetik, cm) ──
+Console.WriteLine("Metin katmanı mahal okuyucusu ve çerçeve hücreleri (Faz 7)");
+{
+    netDxf.Entities.Polyline2D Kutu(double x0, double y0, double x1, double y1, string katman) =>
+        new(new netDxf.Vector2[] { new(x0, y0), new(x1, y0), new(x1, y1), new(x0, y1) }, true) { Layer = new netDxf.Tables.Layer(katman) };
+    netDxf.Entities.Text Yazi(string s, double x, double y, double h) => new(s, new netDxf.Vector2(x, y), h) { Layer = new netDxf.Tables.Layer("YAZI") };
+    CizimYorumu MetinYorumu(string strateji, string[] odaKatmanlari) => new()
+    {
+        Birim = new("cm", "yuksek", ""),
+        Paftalar = [new("C1", "kat_plani", "Zemin Kat", 0, 0.0, "", null, "yuksek", "")],
+        OdaKaynagi = new(strateji, [.. odaKatmanlari], ["DUVAR"], "orta", ""),
+        AdKaynagi = new("metin_katmani", [], ["YAZI"], "orta", ""),
+        Aciklik = new([], [], [], "dusuk", ""),
+        Kotlar = new("yok", "", "", [], ""),
+        Yoksay = new([], []),
+        Notlar = [],
+    };
+
+    // 1) Kapalı poligon + metin adları. Ad yazıları 20 cm; notlar 10 cm; kodlar ve alanlar 15 cm.
+    var dxf = new netDxf.DxfDocument();
+    dxf.Entities.Add(Kutu(0, 0, 3000, 2000, "PAFTA"));
+    dxf.Entities.Add(Kutu(100, 100, 600, 500, "ODA"));     // 20 m²
+    dxf.Entities.Add(Kutu(620, 100, 1020, 500, "ODA"));    // 16 m²
+    dxf.Entities.Add(Kutu(100, 520, 600, 900, "DUVAR"));   // poligonsuz mahal, 19 m²
+    foreach (var t in new[]
+             {
+                 Yazi("OFİS", 330, 320, 20), Yazi("ALAN: 20,00 m2", 300, 290, 15),
+                 Yazi("ARŞİV", 790, 330, 20), Yazi("ODASI", 795, 302, 20),
+                 Yazi("DEPO", 330, 720, 20), Yazi("19,00 m2", 330, 690, 15),
+                 Yazi("SERAMİK KAPLAMA", 150, 150, 10), Yazi("SERAMİK KAPLAMA", 700, 150, 10), Yazi("SERAMİK KAPLAMA", 150, 600, 10),
+                 Yazi("DVR 01", 560, 450, 15), Yazi("K3 90/220", 900, 450, 10),
+                 Yazi("LOBİ", 2500, 1500, 20), // mahal listesi tablosu gibi, binanın dışında
+             })
+        dxf.Entities.Add(t);
+    var s1 = CizimYorumuMotoru.Uygula(dxf, MetinYorumu("kapali_poligon_katmani", ["ODA"]));
+    var k1 = s1.Binalar.Single().Geometri.Katlar.Single();
+    var r1 = s1.Binalar.Single().Katlar.Single();
+    string Odalar1() => string.Join(", ", k1.Odalar.Select(o => $"{o.Ad} {o.AlanM2:0.#}"));
+    Kontrol(k1.Odalar.Any(o => o.Ad == "OFİS" && Math.Abs(o.AlanM2 - 20) < 0.01) && k1.Odalar.Any(o => o.Ad == "ARŞİV ODASI"),
+        $"Metin katmanından ad; alt alta iki satır birleşir ({Odalar1()})");
+    Kontrol(r1.MahalEtiketleri.Any(e => e.Etiket == "OFİS" && e.YaziliAlanM2 == 20),
+        "Adın yakınındaki 'ALAN: 20,00 m2' yazılı alan olur");
+    Kontrol(r1.TamamlananOda == 1 && k1.Odalar.Any(o => o.Ad == "DEPO" && Math.Abs(o.AlanM2 - 19) < 0.5),
+        $"Poligonu olmayan metin mahali yazılı alanla duvar boşluğundan tamamlanır (tamamlanan {r1.TamamlananOda})");
+    Kontrol(!k1.Odalar.Any(o => o.Ad.Contains("SERAMİK") || o.Ad.Contains("DVR") || o.Ad.Contains("K3") || o.Ad == "LOBİ"),
+        "Not, kod ve tablo yazıları oda adı olmaz");
+    Kontrol(r1.MahalEtiketi == 3 && r1.YerlesmeyenMahalEtiketi == 0,
+        $"Odaların dışındaki yazı (LOBİ) etiket sayılmaz: etiket {r1.MahalEtiketi}, düşmeyen {r1.YerlesmeyenMahalEtiketi}");
+
+    // 2) Duvar boşluğu: pafta çerçevesi ve antet bölmeleri de duvar katmanında; yalnız binanın odaları kalmalı.
+    var dxf2 = new netDxf.DxfDocument();
+    dxf2.Entities.Add(Kutu(0, 0, 3000, 2000, "PAFTA"));
+    dxf2.Entities.Add(Kutu(20, 20, 2980, 1980, "DUVAR"));      // duvar katmanında iç pafta çerçevesi
+    dxf2.Entities.Add(Kutu(2500, 20, 2980, 300, "DUVAR"));     // antet bölmeleri
+    dxf2.Entities.Add(Kutu(2500, 300, 2980, 600, "DUVAR"));
+    dxf2.Entities.Add(Kutu(500, 500, 1000, 900, "DUVAR"));     // 20 m²
+    dxf2.Entities.Add(Kutu(1020, 500, 1420, 900, "DUVAR"));    // 16 m²
+    foreach (var t in new[] { Yazi("OFİS", 700, 700, 20), Yazi("ALAN: 20,00 m2", 680, 670, 15), Yazi("ARŞİV", 1150, 700, 20), Yazi("MUTFAK", 2000, 1200, 20),
+                              Yazi("PROJE ADI", 2600, 150, 20), Yazi("ÇİZEN", 2600, 450, 10) })
+        dxf2.Entities.Add(t);
+    var s2 = CizimYorumuMotoru.Uygula(dxf2, MetinYorumu("duvar_boslugu", []));
+    var k2 = s2.Binalar.Single().Geometri.Katlar.Single();
+    string Odalar2() => string.Join(", ", k2.Odalar.Select(o => $"{o.Ad} {o.AlanM2:0.#}"));
+    Kontrol(k2.Odalar.Any(o => o.Ad == "OFİS" && Math.Abs(o.AlanM2 - 20) < 0.5) && k2.Odalar.Any(o => o.Ad == "ARŞİV") &&
+            k2.Odalar.All(o => o.AlanM2 < 100),
+        $"Duvar boşluğu: çerçeve ve antet hücreleri ayıklanır, içerideki odalar kalır ({Odalar2()})");
+}
+
+// ── Faz 7: kapı boşluğu kapatma (iki ölçekli, etiket tohumlu) ve açıklık katmanının sınır sayılması ──
+Console.WriteLine("Kapı boşluğu kapatma (Faz 7)");
+{
+    netDxf.Entities.Polyline2D Kutu(double x0, double y0, double x1, double y1, string katman) =>
+        new(new netDxf.Vector2[] { new(x0, y0), new(x1, y0), new(x1, y1), new(x0, y1) }, true) { Layer = new netDxf.Tables.Layer(katman) };
+    netDxf.Entities.Line Cizgi(double x0, double y0, double x1, double y1, string katman) =>
+        new(new netDxf.Vector2(x0, y0), new netDxf.Vector2(x1, y1)) { Layer = new netDxf.Tables.Layer(katman) };
+    netDxf.Entities.Text Yazi(string s, double x, double y, double h) => new(s, new netDxf.Vector2(x, y), h) { Layer = new netDxf.Tables.Layer("YAZI") };
+    CizimYorumu BoslukYorumu(params string[] yayKatmanlari) => new()
+    {
+        Birim = new("cm", "yuksek", ""),
+        Paftalar = [new("C1", "kat_plani", "Zemin Kat", 0, 0.0, "", null, "yuksek", "")],
+        OdaKaynagi = new("duvar_boslugu", [], ["DUVAR"], "orta", ""),
+        AdKaynagi = new("metin_katmani", [], ["YAZI"], "orta", ""),
+        Aciklik = new([], [.. yayKatmanlari], [], "dusuk", ""),
+        Kotlar = new("yok", "", "", [], ""),
+        Yoksay = new([], []),
+        Notlar = [],
+    };
+    var dxf = new netDxf.DxfDocument();
+    dxf.Entities.Add(Kutu(0, 0, 3000, 2000, "PAFTA"));
+    // 10 × 6 m dış duvar; x = 1000'deki ara duvarda yaysız 1 m geçit (y 750–850). Üst cephe y = 1100'de yalnız CAM çizgisi.
+    dxf.Entities.Add(Cizgi(500, 500, 1500, 500, "DUVAR"));
+    dxf.Entities.Add(Cizgi(500, 500, 500, 1100, "DUVAR"));
+    dxf.Entities.Add(Cizgi(1500, 500, 1500, 1100, "DUVAR"));
+    dxf.Entities.Add(Cizgi(500, 1100, 1500, 1100, "CAM"));
+    dxf.Entities.Add(Cizgi(1000, 500, 1000, 750, "DUVAR"));
+    dxf.Entities.Add(Cizgi(1000, 850, 1000, 1100, "DUVAR"));
+    dxf.Entities.Add(Kutu(1410, 500, 1500, 750, "DUVAR"));   // 0,9 × 2,5 m WC kabini (taramanın en küçük odası 2 m²)
+    dxf.Entities.Add(Kutu(2000, 200, 2500, 600, "NOT"));      // birim kanıtı: 20 m² kutu ve alan yazısı (binanın dışında)
+    dxf.Entities.Add(Yazi("ALAN: 20,00 m2", 2200, 400, 15));
+    foreach (var t in new[] { Yazi("OFİS", 700, 800, 20), Yazi("ARŞİV", 1200, 900, 20), Yazi("WC", 1440, 560, 20), Yazi("ALAN: 30,00 m2", 680, 770, 15) })
+        dxf.Entities.Add(t);
+    var acik = CizimYorumuMotoru.Uygula(dxf, BoslukYorumu());
+    Kontrol(acik.Binalar.SelectMany(b => b.Geometri.Katlar).Count() == 1 && acik.Binalar.SelectMany(b => b.Geometri.Katlar).SelectMany(k => k.Odalar).All(o => o.Ad != "OFİS"),
+        "Cephe yalnız açıklık (CAM) katmanındaysa ve bu katman verilmezse oda kapanmaz");
+    var kapali = CizimYorumuMotoru.Uygula(dxf, BoslukYorumu("CAM"));
+    var k3 = kapali.Binalar.Single().Geometri.Katlar.Single();
+    string Odalar3() => string.Join(", ", k3.Odalar.Select(o => $"{o.Ad} {o.AlanM2:0.#}"));
+    var ofis = k3.Odalar.FirstOrDefault(o => o.Ad == "OFİS");
+    var arsiv = k3.Odalar.FirstOrDefault(o => o.Ad == "ARŞİV");
+    Kontrol(ofis is not null && arsiv is not null && Math.Abs(ofis.AlanM2 - 30) < 1.5 && arsiv.AlanM2 is > 25 and < 30.5,
+        $"Açıklık katmanı sınırdır; yaysız 1 m geçit kapanır ve iki oda ayrılır ({Odalar3()})");
+    Kontrol(k3.Odalar.Any(o => o.Ad == "WC" && Math.Abs(o.AlanM2 - 2.25) < 0.4),
+        "0,9 m genişliğindeki WC kabini kaba kapatmada kaybolmaz (ince ölçek)");
+
+    // Ölçüt karşılaştırması: yeni bulunan oda tarafsız, ortak odanın alanının bozulması kötüleşme.
+    var once = new AkilliOlcutler { Binalar = [new AkilliBinaOlcutu { Bina = "B", OdaAlanSapmalari = new() { ["K|A"] = 0.02, ["K|B"] = 0.30 } }] };
+    var yeniOda = new AkilliOlcutler { Binalar = [new AkilliBinaOlcutu { Bina = "B", OdaAlanSapmalari = new() { ["K|A"] = 0.02, ["K|B"] = 0.30, ["K|C"] = 0.40 } }] };
+    var bozuk = new AkilliOlcutler { Binalar = [new AkilliBinaOlcutu { Bina = "B", OdaAlanSapmalari = new() { ["K|A"] = 0.25, ["K|B"] = 0.10 } }] };
+    var f1 = AkilliOlcum.Karsilastir(once, yeniOda);
+    var f2 = AkilliOlcum.Karsilastir(once, bozuk);
+    Kontrol(f1.Count == 1 && !f1[0].Kotulesti && f1[0].Olcut.StartsWith("yeni"),
+        "Yeni bulunan ve alanı sapan oda kötüleşme sayılmaz, ayrıca raporlanır");
+    Kontrol(f2.Any(f => f.Kotulesti && f.Olcut.StartsWith("alanı bozulan") && f.Yeni.Contains("K|A")) && f2.Any(f => f.Iyilesti && f.Yeni.Contains("K|B")),
+        "Ortak odada alanın bozulması kötüleşme, düzelmesi iyileşme; oda adları raporda");
+}
+
 Console.WriteLine();
 Console.WriteLine($"BinaYorum regresyonu: {gecen}/{gecen + kalan} geçti");
 return kalan == 0 ? 0 : 1;

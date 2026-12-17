@@ -36,7 +36,8 @@ public static partial class CizimOzetiServisi
         public int SegSon { get; init; } = -1;
     }
 
-    internal sealed record HamMetin(string Katman, P Konum, string Deger, string? Blok);
+    /// Yukseklik: yazı yüksekliği (ham birim; bilinmiyorsa 0). Metin katmanı mahal okuyucusu yazı sınıfını bununla ayırır.
+    internal sealed record HamMetin(string Katman, P Konum, string Deger, string? Blok, double Yukseklik = 0);
 
     internal sealed record HamAttribute(string Etiket, string Deger, P Konum);
 
@@ -104,7 +105,7 @@ public static partial class CizimOzetiServisi
             k.Metin++;
             if (k.Ornekler.Count < 12 && !k.Ornekler.Contains(deger)) k.Ornekler.Add(Kisalt(deger, 40));
             var p = new P(konum.X, konum.Y);
-            Metinler.Add(new HamMetin(katman, p, deger, blok)); Sinir(p);
+            Metinler.Add(new HamMetin(katman, p, deger, blok, yukseklik > 0 && double.IsFinite(yukseklik) ? yukseklik : 0)); Sinir(p);
         }
 
         public void Gez(IEnumerable<EntityObject> nesneler, string? miras, string? disBlok, int ebeveyn, int derinlik,

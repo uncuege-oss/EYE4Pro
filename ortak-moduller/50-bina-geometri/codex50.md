@@ -733,3 +733,33 @@ Plan §6, §17. Ücretli çağrı yapılmadı.
     - `AkilliDuzeltmeyiArsivle`: `KaydetYola` başarılı olunca çağrılır.
     - Kontrol listesi satırlarında "Bakıldı" kutusu (`KontrolSatiri`, `BakildiIsaretle`).
 - **Test:** `BinaYorum.Regression` 84/84 (12 yeni). Ayrıntı plan §17.
+
+## 25. Akıllı içe aktarma Faz 7 ilk turu: metin katmanından mahal — 2026-12-17
+
+Plan §18. Kullanıcı onaylı iki ChatGPT YORUM çağrısı ($0,206): berecik ve Beylerbeyi sosyal merkez.
+
+- **Core:**
+  - `CizimOzetiServisi.Toplama.cs`: `HamMetin.Yukseklik` (varsayılan 0; özet çıktısı değişmedi).
+  - `CizimYorumuMotoru.cs`:
+    - `MetinMahalleri`: yazı sınıfı seçimi, kod/ölçü/alan/pafta yazısı eleme, iki satır birleştirme, yakındaki alan yazısı.
+    - `MahalleriOku`: blok yoksa metin katmanlarından okur.
+    - `CerceveHucreleriniAt` ve `DuvarGovdeleriniAt`: duvar boşluğu yolunda.
+    - Metin mahali varsa "en yakın yazı" yedek adı verilmez.
+    - Poligon katında odaların dışındaki metin etiketleri sayılmaz.
+- **ImportPreview:** `--test-seti --ekle … --yorum-dosyasi x.json [--duzeltme-dosyasi k.json]`.
+- **Test:** `BinaYorum.Regression` 90/90 (6 yeni). Test seti (uygulama arşivi): Yeşilova, berecik, Beylerbeyi; kuru koşu kötüleşme yok, referanslar yazıldı.
+
+## 26. Akıllı içe aktarma Faz 7 ikinci turu: kapı boşluğu kapatma — 2026-12-17
+
+Plan §19. Ücretli çağrı yok.
+
+- **Core:**
+  - `CizimYorumuMotoru.DuvarBoslugundanOdalar`: `BosluktanOdaTespitServisi.OdalariBul`'u doğrudan iki ölçekte çağırır (`InceKapatmaM` 0,20, `KabaKapatmaM` 0,60); sanal kapı duvarları `AciklikTespitServisi.Bul`'dan; sınır katmanları = duvar katmanları + açıklık yay katmanları.
+  - `EtiketleSec`: etiket tohumlu seçim, yazılı alanla karar.
+  - Eski hat (`DxfKatPlaniParser.OdalariBosluklardanYenidenTara`) değişmedi.
+  - `AkilliOlcutler`:
+    - `AkilliBinaOlcutu.OdaAlanSapmalari` eklendi.
+    - `Karsilastir` alan doğruluğunu ortak odalarda karşılaştırır: bozulan, düzelen, kaybolan, yeni; raporda oda adlarıyla.
+    - Oda başı sapma yoksa eski karşılaştırma kullanılır.
+- **ImportPreview:** `--test-seti --kos --referans-guncelle --referans-zorla` (kullanıcı kabulüyle kötüleşen kaydın referansını da yeniler).
+- **Test:** `BinaYorum.Regression` 95/95 (5 yeni). Test seti: 2 kayıtta kötüleşme bildirimi (B01 bölünmesi, B20); kullanıcı kabul etti (2026-12-17), referanslar yeni motordan yazıldı.

@@ -30,6 +30,9 @@ public sealed record AkilliBinaOlcutu
     public int EslesenDogramaEtiketi { get; init; }
     public int M08Aciklik { get; init; }
     public int M08Eslesmeyen { get; init; }
+    /// Faz 7: oda başına yazılı alandan bağıl sapma; anahtar "kat|etiket#sıra". Karşılaştırma ortak odalarda yapılır
+    /// (yeni bulunan oda, var olan odanın bozulması sayılmaz). Eski kayıtlarda boştur.
+    public Dictionary<string, double> OdaAlanSapmalari { get; init; } = [];
 
     public double AdliOran => Oda == 0 ? 0 : (double)AdliOda / Oda;
     public double DogramaOrani => DogramaEtiketi == 0 ? 0 : (double)EslesenDogramaEtiketi / DogramaEtiketi;
@@ -58,6 +61,7 @@ public static class AkilliOlcum
         var geo = bina.Geometri;
         int adli = 0, dusmeyen = 0, etiket = 0, sapan = 0, kapi = 0, pencere = 0, dograma = 0, eslesen = 0;
         var hatalar = new List<double>();
+        var sapmalar = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < geo.Katlar.Count; i++)
         {
             var kat = geo.Katlar[i];
@@ -77,6 +81,9 @@ public static class AkilliOlcum
                     double h = Math.Abs(oda.AlanM2 - y) / y;
                     hatalar.Add(h);
                     if (h > 0.15) sapan++;
+                    string anahtar = $"{kat.Ad}|{oda.Ad.Trim()}";
+                    for (int n = 2; sapmalar.ContainsKey(anahtar); n++) anahtar = $"{kat.Ad}|{oda.Ad.Trim()}#{n}";
+                    sapmalar[anahtar] = Math.Round(h, 4);
                 }
             }
             kapi += kat.Acikliklar.Count(a => Asil(a) && a.Tip == BinaAciklikTipi.Kapi);
@@ -94,6 +101,7 @@ public static class AkilliOlcum
             AlanOlculenOda = hatalar.Count, AlanHatasiMedyanYuzde = hatalar.Count == 0 ? 0 : Math.Round(Medyan(hatalar) * 100, 1), AlanSapanOda = sapan,
             Kapi = kapi, Pencere = pencere, DogramaEtiketi = dograma, EslesenDogramaEtiketi = eslesen,
             M08Aciklik = m08.AtananAciklik + m08.EslesmeyenAciklik, M08Eslesmeyen = m08.EslesmeyenAciklik,
+            OdaAlanSapmalari = sapmalar,
         };
     }
 
@@ -114,7 +122,8 @@ public static class AkilliOlcum
 
     /// <summary>
     /// İki koşunun ölçütlerini yapı yapı karşılaştırır. Kötüleşme: daha az kat, adlı oda ya da eşleşen doğrama etiketi;
-    /// daha çok düşmeyen etiket, M08 eşleşmeyen açıklık ya da yazılı alandan sapan oda; alan hatası medyanında 1 puandan fazla artış.
+    /// daha çok düşmeyen etiket ya da M08 eşleşmeyen açıklık; ortak odalarda alanın bozulması ya da ölçülü odanın kaybolması
+    /// (oda başı sapma yoksa: sapan oda sayısı ve alan hatası medyanında 1 puandan fazla artış).
     /// Yapı adı ile eşleşir; bir yapının kaybolması da kötüleşmedir.
     /// </summary>
     public static List<OlcutFarki> Karsilastir(AkilliOlcutler onceki, AkilliOlcutler yeni)
@@ -136,11 +145,33 @@ public static class AkilliOlcum
             if (o.Oda != y.Oda) sonuc.Add(new(ad, "oda", o.Oda.ToString(c), y.Oda.ToString(c), false, false));
             Sayi("adlı oda", o.AdliOda, y.AdliOda, true);
             Sayi("düşmeyen etiket", o.DusmeyenEtiket, y.DusmeyenEtiket, false);
-            Sayi("alanı sapan oda", o.AlanSapanOda, y.AlanSapanOda, false);
-            if (Math.Abs(o.AlanHatasiMedyanYuzde - y.AlanHatasiMedyanYuzde) >= 0.1)
+            if (o.OdaAlanSapmalari.Count > 0 && y.OdaAlanSapmalari.Count > 0)
             {
-                double d = y.AlanHatasiMedyanYuzde - o.AlanHatasiMedyanYuzde;
-                sonuc.Add(new(ad, "alan hatası medyanı %", o.AlanHatasiMedyanYuzde.ToString("0.0", c), y.AlanHatasiMedyanYuzde.ToString("0.0", c), d > 1, d < -1));
+                // Faz 7: alan doğruluğu ortak odalarda karşılaştırılır. Yeni bulunan odalar tarafsız raporlanır; ölçülen bir odanın
+                // kaybolması ya da alanının belirgin bozulması (>%15 ve 5 puandan fazla artış) kötüleşmedir.
+                var ortak = o.OdaAlanSapmalari.Keys.Where(y.OdaAlanSapmalari.ContainsKey).ToList();
+                var bozulanlar = ortak.Where(k => y.OdaAlanSapmalari[k] > 0.15 && y.OdaAlanSapmalari[k] - o.OdaAlanSapmalari[k] > 0.05).ToList();
+                var duzelenler = ortak.Where(k => o.OdaAlanSapmalari[k] > 0.15 && o.OdaAlanSapmalari[k] - y.OdaAlanSapmalari[k] > 0.05).ToList();
+                var kaybolanlar = o.OdaAlanSapmalari.Keys.Where(k => !y.OdaAlanSapmalari.ContainsKey(k)).ToList();
+                int bozulan = bozulanlar.Count, duzelen = duzelenler.Count, kaybolan = kaybolanlar.Count;
+                string Ornek(List<string> ks, bool ikisi) => string.Join("; ", ks.Take(4).Select(k => ikisi
+                    ? $"{k} %{o.OdaAlanSapmalari[k] * 100:0}→%{y.OdaAlanSapmalari[k] * 100:0}" : $"{k} %{o.OdaAlanSapmalari[k] * 100:0}")) + (ks.Count > 4 ? " …" : "");
+                var yeniler = y.OdaAlanSapmalari.Keys.Where(k => !o.OdaAlanSapmalari.ContainsKey(k)).ToList();
+                if (bozulan > 0) sonuc.Add(new(ad, "alanı bozulan oda (ortak)", "0", $"{bozulan}: {Ornek(bozulanlar, true)}", true, false));
+                if (duzelen > 0) sonuc.Add(new(ad, "alanı düzelen oda (ortak)", "0", $"{duzelen}: {Ornek(duzelenler, true)}", false, true));
+                if (kaybolan > 0) sonuc.Add(new(ad, "kaybolan alanı ölçülü oda", "0", $"{kaybolan}: {Ornek(kaybolanlar, false)}", true, false));
+                if (yeniler.Count > 0)
+                    sonuc.Add(new(ad, "yeni alanı ölçülü oda (>%15 sapan)", "0",
+                        $"{yeniler.Count} ({yeniler.Count(k => y.OdaAlanSapmalari[k] > 0.15)})", false, false));
+            }
+            else
+            {
+                Sayi("alanı sapan oda", o.AlanSapanOda, y.AlanSapanOda, false);
+                if (Math.Abs(o.AlanHatasiMedyanYuzde - y.AlanHatasiMedyanYuzde) >= 0.1)
+                {
+                    double d = y.AlanHatasiMedyanYuzde - o.AlanHatasiMedyanYuzde;
+                    sonuc.Add(new(ad, "alan hatası medyanı %", o.AlanHatasiMedyanYuzde.ToString("0.0", c), y.AlanHatasiMedyanYuzde.ToString("0.0", c), d > 1, d < -1));
+                }
             }
             if (o.Kapi != y.Kapi) sonuc.Add(new(ad, "kapı", o.Kapi.ToString(c), y.Kapi.ToString(c), false, false));
             if (o.Pencere != y.Pencere) sonuc.Add(new(ad, "pencere", o.Pencere.ToString(c), y.Pencere.ToString(c), false, false));
