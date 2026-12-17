@@ -347,7 +347,13 @@ public static class CizimYorumuMotoru
             Odalar = new ObservableCollection<BinaOda>(binaOdalari),
         };
         kat.Acikliklar = AciklikleriKur(ctx, Bende, binaOdalari, rapor);
-        DogramaEtiketleriniUygula(ctx, Bende, kat.Acikliklar, rapor);
+        int cam = CamPencereleri(ctx, Bende, binaOdalari.Select(o => o.Poligon).ToList(), duvarKatmanlari, kat.Acikliklar);
+        if (cam > 0)
+        {
+            rapor.Pencere += cam;
+            rapor.Notlar.Add($"{cam} pencere cam katmanındaki çizgilerden okundu (pencere bloğu yok); konum ve genişliği kontrol edin.");
+        }
+        DogramaEtiketleriniUygula(ctx, Bende, kat.Acikliklar, rapor); // cam pencereleri de etiketlensin diye sonra
         int once = kat.Acikliklar.Count;
         AciklikYardimci.KomsuDuvarlariTamamla(kat);
         rapor.Yansima = kat.Acikliklar.Count - once;
@@ -688,9 +694,18 @@ public static class CizimYorumuMotoru
                 continue;
             }
             secili[i] = true;
-            if (ustSecili || !bende(ins.Konum)) continue;
+            if (ustSecili) continue;
             var o = ctx.Ozellik(ins.Blok);
-            if (!(o.MaxX >= o.MinX) || !(o.MaxY >= o.MinY)) { rapor.YerlesmeyenAciklik++; continue; }
+            bool gecerli = o.MaxX >= o.MinX && o.MaxY >= o.MinY;
+            // Hangi kata ait olduğu bloğun geometrisinin dünyadaki merkezinden belirlenir. m50 Faz 7 (berecik): bazı bloklar
+            // geometrisi uzakta tanımlanıp ters yönde uzak bir noktaya eklenir; ekleme noktası kat bölgesinin dışında kalır.
+            P Dunya(double x, double yy)
+            {
+                double rad = ins.Donus * Math.PI / 180, lx = x * ins.Sx, ly = yy * ins.Sy;
+                return new P(ins.Konum.X + lx * Math.Cos(rad) - ly * Math.Sin(rad), ins.Konum.Y + lx * Math.Sin(rad) + ly * Math.Cos(rad));
+            }
+            if (!bende(gecerli ? Dunya((o.MinX + o.MaxX) / 2, (o.MinY + o.MaxY) / 2) : ins.Konum)) continue;
+            if (!gecerli) { rapor.YerlesmeyenAciklik++; continue; }
             bool kapi = tipAdi is "kapi" or "kapi_pencere";
             Point2D W(double x, double yy)
             {
@@ -782,6 +797,98 @@ public static class CizimYorumuMotoru
         return $"eksen {uzunluk:0.00} m, paralel kenar {paralel:0.00} m, herhangi kenar {herhangi:0.00} m{(icinde ? ", oda içinde" : "")}";
     }
 
+    private static readonly Regex CamKatmani = new(@"CAM|PENCERE|WINDOW|GLAS|GLAZ|DO[GĞ]RAMA", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// m50 Faz 7: pencere bloğu olmayan çizimlerde (berecik, Beylerbeyi) camlar adı cam/pencere/doğrama olan katmanda düz
+    /// çizgidir. Bu çizgiler (4 m'lik parçalar halinde) en yakın paralel oda kenarına yapıştırılır, aynı doğrudaki parçalar
+    /// birleşir; mevcut açıklıkların (kapı) kapladığı kısım çıkarılır ve 0,4 m'den uzun kalan aralık pencere olur.
+    /// Duvarın iki yüzüne ayrı ayrı oturan paralel cam çizgilerinden yalnız uzunu kalır (komşu yüz yansıması ayrıca kurulur).
+    /// </summary>
+    private static int CamPencereleri(Baglam ctx, Func<P, bool> bende, List<List<Point2D>> poligonlar, HashSet<string> duvarKatmanlari,
+        List<BinaAciklik> acikliklar)
+    {
+        if (poligonlar.Count == 0) return 0;
+        var parcalar = new List<(Point2D A, Point2D B)>();
+        foreach (var (ad, sayac) in ctx.T.Katmanlar)
+        {
+            if (duvarKatmanlari.Contains(ad) || !CamKatmani.IsMatch(ad)) continue;
+            foreach (var (ha, hb) in sayac.Segmentler)
+            {
+                if (!bende(new P((ha.X + hb.X) / 2, (ha.Y + hb.Y) / 2))) continue;
+                Point2D a = ctx.M(ha), b = ctx.M(hb);
+                double l = Uzaklik(a, b);
+                if (l < 0.2) continue;
+                int n = (int)Math.Ceiling(l / 4.0);
+                for (int i = 0; i < n; i++)
+                {
+                    var p0 = new Point2D(a.X + (b.X - a.X) * i / n, a.Y + (b.Y - a.Y) * i / n);
+                    var p1 = new Point2D(a.X + (b.X - a.X) * (i + 1) / n, a.Y + (b.Y - a.Y) * (i + 1) / n);
+                    if (Yapistir(p0, p1, poligonlar, 0.4) is { } y) parcalar.Add((y.Bas, y.Bit));
+                }
+            }
+        }
+        if (parcalar.Count == 0) return 0;
+
+        // Aynı doğrudaki parçalar birleşir: doğru (yön + dik uzaklık) başına 1B aralık birleştirme.
+        var dogrular = new List<(Point2D O, double Ux, double Uy, List<(double T0, double T1)> Araliklar)>();
+        foreach (var (a, b) in parcalar)
+        {
+            double l = Uzaklik(a, b);
+            if (l < 1e-6) continue;
+            double ux = (b.X - a.X) / l, uy = (b.Y - a.Y) / l;
+            int k = dogrular.FindIndex(d => Math.Abs(d.Ux * uy - d.Uy * ux) < 0.05 && Math.Abs((a.X - d.O.X) * -d.Uy + (a.Y - d.O.Y) * d.Ux) < 0.03);
+            if (k < 0) { dogrular.Add((a, ux, uy, [])); k = dogrular.Count - 1; }
+            var dg = dogrular[k];
+            double t0 = (a.X - dg.O.X) * dg.Ux + (a.Y - dg.O.Y) * dg.Uy, t1 = (b.X - dg.O.X) * dg.Ux + (b.Y - dg.O.Y) * dg.Uy;
+            dg.Araliklar.Add((Math.Min(t0, t1), Math.Max(t0, t1)));
+        }
+        var adaylar = new List<(Point2D A, Point2D B)>();
+        foreach (var dg in dogrular)
+        {
+            var sirali = dg.Araliklar.OrderBy(x => x.T0).ToList();
+            var birlesik = new List<(double T0, double T1)>();
+            foreach (var x in sirali)
+                if (birlesik.Count > 0 && x.T0 <= birlesik[^1].T1 + 0.15) birlesik[^1] = (birlesik[^1].T0, Math.Max(birlesik[^1].T1, x.T1));
+                else birlesik.Add(x);
+            // Bu doğrudaki mevcut açıklıklar (kapılar) çıkarılır.
+            var kesik = new List<(double T0, double T1)>();
+            foreach (var (t0, t1) in birlesik)
+            {
+                var parca = new List<(double, double)> { (t0, t1) };
+                foreach (var ac in acikliklar)
+                {
+                    double l = Uzaklik(ac.Bas, ac.Bit);
+                    if (l < 1e-6 || Math.Abs(dg.Ux * (ac.Bit.Y - ac.Bas.Y) / l - dg.Uy * (ac.Bit.X - ac.Bas.X) / l) > 0.05 ||
+                        Math.Abs((ac.Bas.X - dg.O.X) * -dg.Uy + (ac.Bas.Y - dg.O.Y) * dg.Ux) > 0.4) continue;
+                    double a0 = (ac.Bas.X - dg.O.X) * dg.Ux + (ac.Bas.Y - dg.O.Y) * dg.Uy, a1 = (ac.Bit.X - dg.O.X) * dg.Ux + (ac.Bit.Y - dg.O.Y) * dg.Uy;
+                    (a0, a1) = (Math.Min(a0, a1), Math.Max(a0, a1));
+                    parca = parca.SelectMany(p => a1 <= p.Item1 || a0 >= p.Item2 ? new[] { p } : new[] { (p.Item1, a0), (a1, p.Item2) })
+                        .Where(p => p.Item2 - p.Item1 > 0).ToList();
+                }
+                kesik.AddRange(parca);
+            }
+            foreach (var (t0, t1) in kesik.Where(x => x.T1 - x.T0 >= 0.4))
+                adaylar.Add((new Point2D(dg.O.X + dg.Ux * t0, dg.O.Y + dg.Uy * t0), new Point2D(dg.O.X + dg.Ux * t1, dg.O.Y + dg.Uy * t1)));
+        }
+        // Duvarın karşı yüzünde paralel ve örtüşen ikinci aday atılır (uzun olan kalır).
+        int eklenen = 0;
+        foreach (var (a, b) in adaylar.OrderByDescending(x => Uzaklik(x.A, x.B)))
+        {
+            var orta = Orta(a, b);
+            if (acikliklar.Any(x => Uzaklik(Orta(x.Bas, x.Bit), orta) < Math.Max(0.6, Uzaklik(a, b) / 2) &&
+                                    PoligonYardimci.SegmentMesafesi(orta, x.Bas, x.Bit) < 0.6))
+                continue;
+            acikliklar.Add(new BinaAciklik
+            {
+                Bas = a, Bit = b, Tip = BinaAciklikTipi.Pencere, GenislikM = Math.Round(Uzaklik(a, b), 3),
+                YukseklikM = BinaAciklik.VarsayilanYukseklik(BinaAciklikTipi.Pencere), Kaynak = "cam",
+            });
+            eklenen++;
+        }
+        return eklenen;
+    }
+
     /// Açıklığı en yakın paralel oda kenarına yapıştırır; uçlar kenar üzerine izdüşer. M08 eşleşmesi kenara göre yapılır.
     private static (Point2D Bas, Point2D Bit, double Mesafe)? Yapistir(Point2D a, Point2D b, List<List<Point2D>> poligonlar,
         double tolerans = YapismaToleransi)
@@ -815,8 +922,17 @@ public static class CizimYorumuMotoru
     {
         var tanimlar = new Dictionary<string, YorumDogramaEtiketi>(StringComparer.OrdinalIgnoreCase);
         foreach (var d in ctx.Yorum.Aciklik.DogramaEtiketleri.Where(d => d.Kaynak == "blok_attribute")) tanimlar.TryAdd(d.Blok, d);
-        if (tanimlar.Count == 0) return;
+        var metinKatmanlari = ctx.Yorum.Aciklik.DogramaEtiketleri.Where(d => d.Kaynak == "metin" && d.Katman.Length > 0)
+            .Select(d => d.Katman).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (tanimlar.Count == 0 && metinKatmanlari.Count == 0) return;
         var etiketler = new List<(string Kod, double? En, double? Boy, Point2D Konum)>();
+        // m50 Faz 7: düz yazı doğrama etiketleri ("K3 90/220", "P1", "K101"): kod ve varsa EN/BOY.
+        foreach (var m in ctx.T.Metinler)
+        {
+            if (!metinKatmanlari.Contains(m.Katman) || !bende(m.Konum) || DogramaMetni.Match(m.Deger.Trim()) is not { Success: true } e) continue;
+            etiketler.Add((e.Groups[1].Value.ToUpperInvariant().Replace(" ", "").Replace("-", ""),
+                SayiOku(e.Groups[2].Value), SayiOku(e.Groups[3].Value), ctx.M(m.Konum)));
+        }
         foreach (var ins in ctx.T.Insertler)
         {
             if (!tanimlar.TryGetValue(ins.Blok.Name, out var d) || !bende(ins.Konum)) continue;
@@ -833,7 +949,14 @@ public static class CizimYorumuMotoru
             foreach (var a in acikliklar)
             {
                 double d = Uzaklik(etiketler[e].Konum, Orta(a.Bas, a.Bit));
-                if (d > EtiketMesafesiM || Metre(etiketler[e].En, a.GenislikM) is not { } en) continue;
+                if (d > EtiketMesafesiM) continue;
+                if (etiketler[e].En is null)
+                {
+                    // Ölçüsüz kod (P1, K101): yalnız yakınlıkla, daha sıkı mesafede.
+                    if (d <= EtiketMesafesiM / 2) adaylar.Add((e, a, d, 0));
+                    continue;
+                }
+                if (Metre(etiketler[e].En, a.GenislikM) is not { } en) continue;
                 if (Math.Abs(en - a.GenislikM) > Math.Max(0.25, a.GenislikM * 0.25)) continue;
                 adaylar.Add((e, a, d, en / etiketler[e].En!.Value));
             }
@@ -864,6 +987,9 @@ public static class CizimYorumuMotoru
         if (tipFarki > 0)
             rapor.Notlar.Add($"{tipFarki} açıklığın tipi doğrama koduyla çelişiyor (P/W kodlu kapı ya da K kodlu pencere); kontrol edin.");
     }
+
+    /// K = kapı, P/W = pencere; D bilerek yok (berecik'te "D-1" duvar dekoru kodu).
+    private static readonly Regex DogramaMetni = new(@"^([KPW][- ]?\d{1,3}[A-Za-z]?)-?(?:\s*[-:]?\s*(\d{2,4})\s*[/xX]\s*(\d{2,4}))?$", RegexOptions.Compiled);
 
     private static double? SayiOku(string? s) => s is not null && Sayi.Match(s) is { Success: true } m &&
         double.TryParse(m.Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;

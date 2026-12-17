@@ -88,6 +88,7 @@ internal static class TestSetiKomutu
                 catch (AkilliIceAktarmaHatasi ex) { Yaz("  ATLANDI: " + ex.Message); atlanan++; continue; }
                 toplamTutar += t.Sonuc.ToplamTutar;
                 Yaz($"  Referans: {t.ReferansKaynagi}");
+                foreach (var n in t.Sonuc.Notlar.Where(n => n.StartsWith("Kayıtlı kontrol", StringComparison.Ordinal))) Yaz("  " + n);
                 foreach (var b in t.Sonuc.Olcutler?.Binalar ?? []) Yaz("  " + AkilliOlcum.Satir(b));
                 foreach (var cg in t.Sonuc.Cagrilar.Where(x => !x.Onbellek))
                     Yaz($"  Çağrı {cg.Asama}: {cg.Model}, {cg.Giris:N0}/{cg.Cikis:N0} token, {cg.Sure.TotalSeconds:F0} sn, ${cg.Tutar:F3}");

@@ -27,6 +27,7 @@ public sealed class YorumOnbellegi
 
     private string YorumYolu(string cizim) => Path.Combine(Klasor, $"{cizim}.yorum.json");
     private string KontrolYolu(string cizim, string yorumJson) => Path.Combine(Klasor, $"{cizim}.{MetinOzeti(yorumJson)}.kontrol.json");
+    private string PaketYolu(string cizim, string yorumJson) => Path.Combine(Klasor, $"{cizim}.{MetinOzeti(yorumJson)}.kontrol-paketi.txt");
     private string BilgiYolu(string yol) => Path.ChangeExtension(yol, ".kaynak.txt");
 
     public string? YorumOku(string cizim) => Oku(YorumYolu(cizim));
@@ -35,7 +36,16 @@ public sealed class YorumOnbellegi
     public string? YorumKaynagi(string cizim) => Oku(BilgiYolu(YorumYolu(cizim)));
 
     public void YorumYaz(string cizim, string json, string kaynak) => Yaz(YorumYolu(cizim), json, kaynak);
-    public void KontrolYaz(string cizim, string yorumJson, string json, string kaynak) => Yaz(KontrolYolu(cizim, yorumJson), json, kaynak);
+    /// <paramref name="paket"/>: cevabın üretildiği kontrol paketi metni (motor değişince kodlar eşlenebilsin diye).
+    public void KontrolYaz(string cizim, string yorumJson, string json, string kaynak, string? paket = null)
+    {
+        Yaz(KontrolYolu(cizim, yorumJson), json, kaynak);
+        if (paket is null) return;
+        try { GuvenliDosyaYazmaServisi.Yaz(PaketYolu(cizim, yorumJson), paket); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* önbellek isteğe bağlı */ }
+    }
+
+    public string? KontrolPaketiOku(string cizim, string yorumJson) => Oku(PaketYolu(cizim, yorumJson));
 
     /// Bozuk ya da geçersiz çıkan önbellek kaydını siler; sonraki yüklemede yeniden çağrı yapılır.
     public void YorumSil(string cizim)

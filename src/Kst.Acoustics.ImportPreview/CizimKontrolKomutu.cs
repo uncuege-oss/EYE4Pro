@@ -126,7 +126,8 @@ internal static class CizimKontrolKomutu
                 string cizimOzeti = Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.YorumOnbellegi.DosyaOzeti(yol);
                 string yorumMetni = await File.ReadAllTextAsync(yorumYolu);
                 onbellek.YorumYaz(cizimOzeti, yorumMetni, "kayıtlı yorum: " + Path.GetFileName(yorumYolu));
-                onbellek.KontrolYaz(cizimOzeti, yorumMetni, cevapJson, "kayıtlı kontrol: " + Path.GetFileName(cevapKaynagi));
+                // Kayıtlı cevabın paketi: --duzeltme-dosyasi ile gelen cevap bu çalıştırmanın paketine aitse doğrudur; değilse kodlar kayabilir.
+                onbellek.KontrolYaz(cizimOzeti, yorumMetni, cevapJson, "kayıtlı kontrol: " + Path.GetFileName(cevapKaynagi), paketMetni);
                 Yaz($"Önbelleğe yazıldı: {onbellek.Klasor}");
             }
             var cevap = CizimKontroluSozlesmesi.Oku(cevapJson);

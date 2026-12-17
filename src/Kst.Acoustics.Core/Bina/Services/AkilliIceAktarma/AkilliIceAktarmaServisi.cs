@@ -25,6 +25,8 @@ public sealed class AkilliIceAktarmaSecenekleri
     /// Faz 6 test koşucusu: kayıtlı (arşivdeki) yorum ve kontrol cevabı; verilirse önbellek ve çağrı yerine bunlar kullanılır.
     public string? KayitliYorum { get; init; }
     public string? KayitliKontrol { get; init; }
+    /// Kayıtlı kontrol cevabının üretildiği kontrol paketi metni; verilirse ve bugünkü paket farklıysa kodlar eşlenir (KontrolKodEsleme).
+    public string? KayitliKontrolPaketi { get; init; }
     /// Faz 6: verilirse yükleme arşive yazılır (plan §6).
     public AkilliArsiv? Arsiv { get; init; }
 }
@@ -52,6 +54,8 @@ public sealed record AkilliIceAktarmaSonucu(
     /// Faz 6: kontrol sonrası modelin ölçütleri ve arşiv klasörü (arşive yazılmadıysa null).
     public AkilliOlcutler? Olcutler { get; init; }
     public string? ArsivKlasoru { get; init; }
+    /// KONTROL çağrısına giden (ya da gidecek) paket metni; kontrol cevabının kodları buna bağlıdır.
+    public string? PaketMetni { get; init; }
 }
 
 public sealed class AkilliIceAktarmaHatasi(string mesaj) : Exception(mesaj);
@@ -182,13 +186,16 @@ public static class AkilliIceAktarmaServisi
 
         // 3. KONTROL + güvenlik ağı
         string? kontrolOzeti = null;
-        string? kontrolJson = null;
+        string? kontrolJson = null, kontrolPaketi = null;
+        string paketMetni = paket.Metin();
         if (o.KontrolYap)
         {
-            string paketMetni = paket.Metin();
             kontrolJson = o.KayitliKontrol ?? (o.KayitliYorum is null && o.OnbellegiKullan ? onbellek?.KontrolOku(h.CizimOzeti, yorumJson) : null);
             if (kontrolJson is not null)
+            {
+                kontrolPaketi = o.KayitliKontrol is not null ? o.KayitliKontrolPaketi : onbellek?.KontrolPaketiOku(h.CizimOzeti, yorumJson);
                 cagrilar.Add(new("KONTROL", o.KayitliKontrol is not null ? "arşiv" : "önbellek", "", 0, 0, 0, TimeSpan.Zero, true));
+            }
             else if (s is not null)
             {
                 ilerleme?.Report(new(AkilliAdim.Kontrol, $"Kat görüntüleri hazırlanıyor ve yapay zekâ modeli kontrol ediyor ({s.Ad})…"));
@@ -200,7 +207,8 @@ public static class AkilliIceAktarmaServisi
                 if (c.Tamam)
                 {
                     kontrolJson = c.Metin;
-                    onbellek?.KontrolYaz(h.CizimOzeti, yorumJson, c.Metin, $"{s.Ad} · {c.Model} · {TalimatSurumu.Kontrol} · {DateTimeOffset.Now:yyyy-MM-dd HH:mm}");
+                    kontrolPaketi = paketMetni;
+                    onbellek?.KontrolYaz(h.CizimOzeti, yorumJson, c.Metin, $"{s.Ad} · {c.Model} · {TalimatSurumu.Kontrol} · {DateTimeOffset.Now:yyyy-MM-dd HH:mm}", paketMetni);
                 }
                 else notlar.Add(c.Reddedildi ? "Kontrol çağrısı reddedildi; model kontrolsüz açıldı."
                     : $"Kontrol çağrısı tamamlanmadı ({c.Durma}); model kontrolsüz açıldı.");
@@ -213,6 +221,18 @@ public static class AkilliIceAktarmaServisi
                 KontrolCevabi cevap;
                 try { cevap = CizimKontroluSozlesmesi.Oku(kontrolJson); }
                 catch (JsonException ex) { cevap = new KontrolCevabi { Duzeltmeler = [], KontrolListesi = [], Ozet = "" }; notlar.Add("Kontrol cevabı okunamadı: " + ex.Message); }
+                if (kontrolPaketi is not null)
+                {
+                    // Kayıtlı cevap başka bir motor sürümünün paketine aitse kodlar (K/R/A/D) bugünkü pakete taşınır.
+                    var esleme = KontrolKodEsleme.Esle(kontrolPaketi, paketMetni, cevap);
+                    if (!esleme.Ayni)
+                    {
+                        cevap = esleme.Cevap;
+                        notlar.Add($"Kayıtlı kontrol cevabı bugünkü modele eşlendi: {esleme.Eslenen} öneri/madde taşındı, {esleme.Dusen} karşılığı bulunamadığı için düştü.");
+                    }
+                }
+                else
+                    notlar.Add("Kayıtlı kontrol cevabının paketi bilinmiyor; kodlar olduğu gibi uygulandı.");
                 var uygulama = await Task.Run(() => CizimKontrolUygulayici.Uygula(paket, cevap), iptal);
                 kontrolOzeti = cevap.Ozet;
                 liste.InsertRange(0, KontrolOgeleri(paket, cevap, uygulama));
@@ -233,8 +253,8 @@ public static class AkilliIceAktarmaServisi
         }
         // 5. Ölçütler ve arşiv (Faz 6, plan §6)
         var olcutler = await Task.Run(() => AkilliOlcum.Olc(sonuc.Binalar, liste, cagrilar.Where(c => !c.Onbellek).Sum(c => c.Tutar), h.Sure + sure.Elapsed), iptal);
-        var cikti = new AkilliIceAktarmaSonucu(sonuc.Binalar, liste, cagrilar, notlar, kontrolOzeti) { Olcutler = olcutler };
-        string? arsiv = o.Arsiv?.Yaz(h, cikti, yorumJson, kontrolJson, o, yorumKaynagi);
+        var cikti = new AkilliIceAktarmaSonucu(sonuc.Binalar, liste, cagrilar, notlar, kontrolOzeti) { Olcutler = olcutler, PaketMetni = paketMetni };
+        string? arsiv = o.Arsiv?.Yaz(h, cikti, yorumJson, kontrolJson, kontrolPaketi, o, yorumKaynagi);
         ilerleme?.Report(new(AkilliAdim.Bitti, "Tamamlandı."));
         return cikti with { ArsivKlasoru = arsiv };
     }

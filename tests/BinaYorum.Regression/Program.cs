@@ -666,6 +666,98 @@ Console.WriteLine("Kapı boşluğu kapatma (Faz 7)");
         "Ortak odada alanın bozulması kötüleşme, düzelmesi iyileşme; oda adları raporda");
 }
 
+// ── Faz 7: uzak orijinli kapı bloğu, cam katmanından pencere, düz yazı doğrama etiketi ──
+Console.WriteLine("Açıklıklar: uzak orijinli blok, cam katmanı, doğrama yazısı (Faz 7)");
+{
+    netDxf.Entities.Polyline2D Kutu(double x0, double y0, double x1, double y1, string katman) =>
+        new(new netDxf.Vector2[] { new(x0, y0), new(x1, y0), new(x1, y1), new(x0, y1) }, true) { Layer = new netDxf.Tables.Layer(katman) };
+    netDxf.Entities.Line Cizgi(double x0, double y0, double x1, double y1, string katman) =>
+        new(new netDxf.Vector2(x0, y0), new netDxf.Vector2(x1, y1)) { Layer = new netDxf.Tables.Layer(katman) };
+    netDxf.Entities.Text Yazi(string s, double x, double y, double h) => new(s, new netDxf.Vector2(x, y), h) { Layer = new netDxf.Tables.Layer("YAZI") };
+    var dxf = new netDxf.DxfDocument();
+    dxf.Entities.Add(Kutu(0, 0, 3000, 2000, "PAFTA"));
+    dxf.Entities.Add(Kutu(2000, 200, 2500, 600, "NOT"));
+    dxf.Entities.Add(Yazi("ALAN: 20,00 m2", 2200, 400, 15));
+    // İki oda: x 500–1000 ve 1000–1500, y 500–1100; ara duvarda y 800–890 kapı boşluğu.
+    dxf.Entities.Add(Cizgi(500, 500, 1500, 500, "DUVAR"));
+    dxf.Entities.Add(Cizgi(500, 1100, 1500, 1100, "DUVAR"));
+    dxf.Entities.Add(Cizgi(500, 500, 500, 1100, "DUVAR"));
+    dxf.Entities.Add(Cizgi(1500, 500, 1500, 1100, "DUVAR"));
+    dxf.Entities.Add(Cizgi(1000, 500, 1000, 800, "DUVAR"));
+    dxf.Entities.Add(Cizgi(1000, 890, 1000, 1100, "DUVAR"));
+    // Kapı bloğu geometrisi orijinden 100.000 birim uzakta tanımlı ve ters yönde eklenmiş (berecik KP8, K3-).
+    var uzak = new netDxf.Blocks.Block("UZAKKAPI");
+    uzak.Entities.Add(new netDxf.Entities.Arc(new netDxf.Vector2(100000, 100000), 90, 0, 90));
+    uzak.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(100000, 100000), new netDxf.Vector2(100000, 100090)));
+    dxf.Entities.Add(new netDxf.Entities.Insert(uzak, new netDxf.Vector3(1000 + 100000, 800 - 100000, 0)) { Rotation = 90, Layer = new netDxf.Tables.Layer("KAPI") });
+    dxf.Entities.Add(Cizgi(600, 1100, 900, 1100, "CAM"));       // üst cephede 3 m cam
+    foreach (var t in new[] { Yazi("OFİS", 700, 800, 20), Yazi("ARŞİV", 1200, 800, 20), Yazi("K1 90/210", 960, 850, 12), Yazi("P1", 750, 1140, 12) })
+        dxf.Entities.Add(t);
+    var yorum = new CizimYorumu
+    {
+        Birim = new("cm", "yuksek", ""),
+        Paftalar = [new("C1", "kat_plani", "Zemin Kat", 0, 0.0, "", null, "yuksek", "")],
+        OdaKaynagi = new("duvar_boslugu", [], ["DUVAR"], "orta", ""),
+        AdKaynagi = new("metin_katmani", [], ["YAZI"], "orta", ""),
+        Aciklik = new([new("UZAKKAPI", "kapi")], [], [new("metin", "", "YAZI", "", "", "")], "orta", ""),
+        Kotlar = new("yok", "", "", [], ""),
+        Yoksay = new([], []),
+        Notlar = [],
+    };
+    var s = CizimYorumuMotoru.Uygula(dxf, yorum);
+    var kat = s.Binalar.Single().Geometri.Katlar.Single();
+    var asil = kat.Acikliklar.Where(AkilliOlcum.Asil).ToList();
+    string Liste() => string.Join(", ", asil.Select(a => $"{a.Tip} {a.GenislikM:0.00} {a.Kaynak}"));
+    var kapi = asil.FirstOrDefault(a => a.Tip == BinaAciklikTipi.Kapi);
+    Kontrol(kapi is not null && Math.Abs(kapi.GenislikM - 0.9) < 0.05 && Math.Abs(kapi.Bas.X - kapi.Bit.X) < 0.01,
+        $"Geometrisi uzakta tanımlı kapı bloğu kata yerleşir (yay merkezi blok sınırına katılır) ({Liste()})");
+    var pencere = asil.FirstOrDefault(a => a.Tip == BinaAciklikTipi.Pencere);
+    Kontrol(pencere is not null && Math.Abs(pencere.GenislikM - 3.0) < 0.1 && Math.Abs(pencere.Bas.Y - pencere.Bit.Y) < 0.01,
+        "Cam katmanındaki çizgi en yakın oda kenarında 3 m pencere olur");
+    Kontrol(kapi?.Kaynak == "yorum:K1" && Math.Abs(kapi.YukseklikM - 2.10) < 0.01 && pencere?.Kaynak == "yorum:P1",
+        $"Düz yazı doğrama etiketi: 'K1 90/210' kapıya kod ve yükseklik, ölçüsüz 'P1' pencereye kod verir ({Liste()})");
+}
+
+// ── Kayıtlı KONTROL cevabının kodlarını yeni pakete taşıma ──
+Console.WriteLine("Kontrol kodu eşleme");
+{
+    const string eskiPaket = """
+        ## K1 · Bina · 1. Kat (pafta C18, kot +4.50, oda yöntemi poligon)
+        3 oda, 1 açıklık, 0 aday.
+        ODALAR: kod | ad | alan m² | yazılı alan m² | içindeki etiketler
+        R1 | 101 OFİS | 20 | 20 | 101 OFİS
+        R2 | 104 MERDİVEN | 22.62 | 17.9 | 104 MERDİVEN; 106 BAY WC
+        R3 | Oda 1 | 5 | - | -
+        AÇIKLIKLAR: kod | tip | genişlik m | doğrama kodu | komşu odalar
+        A1 | kapi | 0.90 | K1 | R1/R2
+
+        """;
+    // Yeni motor araya bir oda ekledi (kodlar kaydı), "Oda 1" artık yok, yöntem duvar boşluğu oldu.
+    const string yeniPaket = """
+        ## K1 · Bina · 1. Kat (pafta C18, kot +4.50, oda yöntemi duvar_boslugu)
+        3 oda, 1 açıklık, 0 aday.
+        ODALAR: kod | ad | alan m² | yazılı alan m² | içindeki etiketler
+        R1 | 109 MERDİVEN | 10.89 | 17.9 | 109 MERDİVEN
+        R2 | 101 OFİS | 20 | 20 | 101 OFİS
+        R3 | 104 MERDİVEN | 22.62 | 17.9 | 104 MERDİVEN; 106 BAY WC
+        AÇIKLIKLAR: kod | tip | genişlik m | doğrama kodu | komşu odalar
+        A1 | kapi | 0.90 | K1 | R2/R3
+
+        """;
+    var cevap = new KontrolCevabi
+    {
+        Duzeltmeler = [new("oda_adi", "K1", "R2", "106 BAY WC", "yuksek", ""), new("oda_degil", "K1", "R3", "", "yuksek", ""), new("aciklik_tipi", "K1", "A1", "pencere", "orta", "")],
+        KontrolListesi = [new("K1", "R1", "ofis bakılacak"), new("K1", "", "genel not"), new("K9", "R1", "olmayan kat")],
+        Ozet = "",
+    };
+    var e = KontrolKodEsleme.Esle(eskiPaket, yeniPaket, cevap);
+    Kontrol(!e.Ayni && e.Cevap.Duzeltmeler.Count == 2 && e.Cevap.Duzeltmeler[0].Hedef == "R3" && e.Cevap.Duzeltmeler[1].Hedef == "A1" && e.Dusen == 2,
+        $"Düzeltme kodları içerikle taşınır (R2→R3, A1→A1), karşılığı olmayan oda düşer (taşınan {e.Eslenen}, düşen {e.Dusen})");
+    Kontrol(e.Cevap.KontrolListesi.Count == 2 && e.Cevap.KontrolListesi[0].Hedef == "R2" && e.Cevap.KontrolListesi[1].Hedef == "",
+        "Kontrol listesi maddeleri taşınır; olmayan kattaki madde düşer");
+    Kontrol(KontrolKodEsleme.Esle(eskiPaket, eskiPaket, cevap).Ayni, "Aynı pakette cevap değişmeden uygulanır");
+}
+
 Console.WriteLine();
 Console.WriteLine($"BinaYorum regresyonu: {gecen}/{gecen + kalan} geçti");
 return kalan == 0 ? 0 : 1;

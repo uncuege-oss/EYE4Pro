@@ -64,6 +64,8 @@ public sealed class AkilliArsiv
     internal static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public const string KayitDosyasi = "kayit.json";
+    /// kontrol.json'un üretildiği kontrol paketi (kodları buna bağlıdır); paket.txt ise bu yüklemenin paketidir.
+    public const string KontrolPaketiDosyasi = "kontrol-paketi.txt";
 
     /// Arşivdeki kayıt klasörleri, yeniden eskiye.
     public IReadOnlyList<string> Kayitlar() =>
@@ -79,7 +81,8 @@ public sealed class AkilliArsiv
         GuvenliDosyaYazmaServisi.Yaz(Path.Combine(kayitKlasoru, KayitDosyasi), JsonSerializer.Serialize(k, Json));
 
     /// Yüklemeyi arşive yazar; klasör yolunu döndürür (yazılamazsa null).
-    public string? Yaz(AkilliIceAktarmaHazirligi h, AkilliIceAktarmaSonucu sonuc, string yorumJson, string? kontrolJson, AkilliIceAktarmaSecenekleri o, string yorumKaynagi)
+    public string? Yaz(AkilliIceAktarmaHazirligi h, AkilliIceAktarmaSonucu sonuc, string yorumJson, string? kontrolJson, string? kontrolPaketi,
+        AkilliIceAktarmaSecenekleri o, string yorumKaynagi)
     {
         try
         {
@@ -90,6 +93,8 @@ public sealed class AkilliArsiv
             GuvenliDosyaYazmaServisi.Yaz(Path.Combine(klasor, "ozet.json"), h.OzetJson);
             GuvenliDosyaYazmaServisi.Yaz(Path.Combine(klasor, "yorum.json"), yorumJson);
             if (kontrolJson is not null) GuvenliDosyaYazmaServisi.Yaz(Path.Combine(klasor, "kontrol.json"), kontrolJson);
+            if (kontrolJson is not null && kontrolPaketi is not null) GuvenliDosyaYazmaServisi.Yaz(Path.Combine(klasor, KontrolPaketiDosyasi), kontrolPaketi);
+            if (sonuc.PaketMetni is not null) GuvenliDosyaYazmaServisi.Yaz(Path.Combine(klasor, "paket.txt"), sonuc.PaketMetni);
             var binalar = new List<AkilliArsivBinasi>();
             for (int i = 0; i < sonuc.Binalar.Count; i++)
             {

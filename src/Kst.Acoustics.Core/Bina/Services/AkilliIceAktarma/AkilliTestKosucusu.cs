@@ -81,6 +81,8 @@ public static class AkilliTestKosucusu
         string kayitliYorum = await File.ReadAllTextAsync(Path.Combine(kayitKlasoru, "yorum.json"), iptal);
         string kontrolYolu = Path.Combine(kayitKlasoru, "kontrol.json");
         string? kayitliKontrol = File.Exists(kontrolYolu) ? await File.ReadAllTextAsync(kontrolYolu, iptal) : null;
+        string paketYolu = Path.Combine(kayitKlasoru, AkilliArsiv.KontrolPaketiDosyasi);
+        string? kontrolPaketi = File.Exists(paketYolu) ? await File.ReadAllTextAsync(paketYolu, iptal) : null;
 
         var h = await AkilliIceAktarmaServisi.HazirlaAsync(kayit.KaynakYolu, onbellek: null, iptal: iptal);
         if (h.CizimOzeti != kayit.CizimOzeti)
@@ -94,7 +96,7 @@ public static class AkilliTestKosucusu
         {
             sonuc = await AkilliIceAktarmaServisi.CalistirAsync(h, new AkilliIceAktarmaSecenekleri
             {
-                KayitliYorum = kayitliYorum, KayitliKontrol = kayitliKontrol, KontrolYap = kayitliKontrol is not null, OnbellegiKullan = false,
+                KayitliYorum = kayitliYorum, KayitliKontrol = kayitliKontrol, KayitliKontrolPaketi = kontrolPaketi, KontrolYap = kayitliKontrol is not null, OnbellegiKullan = false,
             }, iptal: iptal);
             var r = ReferansOku(kayitKlasoru);
             referans = r?.Olcutler ?? kayit.Olcutler;
@@ -105,7 +107,7 @@ public static class AkilliTestKosucusu
         {
             var kuru = await AkilliIceAktarmaServisi.CalistirAsync(h, new AkilliIceAktarmaSecenekleri
             {
-                KayitliYorum = kayitliYorum, KayitliKontrol = kontrolCagir ? kayitliKontrol : null, KontrolYap = kontrolCagir && kayitliKontrol is not null,
+                KayitliYorum = kayitliYorum, KayitliKontrol = kontrolCagir ? kayitliKontrol : null, KayitliKontrolPaketi = kontrolPaketi, KontrolYap = kontrolCagir && kayitliKontrol is not null,
                 OnbellegiKullan = false,
             }, iptal: iptal);
             sonuc = await AkilliIceAktarmaServisi.CalistirAsync(h, new AkilliIceAktarmaSecenekleri

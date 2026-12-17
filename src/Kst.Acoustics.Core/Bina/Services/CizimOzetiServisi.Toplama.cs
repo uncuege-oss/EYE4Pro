@@ -249,7 +249,9 @@ public static partial class CizimOzetiServisi
                         foreach (var n in v) O(n.X, n.Y);
                         cizgi += Math.Max(1, v.Count - 1); break;
                     case Arc a:
-                        foreach (var n in a.PolygonalVertexes(8)) O(n.X, n.Y);
+                        // PolygonalVertexes yayın merkezine göredir (m50 Faz 7: merkez eklenmeyince berecik kapı blokları
+                        // 300.000 birim genişliğinde görünüyordu).
+                        foreach (var n in a.PolygonalVertexes(8)) O(a.Center.X + n.X, a.Center.Y + n.Y);
                         double tarama = ((a.EndAngle - a.StartAngle) % 360 + 360) % 360;
                         if (tarama is >= 75 and <= 105 && a.Radius > 0)
                         {
@@ -259,7 +261,7 @@ public static partial class CizimOzetiServisi
                                             : new BlokYayi(cx, cy, a.Radius, a.StartAngle, a.EndAngle));
                         }
                         break;
-                    case Circle c: foreach (var n in c.PolygonalVertexes(8)) O(n.X, n.Y); break;
+                    case Circle c: foreach (var n in c.PolygonalVertexes(8)) O(c.Center.X + n.X, c.Center.Y + n.Y); break;
                     case Insert i:
                         try { Gez(i.Explode(), derinlik + 1); } catch (Exception) { }
                         break;

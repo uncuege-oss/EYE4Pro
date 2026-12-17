@@ -708,3 +708,75 @@ Plan §6 gereği kötüleşme bildiren değişiklik kullanıcıya soruldu. **Kul
 - Kuru koşuda arşivdeki kontrol cevabının oda kodları. Seçenek: arşive paket metnini de yazmak ve paket değiştiyse kontrolü uygulamamak.
 - 2 m²'den küçük kabinler.
 - berecik'te kapı blokları ve iki çizimde de pencere.
+
+## 20. Faz 7 üçüncü turu — kontrol kodu eşleme ve açıklıklar (2026-12-17)
+
+Ücretli çağrı yapılmadı. Faz 7'nin ilk iki turu `1b659f6` ile commit edildi.
+
+### Kontrol kodu eşleme
+
+KONTROL cevabı kat ve öğe kodlarına (K1, R5, A3, D1) bağlı. Motor oda listesini değiştirince kodlar kayıyordu. Bu iki yerde sorun yaratıyordu:
+- **Test koşucusu:** §19'daki "106 BAY WC kayboldu" uyarısı buradan geliyordu.
+- **Uygulama:** Önbellekteki kontrol cevabı yalnız yorumun özetine bağlıydı. Motor güncellendikten sonra aynı DWG yeniden yüklenince eski cevap kaymış kodlarla uygulanıyordu. Güvenlik ağı yanlış adı reddediyordu, ama düzeltme kayboluyordu.
+
+Çözüm (`KontrolKodEsleme`):
+- Kontrol cevabıyla birlikte üretildiği paket metni de saklanır:
+  - önbellekte `….kontrol-paketi.txt`;
+  - arşivde `kontrol-paketi.txt`; ayrıca o yüklemenin paketi `paket.txt`;
+  - `--kontrol --onbellege-yaz` da paketi yazar.
+- Uygulanırken bugünkü paket farklıysa kodlar içerikle eşlenir:
+  - kat başlığıyla (oda yöntemi hariç);
+  - oda ad ve alanıyla;
+  - açıklık tip, genişlik, doğrama kodu ve komşu oda adlarıyla;
+  - aday satırıyla.
+- Eşlenemeyen hedefe giden öneri düşer. Kontrol listesi maddesi, katı eşlenirse hedefsiz kalır. Sonuç kat notlarına yazılır ("21 öneri/madde taşındı, 2 düştü").
+- Paketi bilinmeyen eski kayıtlarda kodlar eskisi gibi uygulanır ve bu not edilir.
+- Yeşilova'nın Faz 4 ücretli cevabının paketi `outputs/cizim-ozeti/…-kontrol/paket.txt`'ten arşiv kaydına ve uygulama önbelleğine konuldu.
+- Sonuç: R5 → "106 BAY WC" düzeltmesi yine doğru odaya gidiyor. Yeşilova referansı bununla yenilendi; §19'daki eşlemesiz referans kayık kodla yazılmıştı.
+
+### Açıklıklar
+
+1. **Blok sınır kutusundaki yay hatası.**
+   - Teşhis: netDxf `Arc/Circle.PolygonalVertexes` noktaları yay merkezine göre veriyor. Blok özeti (`BlokOzelliginiHesapla`) merkezi eklemiyordu.
+   - Etki: Yay merkezi blok orijininde olan normal kapı bloklarında görünmüyordu. Geometrisi orijinden uzakta tanımlı bloklarda (berecik KP8, KAPI-3, K3-) sınır kutusu 300.000 birime taşıyordu; bloklar kata yerleşmiyordu.
+   - Düzeltme: Blok özetinde merkez eklendi. Kata aitlik artık ekleme noktasıyla değil, bloğun geometrisinin dünyadaki merkeziyle belirleniyor.
+   - Yorum geçerliliği ve özet regresyonu etkilenmedi.
+2. **Cam katmanından pencere.**
+   - İki yeni çizimde pencere bloğu yok; camlar adı cam/pencere/window/glas/doğrama olan katmanda düz çizgi.
+   - Çizgiler 4 m'lik parçalar halinde en yakın paralel oda kenarına (≤0,4 m) yapıştırılır.
+   - Aynı doğrudaki parçalar birleşir ve kapıların kapladığı kısım çıkarılır. 0,4 m'den uzun aralık pencere olur (`Kaynak = "cam"`).
+   - Duvarın karşı yüzüne oturan ikinci aday atılır.
+3. **Düz yazı doğrama etiketi.** Yorum `Kaynak: metin` dediğinde motor artık yazıları okuyor:
+   - Ölçülü yazı ("K3 90/220"): genişlik uyumuyla eşlenir; boy, yükseklik olur.
+   - Ölçüsüz kod ("P1", "K101"): yalnız yakınlıkla eşlenir (≤1,5 m).
+   - Yalnız K, P ve W önekleri okunur. D bilerek yok: berecik'te "D-1" duvar dekoru kodu.
+   - Cam pencereleri doğrama eşlemesinden önce kurulur ki onlar da kod alsın.
+
+**Ana toplayıcıdaki aynı hata düzeltilmedi.** Ana çizim toplayıcısı da yay, daire, elips ve tarama sınırındaki yaylarda merkezi eklemiyor. Eski M50 yükleyicisi (`DxfKatPlaniParser`) de aynı çağrıyı kullanıyor. Düzeltme denendi ve geri alındı, çünkü özeti değiştiriyor:
+- Yeşilova ve Beylerbeyi'nin kayıtlı yorumları geçersiz sayılıyor ("F10 kimliği özette yok", "bölge paftanın dışında"). Uygulamada önbellek silinir ve yeniden ücretli çağrı gerekir.
+- berecik'te adlı oda 10'dan 8'e düşüyor.
+
+Bu hata ayrı ve planlı bir iş olmalı: özet sürümü artırılmalı, eski yorumlar yeni özete taşınmalı (pafta ve küme kimlikleri) ve eski M50 yükleyicisi kendi regresyonlarıyla ayrıca ele alınmalı.
+
+**Sonuç (test seti, kuru):**
+
+| | Önce | Sonra |
+|---|---|---|
+| Beylerbeyi kapı / pencere / doğrama | 26 / 0 / 0 (82 etiket) | 42 / 43 / 48 |
+| berecik kapı / pencere / doğrama | 4 / 0 / 0 (18 etiket) | 12 / 2 / 10 |
+| Yeşilova | — | değişmedi |
+| M08 eşleşmeyen açıklık | 0 | 0 (Beylerbeyi 91, berecik 18 açıklığın hepsi bir duvara eşlendi) |
+
+Kötüleşme yok; referanslar `--referans-guncelle` ile yazıldı.
+
+**Testler:** `BinaYorum.Regression` 101/101 (6 yeni):
+- kontrol kodu eşleme: kaymış kodlar, düşen oda, olmayan kat, aynı paket;
+- uzak orijinli kapı bloğu;
+- cam katmanından 3 m pencere;
+- "K1 90/210" kapıya kod ve yükseklik, "P1" pencereye kod.
+
+**Açık kalanlar:**
+- Ana toplayıcı ve eski M50 yükleyicisindeki yay merkezi hatası (yukarıda).
+- Beylerbeyi zemindeki ikinci çizim ve 298 m²'lik birleşik "HOL".
+- Yeni çizimlerde KONTROL çağrısı.
+- 2 m²'den küçük kabinler.

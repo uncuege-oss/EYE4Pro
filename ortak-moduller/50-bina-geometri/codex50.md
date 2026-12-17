@@ -763,3 +763,26 @@ Plan §19. Ücretli çağrı yok.
     - Oda başı sapma yoksa eski karşılaştırma kullanılır.
 - **ImportPreview:** `--test-seti --kos --referans-guncelle --referans-zorla` (kullanıcı kabulüyle kötüleşen kaydın referansını da yeniler).
 - **Test:** `BinaYorum.Regression` 95/95 (5 yeni). Test seti: 2 kayıtta kötüleşme bildirimi (B01 bölünmesi, B20); kullanıcı kabul etti (2026-12-17), referanslar yeni motordan yazıldı.
+
+## 27. Akıllı içe aktarma Faz 7 üçüncü turu: kontrol kodu eşleme ve açıklıklar — 2026-12-17
+
+Plan §20. Ücretli çağrı yok.
+
+- **Core:**
+  - `AkilliIceAktarma/KontrolKodEsleme.cs`: eski ve yeni paket metninden K/R/A/D kod eşlemesi.
+  - `AkilliIceAktarmaServisi`:
+    - Seçeneklere `KayitliKontrolPaketi`, sonuca `PaketMetni` eklendi.
+    - Önbellekten ya da arşivden gelen kontrol cevabı gerekirse eşlenir ve not düşülür.
+  - `YorumOnbellegi`: `KontrolYaz(…, paket)`, `KontrolPaketiOku`.
+  - `AkilliArsiv`: `kontrol-paketi.txt` ve `paket.txt`.
+  - `AkilliTestKosucusu`: kontrol paketini okur.
+  - `CizimOzetiServisi.Toplama.BlokOzelliginiHesapla`: yay ve daire noktalarına merkez eklenir.
+  - `CizimYorumuMotoru`:
+    - Açıklık bloğu kata geometri merkeziyle atanır.
+    - `CamPencereleri` eklendi.
+    - `DogramaEtiketleriniUygula` düz yazı (`DogramaMetni`: K/P/W) okur; ölçüsüz kod yakınlıkla eşlenir.
+- **ImportPreview:**
+  - `--kontrol --onbellege-yaz` paketi de yazar.
+  - `--test-seti` kontrol eşleme notunu gösterir.
+- **Test:** `BinaYorum.Regression` 101/101 (6 yeni). Test seti: kötüleşme yok; Beylerbeyi kapı/pencere/doğrama 26/0/0 → 42/43/48, berecik 4/0/0 → 12/2/10.
+- **Bilinen, düzeltilmeyen:** Ana toplayıcı ve `DxfKatPlaniParser`'da da `PolygonalVertexes` merkezsiz kullanılıyor. Düzeltme özeti değiştirip kayıtlı yorumları geçersiz kıldığı için geri alındı (plan §20).
