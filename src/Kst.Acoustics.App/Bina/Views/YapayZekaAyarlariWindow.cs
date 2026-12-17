@@ -37,6 +37,11 @@ public sealed class YapayZekaAyarlariWindow : Window
         string[] effortlar = ["low", "medium", "high"];
         var effort = new ComboBox { MinWidth = 120, ItemsSource = effortlar, SelectedItem = effortlar.Contains(_ayar.Effort) ? _ayar.Effort : "medium" };
         var kontrol = new CheckBox { Content = "Model kurulduktan sonra KONTROL çağrısı yap (kat görüntüleriyle denetim)", IsChecked = _ayar.KontrolYap, Foreground = Brush.Parse("#D8E6F0") };
+        var arsiv = new CheckBox
+        {
+            Content = "Yüklemeleri kalite arşivine yaz (özet, yorum, üretilen ve kaydedilen model; çizim dosyası yazılmaz)",
+            IsChecked = _ayar.ArsiveYaz, Foreground = Brush.Parse("#D8E6F0"),
+        };
 
         var kaydet = new Button { Content = "Kaydet", MinWidth = 110, Classes = { "accent" }, HorizontalContentAlignment = HorizontalAlignment.Center };
         kaydet.Click += (_, _) =>
@@ -44,6 +49,7 @@ public sealed class YapayZekaAyarlariWindow : Window
             _ayar.VarsayilanSaglayici = saglayici.SelectedIndex <= 0 ? "" : YapayZekaSaglayicilari.Tum[saglayici.SelectedIndex - 1].Kod;
             _ayar.Effort = effort.SelectedItem as string ?? "medium";
             _ayar.KontrolYap = kontrol.IsChecked == true;
+            _ayar.ArsiveYaz = arsiv.IsChecked == true;
             _ayar.Kaydet();
             Close(true);
         };
@@ -66,6 +72,7 @@ public sealed class YapayZekaAyarlariWindow : Window
                 Satir("Sağlayıcı", saglayici),
                 Satir("Effort", effort),
                 kontrol,
+                arsiv,
                 new TextBlock { Text = "API anahtarları", FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse("#C8E4F4"), Margin = new Thickness(0, 6, 0, 0) },
                 _anahtarlar,
                 _durum,

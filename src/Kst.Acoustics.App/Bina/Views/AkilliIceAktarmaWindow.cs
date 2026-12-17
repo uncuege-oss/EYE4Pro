@@ -204,6 +204,7 @@ public sealed class AkilliIceAktarmaWindow : Window
             OnbellegiKullan = onbellekKutusu?.IsChecked != false,
             KontrolYap = kontrol.IsChecked == true,
             Effort = _ayar.Effort,
+            Arsiv = _ayar.ArsiveYaz ? new AkilliArsiv() : null,
         };
         var baslat = Dugme("Başlat", vurgulu: true);
         void Guncelle()
@@ -351,6 +352,12 @@ public sealed class AkilliIceAktarmaWindow : Window
         });
         if (!string.IsNullOrWhiteSpace(s.KontrolOzeti))
             panel.Children.Add(new TextBlock { Text = "Kontrol özeti: " + s.KontrolOzeti, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#C8D8E4"), FontSize = 12 });
+        if (s.ArsivKlasoru is not null)
+            panel.Children.Add(new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#8BA4BA"), FontSize = 12,
+                Text = "Bu yükleme kalite arşivine yazıldı. M50'de kaydettiğinizde düzeltmeleriniz de arşive eklenir ve üretilen modelle farkı ölçülür (çizim dosyası arşive yazılmaz)."
+            });
         foreach (var n in s.Notlar.Take(8))
             panel.Children.Add(new TextBlock { Text = "• " + n, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#8BA4BA"), FontSize = 12 });
 

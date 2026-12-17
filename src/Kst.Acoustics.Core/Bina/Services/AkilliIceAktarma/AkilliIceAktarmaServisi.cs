@@ -22,6 +22,11 @@ public sealed class AkilliIceAktarmaSecenekleri
     public string Effort { get; init; } = "medium";
     public int YorumMaksCikis { get; init; } = 32000;
     public int KontrolMaksCikis { get; init; } = 16000;
+    /// Faz 6 test koşucusu: kayıtlı (arşivdeki) yorum ve kontrol cevabı; verilirse önbellek ve çağrı yerine bunlar kullanılır.
+    public string? KayitliYorum { get; init; }
+    public string? KayitliKontrol { get; init; }
+    /// Faz 6: verilirse yükleme arşive yazılır (plan §6).
+    public AkilliArsiv? Arsiv { get; init; }
 }
 
 /// Yapılan (ya da önbellekten karşılanan) bir yapay zekâ çağrısının kaydı.
@@ -31,13 +36,22 @@ public enum KontrolOgesiTuru { Uyari, KontrolMaddesi, Uygulandi, Reddedildi }
 
 /// M50 kontrol listesindeki bir satır; tıklanınca katı seçip hedefi vurgulamak için model nesnelerine bağlıdır.
 public sealed record AkilliKontrolOgesi(
-    string BinaAdi, BinaKat Kat, KontrolOgesiTuru Tur, string Metin, BinaOda? Oda = null, BinaAciklik? Aciklik = null, Point2D? Konum = null);
+    string BinaAdi, BinaKat Kat, KontrolOgesiTuru Tur, string Metin, BinaOda? Oda = null, BinaAciklik? Aciklik = null, Point2D? Konum = null)
+{
+    /// Faz 6: kullanıcı M50'de "Bakıldı" işaretledi. Kat notunda "[bakıldı] " önekiyle saklanır.
+    public bool Bakildi { get; set; }
+    public string NotMetni => (Bakildi ? BakildiOneki : "") + AkilliIceAktarmaServisi.OgeEtiketi(Tur) + ": " + Metin;
+    public const string BakildiOneki = "[bakıldı] ";
+}
 
 public sealed record AkilliIceAktarmaSonucu(
     List<MotorBinasi> Binalar, List<AkilliKontrolOgesi> KontrolListesi, List<AkilliCagriKaydi> Cagrilar,
     List<string> Notlar, string? KontrolOzeti)
 {
     public double ToplamTutar => Cagrilar.Where(c => !c.Onbellek).Sum(c => c.Tutar);
+    /// Faz 6: kontrol sonrası modelin ölçütleri ve arşiv klasörü (arşive yazılmadıysa null).
+    public AkilliOlcutler? Olcutler { get; init; }
+    public string? ArsivKlasoru { get; init; }
 }
 
 public sealed class AkilliIceAktarmaHatasi(string mesaj) : Exception(mesaj);
@@ -118,12 +132,21 @@ public static class AkilliIceAktarmaServisi
         var cagrilar = new List<AkilliCagriKaydi>();
         var notlar = new List<string>();
         var s = o.Saglayici;
+        var sure = Stopwatch.StartNew();
+        string yorumKaynagi;
 
         // 1. YORUM
         string yorumJson;
-        if (o.OnbellegiKullan && h.OnbellekYorumu is not null)
+        if (o.KayitliYorum is not null)
+        {
+            yorumJson = o.KayitliYorum;
+            yorumKaynagi = "arşiv";
+            cagrilar.Add(new("YORUM", "arşiv", "", 0, 0, 0, TimeSpan.Zero, true));
+        }
+        else if (o.OnbellegiKullan && h.OnbellekYorumu is not null)
         {
             yorumJson = h.OnbellekYorumu;
+            yorumKaynagi = h.OnbellekKaynagi ?? "önbellek";
             cagrilar.Add(new("YORUM", h.OnbellekKaynagi ?? "önbellek", "", 0, 0, 0, TimeSpan.Zero, true));
         }
         else
@@ -137,12 +160,13 @@ public static class AkilliIceAktarmaServisi
                 throw new AkilliIceAktarmaHatasi(c.Reddedildi ? "Yapay zekâ isteği reddetti; yorum üretilmedi."
                     : $"Yorum çağrısı tamamlanmadı ({c.Durma}). Çıkış sınırı yetmemiş olabilir.");
             yorumJson = c.Metin;
+            yorumKaynagi = $"{s.Ad} · {c.Model} · {TalimatSurumu.Yorum} · {DateTimeOffset.Now:yyyy-MM-dd HH:mm}";
         }
         var yorum = CizimYorumuSozlesmesi.Oku(yorumJson);
         var denetim = CizimYorumuDogrulayici.Denetle(yorum, h.OzetJson);
         if (!denetim.Gecerli)
             throw new AkilliIceAktarmaHatasi("Yapay zekâ yorumu bu çizime uymuyor: " + string.Join("; ", denetim.Hatalar.Take(5)));
-        if (!cagrilar[0].Onbellek) onbellek?.YorumYaz(h.CizimOzeti, yorumJson, $"{s!.Ad} · {cagrilar[0].Model} · {DateTimeOffset.Now:yyyy-MM-dd HH:mm}");
+        if (!cagrilar[0].Onbellek) onbellek?.YorumYaz(h.CizimOzeti, yorumJson, yorumKaynagi);
         notlar.AddRange(denetim.Uyarilar.Select(u => "Yorum uyarısı: " + u));
         iptal.ThrowIfCancellationRequested();
 
@@ -158,12 +182,13 @@ public static class AkilliIceAktarmaServisi
 
         // 3. KONTROL + güvenlik ağı
         string? kontrolOzeti = null;
+        string? kontrolJson = null;
         if (o.KontrolYap)
         {
             string paketMetni = paket.Metin();
-            string? kontrolJson = o.OnbellegiKullan ? onbellek?.KontrolOku(h.CizimOzeti, yorumJson) : null;
+            kontrolJson = o.KayitliKontrol ?? (o.KayitliYorum is null && o.OnbellegiKullan ? onbellek?.KontrolOku(h.CizimOzeti, yorumJson) : null);
             if (kontrolJson is not null)
-                cagrilar.Add(new("KONTROL", "önbellek", "", 0, 0, 0, TimeSpan.Zero, true));
+                cagrilar.Add(new("KONTROL", o.KayitliKontrol is not null ? "arşiv" : "önbellek", "", 0, 0, 0, TimeSpan.Zero, true));
             else if (s is not null)
             {
                 ilerleme?.Report(new(AkilliAdim.Kontrol, $"Kat görüntüleri hazırlanıyor ve yapay zekâ modeli kontrol ediyor ({s.Ad})…"));
@@ -175,7 +200,7 @@ public static class AkilliIceAktarmaServisi
                 if (c.Tamam)
                 {
                     kontrolJson = c.Metin;
-                    onbellek?.KontrolYaz(h.CizimOzeti, yorumJson, c.Metin, $"{s.Ad} · {c.Model} · {DateTimeOffset.Now:yyyy-MM-dd HH:mm}");
+                    onbellek?.KontrolYaz(h.CizimOzeti, yorumJson, c.Metin, $"{s.Ad} · {c.Model} · {TalimatSurumu.Kontrol} · {DateTimeOffset.Now:yyyy-MM-dd HH:mm}");
                 }
                 else notlar.Add(c.Reddedildi ? "Kontrol çağrısı reddedildi; model kontrolsüz açıldı."
                     : $"Kontrol çağrısı tamamlanmadı ({c.Durma}); model kontrolsüz açıldı.");
@@ -204,10 +229,14 @@ public static class AkilliIceAktarmaServisi
         {
             k.Kat.IceriAktarimNotlari.Insert(0, ozetNot);
             foreach (var oge in liste.Where(x => x.Kat == k.Kat))
-                k.Kat.IceriAktarimNotlari.Add($"{OgeEtiketi(oge.Tur)}: {oge.Metin}");
+                k.Kat.IceriAktarimNotlari.Add(oge.NotMetni);
         }
+        // 5. Ölçütler ve arşiv (Faz 6, plan §6)
+        var olcutler = await Task.Run(() => AkilliOlcum.Olc(sonuc.Binalar, liste, cagrilar.Where(c => !c.Onbellek).Sum(c => c.Tutar), h.Sure + sure.Elapsed), iptal);
+        var cikti = new AkilliIceAktarmaSonucu(sonuc.Binalar, liste, cagrilar, notlar, kontrolOzeti) { Olcutler = olcutler };
+        string? arsiv = o.Arsiv?.Yaz(h, cikti, yorumJson, kontrolJson, o, yorumKaynagi);
         ilerleme?.Report(new(AkilliAdim.Bitti, "Tamamlandı."));
-        return new AkilliIceAktarmaSonucu(sonuc.Binalar, liste, cagrilar, notlar, kontrolOzeti);
+        return cikti with { ArsivKlasoru = arsiv };
     }
 
     public static string OgeEtiketi(KontrolOgesiTuru t) => t switch

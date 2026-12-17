@@ -700,3 +700,36 @@ Plan §3, §4.6, §16. Ücretli çağrı yapılmadı; Yeşilova önbellekle uygu
     - Dosya menüsüne "Yapay Zekâ Ayarları…" eklendi.
     - Kanvasın altına kontrol listesi paneli eklendi.
 - **Test:** `BinaYorum.Regression` 72/72 (14 yeni; sahte sağlayıcı, DPAPI gidiş-dönüş). `BinaDrawingReview` 60/60: Dosya menüsü beklenen listesine "Yapay Zekâ Ayarları…" eklendi. Ayrıntı plan §16.
+
+## 24. Akıllı içe aktarma Faz 6: kalite döngüsü — 2026-12-17
+
+Plan §6, §17. Ücretli çağrı yapılmadı.
+
+- **Core** (`Bina/Services/AkilliIceAktarma/`):
+  - `AkilliArsiv.cs`:
+    - `TalimatSurumu` (şema sürümü + talimat/şema özeti).
+    - Arşiv kaydı ve yazımı: `kayit.json`, özet, yorum, kontrol, `uretilen-N.e4bina`.
+    - `DuzeltmeyiKaydet`: `duzeltilmis-N.e4bina`, `fark-N.txt`, kayda fark toplamı ve bakılan madde sayısı.
+    - Bellekteki modelin `DosyaYolu`, revizyonu ve adı kopyalama sırasında korunur.
+  - `AkilliOlcutler.cs`:
+    - `AkilliBinaOlcutu`, `AkilliOlcutler`.
+    - `AkilliOlcum.Olc`: M08 kuru çalıştırması dahil.
+    - `Karsilastir`: kötüleşme ve iyileşme ayrımı.
+    - `Asil`: iptal edilmemiş ve yansıma olmayan açıklık.
+  - `BinaFarki.cs`: üretilen ↔ düzeltilmiş model farkı; önce kimlikle, sonra geometriyle eşleşir.
+  - `AkilliTestKosucusu.cs`: kuru ve çağrılı koşu, `referans.json`.
+  - `AkilliIceAktarmaServisi`:
+    - Seçeneklere `KayitliYorum`, `KayitliKontrol` ve `Arsiv` eklendi.
+    - Sonuca `Olcutler` ve `ArsivKlasoru` eklendi.
+    - `AkilliKontrolOgesi`'ne `Bakildi` ve `NotMetni` eklendi.
+    - Önbellek kaynak satırı talimat sürümünü taşır.
+- **YapayZeka:** `YapayZekaAyarlari.ArsiveYaz` (varsayılan açık).
+- **ImportPreview:** `TestSetiKomutu.cs` (`--test-seti`; listele, `--ekle`, `--kos`, `--gonder`, `--referans-guncelle`; kötüleşmede çıkış kodu 5).
+- **App:**
+  - `AkilliIceAktarmaWindow`: arşiv seçeneği ve sonuç ekranında arşiv notu.
+  - `YapayZekaAyarlariWindow`: arşiv kutusu.
+  - `BinaGeometriWindow.AkilliIceAktarma.cs`:
+    - Arşiv kaydının izlenmesi.
+    - `AkilliDuzeltmeyiArsivle`: `KaydetYola` başarılı olunca çağrılır.
+    - Kontrol listesi satırlarında "Bakıldı" kutusu (`KontrolSatiri`, `BakildiIsaretle`).
+- **Test:** `BinaYorum.Regression` 84/84 (12 yeni). Ayrıntı plan §17.

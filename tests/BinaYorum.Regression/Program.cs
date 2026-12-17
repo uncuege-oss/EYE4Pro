@@ -462,6 +462,80 @@ Console.WriteLine("Strateji motoru (sentetik DXF, cm)");
         try { await Kst.Acoustics.Core.Bina.Services.AkilliIceAktarma.AkilliIceAktarmaServisi.CalistirAsync(h1, new() { Saglayici = sahte, OnbellegiKullan = false }, null, null, new CancellationToken(true)); }
         catch (OperationCanceledException) { iptalEdildi = true; }
         Kontrol(iptalEdildi, "İptal edilen içe aktarma OperationCanceledException ile durur");
+
+        // ── Faz 6: kalite döngüsü (arşiv, ölçütler, fark, test koşucusu; API'ye çıkmaz) ──
+        Console.WriteLine("Kalite döngüsü (Faz 6)");
+        var testArsivi = new AkilliArsiv(Path.Combine(gecici, "arsiv"));
+        var h3 = await AkilliIceAktarmaServisi.HazirlaAsync(dxfYolu, onbellek);
+        var s3 = await AkilliIceAktarmaServisi.CalistirAsync(h3, new() { Saglayici = bos, Arsiv = testArsivi }, onbellek);
+        string? kayitKlasoru = s3.ArsivKlasoru;
+        var g3 = s3.Binalar[0].Geometri;
+        Kontrol(kayitKlasoru is not null && new[] { "kayit.json", "ozet.json", "yorum.json", "kontrol.json", "uretilen-1.e4bina" }.All(f => File.Exists(Path.Combine(kayitKlasoru, f))) &&
+                testArsivi.Kayitlar().Count == 1 && g3.DosyaYolu is null && g3.GeometriRevizyon == 0,
+            "Yükleme arşive yazılır (özet, yorum, kontrol, üretilen model); bellekteki modelin yolu ve revizyonu değişmez");
+        var kayit3 = AkilliArsiv.Oku(kayitKlasoru!);
+        Kontrol(kayit3.YorumTalimati == TalimatSurumu.Yorum && kayit3.KontrolTalimati == TalimatSurumu.Kontrol && TalimatSurumu.Yorum.StartsWith("yorum-v2-") &&
+                kayit3.KaynakYolu == Path.GetFullPath(dxfYolu) && kayit3.CizimOzeti == h3.CizimOzeti && kayit3.KontrolYapildi &&
+                !Directory.GetFiles(kayitKlasoru!).Any(f => f.EndsWith(".dxf", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase)),
+            $"Arşiv kaydı talimat sürümlerini ({TalimatSurumu.Yorum}, {TalimatSurumu.Kontrol}) ve kaynak yolunu taşır; çizim dosyası kopyalanmaz");
+        var olc = s3.Olcutler!.Binalar.Single();
+        int asilKapi = g3.Katlar.Sum(k => k.Acikliklar.Count(a => AkilliOlcum.Asil(a) && a.Tip == BinaAciklikTipi.Kapi));
+        Kontrol(olc.Oda == g3.Katlar.Sum(k => k.Odalar.Count) && olc.Kapi == asilKapi && olc.Kat == 2 && kayit3.Olcutler.Binalar.Single().Oda == olc.Oda &&
+                s3.Olcutler.UygulananDuzeltme == 1 && s3.Olcutler.TutarUsd == 0,
+            $"Ölçütler: oda {olc.Oda}, adlı {olc.AdliOda}, kapı {olc.Kapi} (yansımasız), M08 eşleşmeyen {olc.M08Eslesmeyen}/{olc.M08Aciklik}");
+
+        Kontrol(BinaFarki.Hesapla(g3, BinaGeometriServisi.Ac(Path.Combine(kayitKlasoru!, "uretilen-1.e4bina"))).Toplam == 0, "Aynı modelin farkı 0");
+        var duz = BinaGeometriServisi.Ac(Path.Combine(kayitKlasoru!, "uretilen-1.e4bina"));
+        var dk = duz.Katlar.OrderByDescending(k => k.Odalar.Count).First();
+        var asiller = dk.Acikliklar.Where(AkilliOlcum.Asil).ToList();
+        int beklenenSilinenOda = dk.Odalar.Count >= 2 ? 1 : 0;
+        dk.Odalar[0].Ad = "ELLE ADLANDIRILDI";
+        if (beklenenSilinenOda == 1) dk.Odalar.RemoveAt(dk.Odalar.Count - 1);
+        if (asiller.Count >= 1) asiller[0].IptalEdildi = true;
+        if (asiller.Count >= 2)
+        {
+            var a = asiller[1];
+            double l = Math.Max(1e-9, Math.Sqrt(Math.Pow(a.Bit.X - a.Bas.X, 2) + Math.Pow(a.Bit.Y - a.Bas.Y, 2)));
+            double dx = (a.Bit.X - a.Bas.X) / l * 0.3, dy = (a.Bit.Y - a.Bas.Y) / l * 0.3;
+            a.Bas = new(a.Bas.X + dx, a.Bas.Y + dy);
+            a.Bit = new(a.Bit.X + dx, a.Bit.Y + dy);
+        }
+        var fark = AkilliArsiv.DuzeltmeyiKaydet(kayitKlasoru!, 0, duz, bakilanMadde: 3);
+        var kayitD = AkilliArsiv.Oku(kayitKlasoru!);
+        Kontrol(fark is not null && fark.AdiDegisenOda == 1 && fark.SilinenOda == beklenenSilinenOda && fark.SilinenAciklik == Math.Min(1, asiller.Count) &&
+                fark.TasinanAciklik == (asiller.Count >= 2 ? 1 : 0) && fark.EklenenOda == 0 && fark.EklenenAciklik == 0 &&
+                kayitD.Binalar[0].FarkToplami == fark.Toplam && kayitD.Binalar[0].BakilanMadde == 3 &&
+                File.Exists(Path.Combine(kayitKlasoru!, "duzeltilmis-1.e4bina")) && File.Exists(Path.Combine(kayitKlasoru!, "fark-1.txt")) && duz.DosyaYolu?.EndsWith("uretilen-1.e4bina") == true,
+            $"Kaydedilen düzeltme arşive eklenir ve fark ölçülür ({fark?.Ozet()})");
+
+        var kuru = await AkilliTestKosucusu.KuruKosAsync(kayitKlasoru!);
+        var tf = kuru.Farklar.SingleOrDefault();
+        Kontrol(kuru.Olcutler.Count == 0 && !kuru.Kotulesti && tf is not null && tf.YeniFark == fark!.Toplam && tf.ReferansFark == fark.Toplam &&
+                kuru.Sonuc.Cagrilar.All(c => c.Onbellek && c.Kaynak == "arşiv"),
+            $"Kuru test koşusu: kayıtlı yorum + kontrol yeniden uygulanır, ölçütler aynı; yeni kimlikli modelin düzeltmeye farkı geometrik eşleşmeyle aynı ({tf?.YeniFark})");
+        AkilliTestKosucusu.ReferansYaz(kuru, "test");
+        var refOku = AkilliTestKosucusu.ReferansOku(kayitKlasoru!);
+        Kontrol(refOku is not null && refOku.Olcutler.Binalar.Single().Oda == olc.Oda && refOku.Farklar.Values.Single() == fark!.Toplam && refOku.YorumTalimati == TalimatSurumu.Yorum,
+            "Kabul edilen koşu referans.json olarak yazılır ve geri okunur");
+        var kotu = olc with { AdliOda = olc.AdliOda - 1, M08Eslesmeyen = olc.M08Eslesmeyen + 2, Kapi = olc.Kapi + 1 };
+        var kars = AkilliOlcum.Karsilastir(s3.Olcutler, s3.Olcutler with { Binalar = [kotu] });
+        Kontrol(kars.Count(k => k.Kotulesti) == 2 && kars.Any(k => k.Olcut == "kapı" && !k.Kotulesti && !k.Iyilesti),
+            "Karşılaştırma: adlı oda azalması ve M08 eşleşmeyen artışı kötüleşme; kapı sayısı değişimi tarafsız");
+        var iyi = AkilliOlcum.Karsilastir(s3.Olcutler, s3.Olcutler with { Binalar = [olc with { DusmeyenEtiket = Math.Max(0, olc.DusmeyenEtiket - 1) }] });
+        Kontrol(olc.DusmeyenEtiket == 0 || iyi.Single().Iyilesti, "Karşılaştırma: düşmeyen etiket azalması iyileşme");
+        Kontrol(AkilliOlcum.Karsilastir(s3.Olcutler, new AkilliOlcutler()).Single().Kotulesti, "Karşılaştırma: kaybolan yapı kötüleşme");
+
+        var cagrili = new SahteSaglayici(i => i.SemaAdi == "cizim_yorumu" ? yorumJson : kontrolJson);
+        var ucretli = await AkilliTestKosucusu.KosAsync(kayitKlasoru!, cagrili, kontrolCagir: false);
+        Kontrol(cagrili.Istekler.Count == 1 && cagrili.Istekler[0].SemaAdi == "cizim_yorumu" && ucretli.ReferansKaynagi.Contains("kuru") &&
+                ucretli.Olcutler.Count == 0 && !ucretli.Kotulesti && ucretli.Sonuc.ToplamTutar > 0,
+            "Çağrılı test koşusu: yalnız YORUM yeniden çağrılır, referans aynı ayarla kayıtlı yorumun kuru koşusudur");
+
+        var oge = s3.KontrolListesi.First(k => k.Tur == KontrolOgesiTuru.KontrolMaddesi);
+        string notOnce = oge.NotMetni;
+        int notSira = oge.Kat.IceriAktarimNotlari.IndexOf(notOnce);
+        oge.Bakildi = true;
+        Kontrol(notSira >= 0 && oge.NotMetni == AkilliKontrolOgesi.BakildiOneki + notOnce, "Bakıldı işareti kat notunda önekle saklanır");
     }
     finally { try { Directory.Delete(gecici, true); } catch (IOException) { } }
 }

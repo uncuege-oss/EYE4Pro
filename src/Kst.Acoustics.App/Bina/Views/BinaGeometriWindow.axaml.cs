@@ -431,6 +431,7 @@ public partial class BinaGeometriWindow : Window
             BinaGeometriServisi.Kaydet(_vm.Geo, path);
             _vm.TemizIsaretle();
             _vm.DurumMesaji = $"Kaydedildi: {Path.GetFileName(path)}  (Rev. {_vm.Geo.GeometriRevizyon})";
+            AkilliDuzeltmeyiArsivle();
             return true;
         }
         catch (Exception ex)

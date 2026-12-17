@@ -16,6 +16,8 @@ public sealed class YapayZekaAyarlari
     public string VarsayilanSaglayici { get; set; } = "";
     public string Effort { get; set; } = "medium";
     public bool KontrolYap { get; set; } = true;
+    /// Faz 6: her yüklemeyi kalite döngüsü arşivine yaz (özet, yorum, kontrol, üretilen ve düzeltilmiş model; DWG yazılmaz).
+    public bool ArsiveYaz { get; set; } = true;
     /// Değişken adı → DPAPI ile şifrelenmiş anahtarın Base64'ü.
     public Dictionary<string, string> SifreliAnahtarlar { get; set; } = new(StringComparer.Ordinal);
 

@@ -1,7 +1,7 @@
 # M50 — Tek Hamlede DWG → Bina Geometrisi Planı (B yolu: yerel dönüşüm + özet + Claude API)
 
-> **Durum:** Sürüm 6 (2026-12-16). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
-> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22). **Faz 5 (M50 arayüzü)** tamamlandı (§16, codex50 §23).
+> **Durum:** Sürüm 7 (2026-12-17). **Faz 1 (çizim özeti)**, **Faz 0 (dış program yönetimi)**, **Faz 2 (YORUM fizibilitesi)**
+> ve **Faz 3 (strateji motoru)** tamamlandı — sonuçlar §10–§13 ve codex50 §17–§20. **Faz 4 (KONTROL çağrısı + güvenlik ağı)** tamamlandı (§15, codex50 §22). **Faz 5 (M50 arayüzü)** tamamlandı (§16, codex50 §23). **Faz 6 (kalite döngüsü)** tamamlandı (§17, codex50 §24).
 > **Seçilen yol (B):** DWG bilgisayarda ODA File Converter ile DXF'e çevrilir. Programın C# motoru
 > çizimin özetini çıkarır. Yorum gerektiren kararları Claude API verir. Modeli yine C# motoru kurar.
 > `.e4bina` formatı değişmez.
@@ -221,7 +221,7 @@ aynı katalog oradan da kullanılır.
 | **3. Strateji motoru** ✅ | Yorumu uygulayan C# motoru + yeni okuyucular; Yeşilova uçtan uca | ≥108 adlı mahal (**116**); kapı/pencere sayıları doğrama etiketleriyle tutarlı (**kısmen**: 153/313 etiket eşleşti, §13); M08 kuru çalıştırmada eşleşmeyen açıklık (**0**) | Faz 2 yorumu yeniden kullanıldı; harcama yok |
 | **4. KONTROL çağrısı + güvenlik ağı** ✅ | Kat görüntüleri, düzeltme şeması, güvenli uygulama, M08 kuru çalıştırma | Kontrol çağrısı Yeşilova'da en az bir gerçek hatayı yakalıyor (**✓** K1 WC odası "104 MERDİVEN" adlıydı, düzeltildi); bozuk öneriler reddediliyor (**✓**, elle 12 öneride 8 ret; gerçek çağrıda 2 zararlı silme reddedildi) | ChatGPT tek çağrı **$0,074** |
 | **5. M50 arayüzü** ✅ | Tek buton, ilerleme/iptal, kontrol listesi, API anahtarı ayarı, çevrimdışı mod | Kullanıcı tek hamlede yükleyip düzeltip kaydediyor (**✓** Yeşilova uygulamada önbellekle uçtan uca açıldı; kontrol listesi tıklanınca çizimde gösteriliyor; kaydetme mevcut M50 akışı) | Önbellekle ücretsiz; kullanımda yükleme başına onaylı |
-| **6. Kalite döngüsü** | Arşiv, fark ölçümü, test koşucusu, talimat sürümleme | Her değişiklik test setinde ölçülüyor | Test başına, onayla |
+| **6. Kalite döngüsü** ✅ | Arşiv, fark ölçümü, test koşucusu, talimat sürümleme | Her değişiklik test setinde ölçülüyor (**✓** kuru koşu ücretsiz; çağrılı koşu onaylı; kötüleşmede çıkış kodu 5) | Kuru koşu ücretsiz; çağrılı koşu test başına, onayla |
 | **7. Zor dosyalar** | Yeni DWG'lerle strateji sözlüğünü genişletme | Ölçütler dosya çeşitliliğiyle iyileşiyor | Onayla |
 
 - Faz 0 ile Faz 1 birbirinden bağımsızdır; paralel yürüyebilir.
@@ -530,4 +530,74 @@ Uygulamada akıllı içe aktarma artık M50'nin ana yükleme düğmesi. Yeşilov
 **Açık kalanlar:**
 - Uygulamada ücretli bir çağrıyla (önbelleksiz) uçtan uca deneme yapılmadı. İlk gerçek kullanımda kullanıcı onayıyla yapılacak.
 - M50'de kaydetme mevcut akışla yapılıyor; akıllı içe aktarılmış bir binanın kaydedilip yeniden açılması uygulamada ayrıca denenmedi.
-- Kontrol listesindeki maddeler kullanıcı düzelttikçe kendiliğinden kapanmıyor. "Bakıldı" işareti Faz 6'ya bırakıldı.
+- Kontrol listesindeki maddeler kullanıcı düzelttikçe kendiliğinden kapanmıyor. "Bakıldı" işareti Faz 6'da eklendi (§17).
+
+## 17. Faz 6 sonucu — kalite döngüsü (2026-12-17)
+
+Her yükleme artık arşive yazılıyor. Kullanıcının M50'de kaydettiği düzeltme de arşive ekleniyor ve üretilen modelle farkı ölçülüyor. Arşiv kayıtları test setidir: strateji motoru, güvenlik ağı ya da talimat değişikliği bu sette ölçülüyor ve kötüleşme çıkış koduyla bildiriliyor. Ücretli çağrı yapılmadı.
+
+**Arşiv** (`%LOCALAPPDATA%\EYE4PRO\akilli-ice-aktarma\arsiv\<tarih>-<çizim özeti>\`):
+- `kayit.json`: kaynak adı ve yolu, çizimin SHA-256'sı, talimat sürümleri, yorumun kaynağı, effort, çağrı kayıtları, ölçütler, yapı listesi.
+- `ozet.json`, `yorum.json`, `kontrol.json`.
+- Yapı başına `uretilen-N.e4bina`: kontrol düzeltmeleri uygulanmış, kullanıcıya açılan model.
+- Kullanıcı M50'de kaydettikçe `duzeltilmis-N.e4bina` ve `fark-N.txt`. Kayıt her kaydetmede güncellenir; son hal geçerlidir. `kayit.json`'a fark toplamı ve "bakıldı" işaretli madde sayısı yazılır.
+- Kaynak DWG/DXF arşive kopyalanmaz (§6: yalnız izinle). Test koşucusu çizimi kayıtlı yolundan okur. Çizim değişmişse SHA-256 tutmaz ve kayıt atlanır.
+- Yapay Zekâ Ayarları'nda "Yüklemeleri kalite arşivine yaz" kutusu (varsayılan açık). Arşive yazılamaması içe aktarmayı durdurmaz.
+
+**Talimat sürümleme:** `TalimatSurumu.Yorum` / `.Kontrol` = şema sürümü + talimat ve şema metninin SHA-256 özetinin ilk 8 hanesi (bugün `yorum-v2-26116a65`, `kontrol-v1-15bf3b4a`). Metin değişince sürüm kendiliğinden değişir. Arşiv kaydı ve önbellek kaynak satırı sürümü taşır.
+
+**Ölçütler** (`AkilliOlcum`, kontrol sonrası model, yapı başına):
+- oda ve adlı oda (adı kattaki bir mahal etiketiyle aynı);
+- düşmeyen mahal etiketi;
+- alan hatası: yazılı alanı olan odalarda bağıl sapmanın medyanı ve %15'i aşan oda sayısı;
+- kapı ve pencere (komşu yüz yansımaları sayılmaz);
+- eşleşen doğrama etiketi;
+- M08 kuru çalıştırmada eşleşmeyen açıklık;
+- yükleme düzeyinde kontrol maddesi, yerel uyarı, uygulanan/reddedilen öneri, ödenen tutar ve süre.
+
+**Fark** (`BinaFarki`, plan §6 "fark = hata ölçüsü"):
+- Silinen/eklenen kat, silinen/eklenen oda, adı değişen oda, sınırı değişen oda (alan %1 ya da 0,05 m² üstü, merkez 5 cm üstü), silinen/eklenen/taşınan (5 cm ya da genişlik 5 cm üstü)/tipi değişen açıklık.
+- İptal edilen açıklık silinmiş sayılır; yansımalar sayılmaz.
+- Eşleştirme önce kimlikle, sonra geometriyle yapılır: oda merkezleri karşılıklı olarak birbirinin poligonunda, yoksa ≤0,5 m ve alan oranı 0,8–1,25; açıklık orta noktası ≤0,4 m ve paralel. Böylece yeniden üretilen (kimlikleri yeni) model de kullanıcının düzeltmesiyle karşılaştırılabiliyor.
+
+**Test koşucusu** (`AkilliTestKosucusu`, komut satırı `ImportPreview --test-seti`):
+```
+--test-seti [--arsiv klasör]                    kayıtları listeler
+--test-seti --ekle <dwg|dxf>                    önbellekteki yorum/kontrolle ücretsiz yükleyip arşive ekler
+--test-seti --kos [--kayit ad]                  kuru (ücretsiz) koşu
+            [--gonder --saglayici claude|chatgpt [--kontrol-cagir] [--effort medium]]   ÜCRETLİ
+            [--referans-guncelle]
+```
+- **Kuru koşu (ücretsiz):** kayıtlı yorum ve kontrol cevabı bugünkü motor ve güvenlik ağıyla yeniden uygulanır. Strateji motoru ve güvenlik ağı değişiklikleri böyle ölçülür. Referans `referans.json`; yoksa arşivlendiği andaki ölçütler.
+- **Çağrılı koşu (ücretli):** YORUM bugünkü talimatla yeniden çağrılır; KONTROL yalnız `--kontrol-cagir` ile (eski kontrol cevabı eski yorumun oda kodlarına bağlı olduğu için yeni yoruma uygulanmaz). Referans, aynı kontrol ayarıyla kayıtlı yorumdan yapılan kuru koşudur; fark yalnız talimattan ya da modelden gelir. Toplam en fazla tutar gösterilir, "evet" yazılmadan çağrı yapılmaz, etkileşimsiz çalıştırmada reddedilir.
+- **Kötüleşme:** yapı kaybı; daha az kat, adlı oda ya da eşleşen doğrama etiketi; daha çok düşmeyen etiket, M08 eşleşmeyen açıklık ya da alanı sapan oda; alan hatası medyanında 1 puandan fazla artış; düzeltilmiş modele farkın artması. Oda, kapı ve pencere sayısı değişimi tarafsız raporlanır (doğrusu düzeltilmiş modele farktan anlaşılır).
+- Çıkış kodu 5: en az bir kayıtta kötüleşme var; değişiklik yayınlanmamalı (§6). `--referans-guncelle` yalnız kötüleşmeyen kayıtların referansını yeniler. Her koşunun raporu `arsiv\test-kosulari\` altına yazılır.
+
+**M50 kontrol listesi — "Bakıldı":**
+- Uygulanmış düzeltme dışındaki her maddenin başında bir kutu var. İşaretlenen madde soluklaşır, listenin sonuna iner ve başlıktaki "bekliyor" sayısından düşer.
+- İşaret kat notunda `[bakıldı] ` önekiyle saklanır; `.e4bina` formatı değişmedi. İşaret binayı kaydedilmemiş yapar.
+
+**Yeşilova (ücretsiz, önbellekteki yorum ve kontrolle):**
+- `--test-seti --ekle` kaydı oluşturdu (19 sn).
+  - Kütüphane: 4 kat, 29 oda (16 adlı), düşmeyen etiket 7/31, 30 kapı, 2 pencere, doğrama 25/62, M08 eşleşmeyen 0/42.
+  - Spor Kompleksi: 4 kat, 100 oda (100 adlı), düşmeyen etiket 21/134, 125 kapı, 24 pencere, doğrama 128/251, M08 eşleşmeyen 0/249.
+  - Alan hatası medyanı iki yapıda da ≈%0. Net alan poligonları yazılı alanla birebir; sapan oda 5/16 ve 2/100.
+- `--kos`: ölçütler değişmedi, çıkış kodu 0. İlk koşu ölçümdeki bir hatayı da gösterdi: kapı sayısı yansımaları da sayıyordu (40 ve 214); düzeltildi.
+
+**Testler:** `BinaYorum.Regression` 84/84 (12 yeni). Sahte sağlayıcıyla, API'ye çıkmadan:
+- arşivin içeriği ve bellekteki modelin yolunun ve revizyonunun değişmemesi;
+- talimat sürümü;
+- ölçütler;
+- aynı modelin farkının 0 olması;
+- düzeltmenin (ad, silinen oda, iptal ve taşınan açıklık) doğru sayılması;
+- kuru koşuda yeni kimlikli modelin düzeltmeye farkının geometrik eşleşmeyle aynı çıkması;
+- referansın yazılıp okunması;
+- kötüleşme ve iyileşme ayrımı;
+- çağrılı koşuda yalnız YORUM çağrısı;
+- "Bakıldı" notu.
+
+**Açık kalanlar:**
+- Kayıtlı `.e4bina` yeniden açıldığında kontrol listesi paneli kat notlarından yeniden kurulmuyor. Notlar "İçe Aktarma Raporu"nda okunabilir.
+- Çağrılı test koşusu gerçek bir sağlayıcıyla denenmedi; ilk talimat değişikliğinde kullanıcı onayıyla yapılacak.
+- Test seti şimdilik tek çizim (Yeşilova). Faz 7'de yeni DWG'ler eklenecek.
+- Uygulamada "Bakıldı" kutusu, arşive yazma ve kaydedince fark ölçümü elle denenmedi (dosya seçme penceresi arka plan denetimine kapalı). Hat ve arşiv işlevleri regresyonda sınandı; arayüz yalnız derlendi.

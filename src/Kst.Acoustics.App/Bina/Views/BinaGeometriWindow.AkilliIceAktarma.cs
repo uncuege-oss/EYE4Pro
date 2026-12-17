@@ -17,6 +17,10 @@ public partial class BinaGeometriWindow
     private List<AkilliKontrolOgesi> _kontrolListesi = [];
     private bool _kontrolAbone;
     private bool _kontrolListesiYazilirken;
+    // Faz 6: açık binanın arşiv kaydı; kaydedildikçe düzeltilmiş model arşive eklenir (plan §6).
+    private string? _akilliArsivKlasoru;
+    private int _akilliBinaSirasi;
+    private Kst.Acoustics.Core.Bina.Models.BinaGeometri? _akilliGeo;
 
     private async void AkilliIceAktar_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
@@ -45,11 +49,24 @@ public partial class BinaGeometriWindow
         _vm.Kirlet(); // kaydedilmemiş yeni bina
         _sonIceriAktarmaCizimi = null;
         _sonIceriAktarmaRaporu = null;
+        _akilliArsivKlasoru = sonuc.Sonuc.ArsivKlasoru;
+        _akilliBinaSirasi = sonuc.SeciliBina;
+        _akilliGeo = geo;
         KontrolListesiAyarla(sonuc.Sonuc.KontrolListesi.Where(k => geo.Katlar.Contains(k.Kat)).ToList());
         PlanCanvas?.FitAll();
         int bakilacak = _kontrolListesi.Count(k => k.Tur != KontrolOgesiTuru.Uygulandi);
         _vm.DurumMesaji = $"{geo.BinaAdi}: {geo.Katlar.Count} kat, {geo.Katlar.Sum(k => k.Odalar.Count)} oda, " +
                           $"{geo.Katlar.Sum(k => k.Acikliklar.Count(a => !a.IptalEdildi))} açıklık. Kontrol listesinde {bakilacak} madde var; kaydetmeden önce gözden geçirin.";
+    }
+
+    /// Akıllı içe aktarılmış bina kaydedildi: düzeltilmiş hali arşive eklenir ve üretilen modelle farkı durum çubuğuna yazılır.
+    private void AkilliDuzeltmeyiArsivle()
+    {
+        if (_akilliArsivKlasoru is null || !ReferenceEquals(_akilliGeo, _vm.Geo)) return;
+        int bakilan = _kontrolListesi.Count(k => k.Bakildi);
+        var fark = AkilliArsiv.DuzeltmeyiKaydet(_akilliArsivKlasoru, _akilliBinaSirasi, _vm.Geo, bakilan);
+        if (fark is not null)
+            _vm.DurumMesaji += $"  ·  Kalite arşivi: üretilen modele göre {fark.Toplam} düzeltme ({fark.Ozet()}).";
     }
 
     private async void YapayZekaAyarlari_OnClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -106,38 +123,75 @@ public partial class BinaGeometriWindow
         bool tum = KontrolTumKatlar.IsChecked == true;
         var kat = _vm.SeciliKat;
         var ogeler = _kontrolListesi.Where(k => tum || k.Kat == kat)
-            .OrderBy(k => k.Tur switch { KontrolOgesiTuru.KontrolMaddesi => 0, KontrolOgesiTuru.Uyari => 1, KontrolOgesiTuru.Reddedildi => 2, _ => 3 })
+            .OrderBy(k => k.Bakildi)
+            .ThenBy(k => k.Tur switch { KontrolOgesiTuru.KontrolMaddesi => 0, KontrolOgesiTuru.Uyari => 1, KontrolOgesiTuru.Reddedildi => 2, _ => 3 })
             .ToList();
         _kontrolListesiYazilirken = true;
         KontrolListesiList.ItemsSource = ogeler.Select(o => new ListBoxItem
         {
             Tag = o,
-            Padding = new Avalonia.Thickness(10, 4),
-            Content = new TextBlock
-            {
-                TextWrapping = TextWrapping.Wrap, FontSize = 12,
-                Foreground = Brush.Parse(o.Tur switch
-                {
-                    KontrolOgesiTuru.Uygulandi => "#5FC48A", KontrolOgesiTuru.Reddedildi => "#8FA5B8",
-                    KontrolOgesiTuru.KontrolMaddesi => "#F0D060", _ => "#F0A04B",
-                }),
-                Text = (o.Tur switch
-                {
-                    KontrolOgesiTuru.Uygulandi => "✓ Düzeltildi: ", KontrolOgesiTuru.Reddedildi => "– Uygulanmayan öneri: ",
-                    KontrolOgesiTuru.KontrolMaddesi => "● Kontrol: ", _ => "▲ Uyarı: ",
-                }) + (tum ? o.Kat.Ad + " · " : "") + o.Metin
-            }
+            Padding = new Avalonia.Thickness(6, 2, 10, 2),
+            Content = KontrolSatiri(o, tum)
         }).ToList();
         _kontrolListesiYazilirken = false;
+        KontrolBasligiYenile();
+    }
+
+    /// Faz 6: madde satırı; uygulanmış düzeltme dışındaki maddelerde "Bakıldı" kutusu vardır.
+    private Control KontrolSatiri(AkilliKontrolOgesi o, bool tum)
+    {
+        var metin = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            Opacity = o.Bakildi ? 0.45 : 1,
+            Foreground = Brush.Parse(o.Tur switch
+            {
+                KontrolOgesiTuru.Uygulandi => "#5FC48A", KontrolOgesiTuru.Reddedildi => "#8FA5B8",
+                KontrolOgesiTuru.KontrolMaddesi => "#F0D060", _ => "#F0A04B",
+            }),
+            Text = (o.Tur switch
+            {
+                KontrolOgesiTuru.Uygulandi => "✓ Düzeltildi: ", KontrolOgesiTuru.Reddedildi => "– Uygulanmayan öneri: ",
+                KontrolOgesiTuru.KontrolMaddesi => "● Kontrol: ", _ => "▲ Uyarı: ",
+            }) + (tum ? o.Kat.Ad + " · " : "") + o.Metin
+        };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("28,*") };
+        if (o.Tur != KontrolOgesiTuru.Uygulandi)
+        {
+            var kutu = new CheckBox { IsChecked = o.Bakildi, MinWidth = 0, Padding = new Avalonia.Thickness(0), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            ToolTip.SetTip(kutu, "Bakıldı");
+            Avalonia.Automation.AutomationProperties.SetName(kutu, "Bakıldı");
+            kutu.IsCheckedChanged += (_, _) =>
+            {
+                BakildiIsaretle(o, kutu.IsChecked == true);
+                metin.Opacity = o.Bakildi ? 0.45 : 1;
+            };
+            grid.Children.Add(kutu);
+        }
+        Grid.SetColumn(metin, 1);
+        grid.Children.Add(metin);
+        return grid;
+    }
+
+    /// Maddeyi bakıldı işaretler; kat notundaki satır "[bakıldı] " önekiyle güncellenir (format değişmez, `.e4bina` ile saklanır).
+    private void BakildiIsaretle(AkilliKontrolOgesi o, bool bakildi)
+    {
+        if (o.Bakildi == bakildi) return;
+        string eski = o.NotMetni;
+        o.Bakildi = bakildi;
+        int i = o.Kat.IceriAktarimNotlari.IndexOf(eski);
+        if (i >= 0) o.Kat.IceriAktarimNotlari[i] = o.NotMetni;
+        _vm.Kirlet();
         KontrolBasligiYenile();
     }
 
     private void KontrolBasligiYenile()
     {
         var kat = _vm.SeciliKat;
-        int buKat = _kontrolListesi.Count(k => k.Kat == kat && k.Tur != KontrolOgesiTuru.Uygulandi);
-        int toplam = _kontrolListesi.Count(k => k.Tur != KontrolOgesiTuru.Uygulandi);
-        KontrolListesiBaslik.Text = $"KONTROL LİSTESİ · bu katta {buKat}, toplam {toplam} madde";
+        int buKat = _kontrolListesi.Count(k => k.Kat == kat && k.Tur != KontrolOgesiTuru.Uygulandi && !k.Bakildi);
+        int toplam = _kontrolListesi.Count(k => k.Tur != KontrolOgesiTuru.Uygulandi && !k.Bakildi);
+        int bakilan = _kontrolListesi.Count(k => k.Bakildi);
+        KontrolListesiBaslik.Text = $"KONTROL LİSTESİ · bu katta {buKat}, toplam {toplam} madde bekliyor" + (bakilan > 0 ? $" · {bakilan} bakıldı" : "");
     }
 
     private void KontrolListesi_SelectionChanged(object? sender, SelectionChangedEventArgs e)

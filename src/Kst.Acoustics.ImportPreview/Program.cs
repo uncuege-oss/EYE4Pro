@@ -2,6 +2,8 @@ using Kst.Acoustics.Core.Geometry;
 using Kst.Acoustics.Core.Importing;
 using Kst.Acoustics.Core.Projects;
 
+if (args.Contains("--test-seti"))
+    return await TestSetiKomutu.CalistirAsync(args);
 if (args.Contains("--kontrol"))
     return await CizimKontrolKomutu.CalistirAsync(args);
 if (args.Contains("--uret"))
