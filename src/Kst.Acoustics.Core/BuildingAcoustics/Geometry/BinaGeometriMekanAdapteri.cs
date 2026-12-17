@@ -7,6 +7,7 @@ using Kst.Acoustics.Core.Bina.Models;
 using Kst.Acoustics.Core.BuildingAcoustics.Models;
 using Kst.Acoustics.Core.BuildingAcoustics.Parsers;
 using Kst.Acoustics.Core.Common.Geometry;
+using CizimKontrolPaketi = Kst.Acoustics.Core.Bina.Services.CizimKontrolPaketi;
 
 namespace Kst.Acoustics.Core.BuildingAcoustics.Geometry;
 
@@ -226,6 +227,7 @@ public static class BinaGeometriMekanAdapteri
             BolmeKoordinatlariniHizala(mekan, oda.Poligon);
             mekan.Ad = oda.Ad;
             mekan.Poligon = oda.Poligon.Select(p => new Point2D(p.X, p.Y)).ToList();
+            mekan.IcSinirlar = oda.IcSinirlar.Select(h => h.ToList()).ToList();
             mekan.Alan = oda.AlanM2;
             mekan.Yukseklik = oda.YukseklikOverrideM ?? kaynak.KatYuksekligiM;
             mekan.TabanKotuOverrideM = oda.TabanKotuOverrideM;
@@ -269,7 +271,11 @@ public static class BinaGeometriMekanAdapteri
         var duvarlar = hedef.Mekanlar.SelectMany(m => m.Bolmeler).Where(b => b.HasGeometry).ToList();
         foreach (var b in duvarlar) b.Acikliklar.RemoveAll(a => a.GeometridenGelir);
         int eslesen = 0;
-        foreach (var a in kaynak.Acikliklar.Where(a => !a.IptalEdildi))
+        // Önce asıl açıklığı işle. M50'nin karşı yüzde çizdiği yansıma, M08'in
+        // aynı ortak bölmeye zaten aktardığı kapıyı ikinci kez delmemeli.
+        var aktif = kaynak.Acikliklar.Where(a => !a.IptalEdildi)
+            .OrderBy(CizimKontrolPaketi.Yansima);
+        foreach (var a in aktif)
         {
             // Ortak bölme duvar eksenine taşınır (OdaTespitServisi: 0,80 m'ye kadar kalınlık → yüzden 0,40 m);
             // oda yüzüne çizilmiş açıklık kalın iç duvarda yalnız ikinci, komşulu bölmelerle sınırlı geçişte bulunur.
@@ -291,6 +297,20 @@ public static class BinaGeometriMekanAdapteri
                 var orta = OrtaNokta(bas, bit);
                 double yukseklik = a.YukseklikM > 0 ? a.YukseklikM
                     : BinaAciklik.VarsayilanYukseklik(a.Tip);
+                var tip = a.Tip == BinaAciklikTipi.Kapi ? BolmeAcikligiTipi.Kapi : BolmeAcikligiTipi.Pencere;
+                if (CizimKontrolPaketi.Yansima(a))
+                {
+                    var mevcut = hedefBolme.Acikliklar.FirstOrDefault(x => x.GeometridenGelir &&
+                        x.Tip == tip && Math.Abs(x.Genislik-a.GenislikM) < .02 &&
+                        Math.Abs(x.Yukseklik-yukseklik) < .02 &&
+                        Math.Abs(x.EsikYuksekligiM-a.EsikYuksekligiM) < .02 &&
+                        KareMesafe(OrtaNokta(x.Baslangic,x.Bitis),orta) < .02*.02);
+                    if (mevcut != null)
+                    {
+                        mevcut.YapiElemani ??= atamalar.GetValueOrDefault(a.Id);
+                        continue;
+                    }
+                }
 
                 // Terfi: aynı konumda elle eklenmiş (AciklikId'siz) açıklık varsa
                 // çift kayıt oluşturma — elle kaydı düşür, malzemesini devral.
@@ -309,9 +329,7 @@ public static class BinaGeometriMekanAdapteri
                 hedefBolme.Acikliklar.Add(new BolmeAcikligi
                 {
                     AciklikId = a.Id,
-                    Tip = a.Tip == BinaAciklikTipi.Kapi
-                        ? BolmeAcikligiTipi.Kapi
-                        : BolmeAcikligiTipi.Pencere,
+                    Tip = tip,
                     Baslangic = bas,
                     Bitis = bit,
                     Genislik = a.GenislikM,

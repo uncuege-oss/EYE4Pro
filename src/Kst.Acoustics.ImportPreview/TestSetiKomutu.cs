@@ -93,6 +93,13 @@ internal static class TestSetiKomutu
                 foreach (var b in t.Sonuc.Olcutler?.Binalar ?? []) Yaz("  " + AkilliOlcum.Satir(b));
                 foreach (var cg in t.Sonuc.Cagrilar.Where(x => !x.Onbellek))
                     Yaz($"  Çağrı {cg.Asama}: {cg.Model}, {cg.Giris:N0}/{cg.Cikis:N0} token, {cg.Sure.TotalSeconds:F0} sn, ${cg.Tutar:F3}");
+                foreach (var kat in t.Sonuc.Binalar.SelectMany(b => b.Geometri.Katlar))
+                {
+                    var govdeler = kat.Odalar.Where(o => o.Ad.Contains("(havuz gövdesi)")).ToList();
+                    if (kat.IcBolmeKapilari.Count + kat.SuYuzeyleri.Count + govdeler.Count == 0) continue;
+                    var kodlar = string.Join(", ", kat.IcBolmeKapilari.GroupBy(a => a.Kaynak).Select(g => $"{g.Key} × {g.Count()}"));
+                    Yaz($"  {kat.Ad} · {kat.IcBolmeKapilari.Count} iç bölme kapısı ({kodlar}), {kat.SuYuzeyleri.Count} su yüzeyi, {govdeler.Count} havuz gövdesi ({govdeler.Sum(o => o.AlanM2):0.##} m²)");
+                }
                 if (t.Olcutler.Count == 0) Yaz("  Ölçütler referansla aynı.");
                 foreach (var o in t.Olcutler)
                     Yaz($"  {(o.Kotulesti ? "KÖTÜ " : o.Iyilesti ? "İYİ  " : "     ")} {o.Bina}: {o.Olcut} {o.Onceki} → {o.Yeni}");

@@ -61,7 +61,8 @@ public static class BinaGeometriM08ExportServisi
                     YukseklikOverrideM = Math.Abs(mekan.Yukseklik - kat.KatYuksekligi) > 1e-9 && mekan.Yukseklik > 0
                         ? mekan.Yukseklik
                         : null,
-                    Poligon = mekan.Poligon.Select(p => new Point2D(p.X, p.Y)).ToList()
+                    Poligon = mekan.Poligon.Select(p => new Point2D(p.X, p.Y)).ToList(),
+                    IcSinirlar = mekan.IcSinirlar.Select(h => h.ToList()).ToList()
                 });
             }
 

@@ -826,3 +826,32 @@ Plan §23.
   - `AkilliIceAktarmaWindow`: seçili sağlayıcının altında seçiciler, canlı tutar, Başlat'ta tercih kaydı; seçili sağlayıcı olaydan izlenir.
 - **ImportPreview:** `YapayZekaCagrisi.ModelSec/EffortSec/Giris/Cikis`; komutlar ekrandaki seçimi varsayılan alır.
 - **Test:** `BinaYorum.Regression` 116/116 (7 yeni); başsız Avalonia ekran görüntüleriyle iki pencere denendi.
+
+
+## 31. Akıllı içe aktarmada kesitten kat doğrulama — 2026-12-17
+
+M50, katları birleştirmeden önce yorumda kesit olarak işaretlenen paftalardaki kot yazılarını ve kat başlıklarını okur. Aynı bloktaki en az iki plan kotu, aynı kot sütununda ve aynı düşey ölçekte bulunmalıdır. En az iki ayrı pafta bütün katlar için aynı sıra farkını doğrularsa kat adları ve sıraları güncellenir. Plan kotları korunur. Aynı paftanın iki tarafındaki tekrarlar tek oy sayılır. Son katın yüksekliği de iki paftanın doğruladığı üst sınırdan alınabilir.
+
+Yeşilova’da kütüphanenin +4,50 m katı 2. Kat, üst sınırı +8,00 m ve kat yüksekliği 3,50 m olarak doğrulandı. Spor bloğunun +6,00 m katı 1. Kat olarak kaldı. Düzeltme kaynak yorumu değiştirmeden her akıllı içe aktarmada uygulanır. Önceden kaydedilen bina dosyaları kendiliğinden değişmez.
+
+## 32. Kat hizası ve eksik mahal sınırları — 2026-12-17
+
+Akıllı içe aktarma aynı blokta iki doğrultuda tekrarlanan duvarları karşılaştırır. En az on farklı duvar çizgisiyle ve belirgin tek bir ötelemeyle doğrulanan kayma kat başlangıcına uygulanır. Eksik mahal sınırları başka kattan veya simetrik kanattan alınırken ad, yazılı alan, hedefteki duvarlar, etiket konumu ve mevcut odalarla kesişim denetlenir.
+
+Merdiven kollarını basamak dizileri ve sahanlık duvarı belirler. Kapalı alan çizilmemiş paftalarda, açık sıva hatları kasa konumu ve doğrultusuyla kapanabiliyorsa dar kabinler korunur. Çift kanatlar karşılıklı yay ve ortak ölçüyle bir kapı sayılır. Aynı odanın içindeki kabin kapıları turuncu, su yüzeyleri mavi gösterilir. M08 bunları ayrı oda duvarı veya hava hacmi olarak kullanmaz.
+
+Yeşilova kontrolünde 155 adlı oda, 127 oda kapısı, 127 iç bölme kapısı, 54 pencere ve 294/310 doğrama eşleşmesi elde edildi. Eski referansın kat adı ve mahal adından oluşturduğu anahtar, kesitle değişen kat adlarını izleyemiyor. Arşivde kayıp görünen 26 kayıt kütüphane paftalarının özgün kotlarıyla ve mahal etiketlerinin tekrar sayısıyla ayrıca kontrol edildi. Referans değiştirilmedi.
+
+## 33. Cam grupları, menfezler ve net zemin alanı — 2026-12-17
+
+M50, bir doğrama etiketinin kapsadığı kapı ve cam panellerin kimliklerini `BinaKat.OzelDogramalar` içinde birlikte saklar. Paralel kasa çizgileriyle doğrulanan cam bölümler sıfır eşikli pencere olarak aktarılır. Mevcut kapılar korunur. Karşı duvarda mahal değiştiğinde panel bölünür. Ölçüsü, iç çizgisi ve duvarı doğrulanan menfezler mor gösterilir ve M08’in kapı veya pencere hesabına katılmaz.
+
+`NetZeminAlaniM2`, ortak hacmin kendi su yüzeylerinin birleşimini oda sınırında kırpar ve zeminden bir kez düşer. Yazılı alanla karşılaştırmada bu değer kullanılır. Akustik hacim için tam poligon korunur. Birden fazla açıklıklı hollerde kasa uçları tek bir yol veriyorsa sıva sınırı izlenir ve ayrı modellenen merdivenler çıkarılır. Tekrarlanan ıslak hacimlerde kapalı net kontur ancak aynı blokta, mahal adı ve alanı uyduğunda, yerel duvar ve örtüşme kontrollerini geçtiğinde taramayı düzeltebilir.
+
+Yeşilova’nın özgün DWG’sinde 310/310 doğrama eşleşti. Dokuz menfez ve yedi cam grubundaki on iki yeni panelle pencere sayısı 66 oldu. Z53 net zemini 927,40 m². Özgün çizimdeki on alan yazısı geometriden %15’in üzerinde ayrılıyor. Ayrı DWG kontrol kopyasında bu on yazı ölçülen alanlarla güncellendi. B01’in üç konumundaki değerler bölge ölçümüdür. Özgün 1.280 m² toplamının kapsamı belirsizdir. İçe aktarma kaynak DWG üzerinde değişiklik yapmaz.
+
+## 34. İç içe mahaller ve havuz çevresi — 2026-12-17
+
+`BinaOda.Poligon` dış sınırı, `IcSinirlar` içindeki boşlukları taşır. Önceki kayıtlarda iç sınır listesi boş başlar. Aynı kotta bir oda diğerini bütünüyle çevreliyorsa yalnız en yakın üst oda iç sınır alır. Kısmi kesişmeler otomatik olarak kesilmez. Nokta seçimi ve çakışma kontrolünde tüm halkalar kullanılır. Döşeme ve tavan, boşluklar çıkarılarak üçgenlere ayrılır. Duvarlar yalnız gerçek dış ve iç kenarlardan üretilir. M08’e geçişte net alan, iç duvarlar ve komşuluk korunur. Ortak duvar eksenine düşen eş açıklıklar her yüzde bir kez sayılır.
+
+Yeşilova bodrumunda ayrı net mahal poligonu bulunmayan sirkülasyon, aynı paftadaki sıva, duvar, komşu mahal ve doğrulanmış kapı eşiklerinden bulunur. Havuzların dış duvarları ile aradaki kapalı bölmeler tek bağlı iç sınırdır. Dış kontur 1.511,85 m², iç sınır 686,65 m², dolaşım 825,20 m². Zemin kattaki Z53 farklı bir durumdur. Su yüzeyleri aynı salonun hava hacminde kalır. Mevcut kayıtlar kendiliğinden yeniden taranmaz.

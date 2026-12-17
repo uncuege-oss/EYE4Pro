@@ -536,6 +536,157 @@ Console.WriteLine("Strateji motoru (sentetik DXF, cm)");
         int notSira = oge.Kat.IceriAktarimNotlari.IndexOf(notOnce);
         oge.Bakildi = true;
         Kontrol(notSira >= 0 && oge.NotMetni == AkilliKontrolOgesi.BakildiOneki + notOnce, "Bakıldı işareti kat notunda önekle saklanır");
+        // Bağımsız kabin kapısı ve üst katta ortak alan içindeki havuz.
+        dxf.Entities.Add(Kutu(1250, 900, 1750, 1300, "DUVAR"));
+        dxf.Entities.Add(Kutu(5100, 800, 6000, 1600, "ODA"));
+        dxf.Entities.Add(Kutu(5200, 900, 5700, 1300, "SU"));
+        Ekle(mahal, 5450, 1100, 0, "MAHAL", ("AD", "YÜZME HAVUZU"), ("NO", "105"), ("ALAN", "20"));
+        Ekle(mahal, 5850, 1450, 0, "MAHAL", ("AD", "KORİDOR"), ("NO", "106"), ("ALAN", "52"));
+        Ekle(dog, 300, 300, 0, "DIMPK", ("KOD", "LK"), ("EN", "85"), ("BOY", "210"));
+        Ekle(dog, 450, 300, 0, "DIMPK", ("KOD", "LK"), ("EN", "85"), ("BOY", "210"));
+        for (int n = 0; n < 2; n++)
+            dxf.Entities.Add(new netDxf.Entities.Arc(new netDxf.Vector2(260, 300), 80, 0, 90) { Layer = new netDxf.Tables.Layer("YAY") });
+        var ekYorum = yorum with { Aciklik = yorum.Aciklik with { YayKatmanlari = ["YAY"] } };
+        var ekGeo = CizimYorumuMotoru.Uygula(dxf, ekYorum).Binalar.Single().Geometri;
+        var altKat = ekGeo.Katlar.Last();
+        Kontrol(altKat.Odalar.Count(o => o.Ad.Contains("havuz gövdesi") && o.AlanM2 == 20) == 1, "Havuz gövdesi alt katın kendi kapalı sınırından üretilir");
+        Kontrol(ekGeo.Katlar.First().SuYuzeyleri.SingleOrDefault()?.AlanM2 == 20, "Su yüzeyi aynı salonda ikinci hava hacmi oluşturmaz");
+        var salonKat = ekGeo.Katlar.First();
+        var salon = salonKat.Odalar.Single(o => o.Ad == "106 KORİDOR");
+        Kontrol(salon.AlanM2 == 72 && salonKat.NetZeminAlaniM2(salon) == 52,
+            "Su yüzeyi dolaşım alanından düşer, ortak hava hacminin tabanı korunur");
+        var salonBina = CizimYorumuMotoru.Uygula(dxf,ekYorum).Binalar.Single();
+        Kontrol(AkilliOlcum.Olc(salonBina).OdaAlanSapmalari["1. Kat|106 KORİDOR"] == 0,
+            "Yazılı havuz çevresi alanı net zeminle karşılaştırılır");
+        Kontrol(altKat.IcBolmeKapilari.Count == 1 && altKat.IcBolmeKapilari[0].YukseklikM == 2.1, "Tekrarlı yay bir iç kapı üretir, tek başına LK etiketi üretmez");
+        string ekYol = Path.Combine(gecici, "havuz.e4bina");
+        BinaGeometriServisi.Kaydet(ekGeo, ekYol);
+        var tekrarAc = BinaGeometriServisi.Ac(ekYol);
+        Kontrol(tekrarAc.Katlar.First().SuYuzeyleri.Count == 1 && tekrarAc.Katlar.Last().IcBolmeKapilari.Count == 1, "İç kapı ve su yüzeyi kayıt sonrasında korunur");
+        var ayrik = ekYorum with { Paftalar = [ekYorum.Paftalar[0], ekYorum.Paftalar[1] with { Bina = "Başka" }] };
+        Kontrol(!CizimYorumuMotoru.Uygula(dxf, ayrik).Binalar.Single().Geometri.Katlar.Last().Odalar.Any(o => o.Ad.Contains("havuz gövdesi")), "Farklı bina kısımları arasında havuz aktarılmaz");
+        dxf.Entities.Add(Kutu(1850, 900, 2050, 1200, "DUVAR"));
+        dxf.Entities.Add(Kutu(5800, 900, 6000, 1200, "SU"));
+        Ekle(mahal, 5900, 1000, 0, "MAHAL", ("AD", "KÜÇÜK HAVUZ"), ("NO", "107"), ("ALAN", "6"));
+        var ikiHavuz = CizimYorumuMotoru.Uygula(dxf, ekYorum).Binalar.Single().Geometri;
+        Kontrol(Math.Abs(ikiHavuz.Katlar.Last().OriginOffset.X - 0.5) < .001, "İki ortak sınır alt katın yarım metrelik pafta kaymasını düzeltir");
+        Kontrol(ikiHavuz.Katlar.First().SuYuzeyleri.Count == 2 && ikiHavuz.Katlar.Last().Odalar.Count(o => o.Ad.Contains("havuz gövdesi")) == 2,
+            "İki farklı havuz ayrı sınırlarla korunur");
+        Kontrol(!ikiHavuz.Katlar.Last().Odalar.Any(o => o.IcSinirlar.Count > 0),
+            "Çevre duvarı olmayan iki gövdeden sirkülasyon tahmin edilmez");
+        var disDuvar = Kutu(1120, 750, 2180, 1500, "DUVAR");
+        var havuzDuvari = Kutu(1225,875,1775,1325,"DUVAR");
+        dxf.Entities.Add(disDuvar);
+        dxf.Entities.Add(havuzDuvari);
+        var halkaGeo = CizimYorumuMotoru.Uygula(dxf,ekYorum).Binalar.Single().Geometri;
+        var cevre = halkaGeo.Katlar.Last().Odalar.SingleOrDefault(o => o.Ad.Contains("SİRKÜLASYON"));
+        Kontrol(cevre is { IcSinirlar.Count: 2 } && Math.Abs(cevre.AlanM2-(79.5-24.75-6)) < .001 &&
+            cevre.Icerir(cevre.Merkez), "Kapalı çevre iki havuzun dış yüzlerini çıkarır ve tek sirkülasyon mahalli oluşturur");
+        string halkaYol = Path.Combine(gecici,"cevre.e4bina");
+        BinaGeometriServisi.Kaydet(halkaGeo,halkaYol);
+        var yuklenen = BinaGeometriServisi.Ac(halkaYol).Katlar.Last().Odalar.Single(o => o.IcSinirlar.Count==2);
+        Kontrol(yuklenen.AlanM2 == 48.75 && Math.Abs(yuklenen.NetPoligonAlani()-48.75)<.001 &&
+            yuklenen.Icerir(yuklenen.Merkez),"Kayıt sonrası iki boşluk, etiket yeri ve net alan korunur");
+        dxf.Entities.Remove(disDuvar);
+        dxf.Entities.Remove(havuzDuvari);
+        void Ciz(double x, double y, double u, double v, string katman) =>
+            dxf.Entities.Add(new netDxf.Entities.Line(new netDxf.Vector2(x,y),new netDxf.Vector2(u,v))
+                { Layer = new netDxf.Tables.Layer(katman) });
+        // Yan odanın 80 cm dışında yazan merdiven, iki paralel kol ve sahanlık.
+        Ekle(mahal, 1100, 250, 0, "MAHAL", ("AD", "MERDİVEN"), ("NO", "004"), ("ALAN", "14.85"));
+        Ciz(1040, 100, 1370, 100, "DUVAR");
+        for (int n = 0; n <= 10; n++)
+        {
+            Ciz(1040, 250+n*30,1190,250+n*30,"BASAMAK");
+            Ciz(1220, 250+n*30,1370,250+n*30,"BASAMAK");
+        }
+        Ekle(dog, 100, 350, 0, "DIMPK", ("KOD", "P8"), ("EN", "100"), ("BOY", "70"));
+        Ekle(pen, 4000+1550,300,90,"PEKA");
+        Ciz(90,310,90,390,"PEKA");
+        Ekle(dog, 800, 500, 0, "DIMPK", ("KOD", "AK"), ("EN", "180"), ("BOY", "240"));
+        dxf.Entities.Add(new netDxf.Entities.Arc(new netDxf.Vector2(710,500),90,0,90) { Layer = new netDxf.Tables.Layer("YAY") });
+        dxf.Entities.Add(new netDxf.Entities.Arc(new netDxf.Vector2(890,500),90,90,180) { Layer = new netDxf.Tables.Layer("YAY") });
+        var deneme = CizimYorumuMotoru.Uygula(dxf,ekYorum).Binalar.Single().Geometri.Katlar.Last();
+        Kontrol(deneme.Odalar.Any(o => o.Ad == "004 MERDİVEN" && Math.Abs(o.AlanM2-14.85)<.01) &&
+            deneme.Odalar.Any(o => o.Ad=="002 ARŞİV"), "Merdiven etiketi yakındaki arşive taşınmaz, basamakların tamamı modellenir");
+        Kontrol(deneme.Acikliklar.Count(a => a.Kaynak=="yorum:AK" && Math.Abs(a.GenislikM-1.8)<.01)==1,
+            "İki karşılıklı yay ve tek ölçü etiketi bir çift kanatlı giriş oluşturur");
+        Kontrol(!deneme.Acikliklar.Any(a => a.Kaynak=="yorum:P8"), "Tek çizgi pencere için yeterli değildir");
+        Ciz(95,310,95,390,"PEKA");
+        var pencereli = CizimYorumuMotoru.Uygula(dxf,ekYorum).Binalar.Single().Geometri.Katlar.Last();
+        Kontrol(pencereli.Acikliklar.Any(a => a.Kaynak=="yorum:P8" && a.Tip==BinaAciklikTipi.Pencere &&
+            a.GenislikM==1 && Math.Abs(a.YukseklikM-.7)<.001), "Paralel kasa çizgileri ve P etiketi pencereyi duvarda tamamlar");
+        void OrtakDuvarlar(bool dikey)
+        {
+            foreach (double ofset in new[] { 0, 4200.0 })
+                for (int i = 0; i < 6; i++)
+                {
+                    double x = ofset + 1600 + i * 150, y = 200 + i * 95;
+                    if (dikey) Ciz(x,y,x,y+80+i*5,"DUVAR");
+                    else Ciz(x,y,x+90+i*6,y,"DUVAR");
+                }
+        }
+        OrtakDuvarlar(false);
+        var tekYon = CizimYorumuMotoru.Uygula(dxf,ekYorum).Binalar.Single().Geometri.Katlar.First();
+        Kontrol(!tekYon.IceriAktarimNotlari.Any(n => n.Contains("ortak duvar")), "Tek yönde tekrarlanan çizgiler katı kaydırmaz");
+        OrtakDuvarlar(true);
+        var ikiYon = CizimYorumuMotoru.Uygula(dxf,ekYorum).Binalar.Single().Geometri.Katlar.First();
+        Kontrol(ikiYon.IceriAktarimNotlari.Any(n => n.Contains("ortak duvar")) &&
+            Math.Abs(ikiYon.OriginOffset.X - tekYon.OriginOffset.X + 2) < .001, "İki yönde doğrulanan 2 m pafta kayması düzeltilir");
+        var farkliBlok = CizimYorumuMotoru.Uygula(dxf,ayrik).Binalar.Single().Geometri.Katlar.First();
+        Kontrol(!farkliBlok.IceriAktarimNotlari.Any(n => n.Contains("ortak duvar")), "Farklı bina kısımları ortak duvar eşleştirmesinden etkilenmez");
+        // İki parça sıva hattı. Arada pencere ve kapı, içeride iki WC kabini var.
+        var tarama = yorum with
+        {
+            Paftalar = [yorum.Paftalar[0] with { Bolge = [2100, 1000, 2950, 1900] }],
+            OdaKaynagi = new("duvar_boslugu", [], ["SIVA"], "yuksek", "")
+        };
+        void Siva(params netDxf.Vector2[] noktalar) => dxf.Entities.Add(new netDxf.Entities.Polyline2D(noktalar, false)
+            { Layer = new netDxf.Tables.Layer("SIVA") });
+        Siva(new(2300,1200), new(2200,1200), new(2200,1600), new(2300,1600));
+        Siva(new(2400,1200), new(2520,1200), new(2520,1320), new(2535,1320),
+            new(2535,1200), new(2700,1200), new(2700,1600), new(2400,1600));
+        Ekle(mahal, 2500, 1450, 0, "MAHAL", ("AD", "WC"), ("NO", "005"), ("ALAN", "19.82"));
+        Ekle(pen, 2300, 1200, 0, "PEKA");
+        Ekle(kapi, 2300, 1600, 0, "KAPI");
+        var wc = CizimYorumuMotoru.Uygula(dxf,tarama).Binalar.Single().Geometri.Katlar.Single();
+        Kontrol(wc.Odalar.Any(o => o.Ad == "005 WC" && Math.Abs(o.AlanM2 - 19.82) < .001),
+            "Kapı ve pencere kasalarında kapanan sıva konturu dar kabin alanlarını korur");
+        Kontrol(wc.Acikliklar.Any(a => a.Tip == BinaAciklikTipi.Kapi) && wc.Acikliklar.Any(a => a.Tip == BinaAciklikTipi.Pencere),
+            "Ayrı duvar çizgileri arasındaki iki açıklık da odaya bağlanır");
+        var camYorum = tarama with { OdaKaynagi = new("kapali_poligon_katmani", ["TESTODA"], [], "yuksek", "") };
+        dxf.Entities.Add(Kutu(2150,1080,2850,1600,"TESTODA"));
+        Ekle(dog,2400,1600,0,"DIMPK",("KOD","CK3"),("EN","700"),("BOY","280"));
+        Ekle(dog,2550,1080,90,"DIMPK",("KOD","M1"),("EN","40"),("BOY","60"));
+        Ekle(dog,2850,1330,0,"DIMPK",("KOD","C2"),("EN","280"),("BOY","280"));
+        Ciz(2530,1080,2570,1080,"gorunus");
+        Ciz(2150,1600,2300,1600,"PEKA");
+        Ciz(2390,1600,2850,1600,"PEKA");
+        var tekCizgi = CizimYorumuMotoru.Uygula(dxf,camYorum).Binalar.Single().Geometri.Katlar.Single();
+        Kontrol(tekCizgi.OzelDogramalar.Count == 0, "Ölçü ve tek çizgi menfez veya cam grubu oluşturmaya yetmez");
+        Ciz(2532.5,1082,2567.5,1082,"gorunus");
+        Ciz(2150,1595,2300,1595,"PEKA");
+        Ciz(2390,1595,2850,1595,"PEKA");
+        Ciz(2850,1190,2850,1470,"PEKA");
+        Ciz(2845,1190,2845,1470,"PEKA");
+        var camBina = CizimYorumuMotoru.Uygula(dxf,camYorum).Binalar.Single();
+        var camKat = camBina.Geometri.Katlar.Single();
+        var menfez = camKat.OzelDogramalar.SingleOrDefault(d => d.Tur == DogramaTuru.Menfez);
+        Kontrol(menfez is { GenislikM: .4, YukseklikM: .6 } && Math.Abs(menfez.Bas.Y)<.001 &&
+            !camKat.Acikliklar.Any(a=>a.Kaynak=="yorum:M1"), "Menfez yerel koordinatta kalır ve akustik pencere sayılmaz");
+        var ck = camKat.OzelDogramalar.SingleOrDefault(d => d.Kod == "CK3");
+        var parcalar = camKat.Acikliklar.Where(a => ck?.AciklikIdleri.Contains(a.Id)==true).ToList();
+        Kontrol(ck?.GenislikM == 7 && parcalar.Count(a => a.Tip==BinaAciklikTipi.Kapi)==1 &&
+            parcalar.Count==3 && Math.Abs(parcalar.Sum(a=>a.GenislikM)-7)<.001,
+            "Merkezden kaçık CK3 etiketi iki cam panel ve mevcut tek kapıyı kapsar");
+        Kontrol(camKat.OzelDogramalar.Any(d => d.Kod == "C2" && d.Tur == DogramaTuru.SabitCam) &&
+            camKat.Acikliklar.Any(a => a.Kaynak=="yorum:C2" && a.EtkinEsikYuksekligiM==0) &&
+            camBina.Katlar.Single().EslesenDogramaEtiketi==3, "Sabit cam, kapı grubu ve menfez birer etiket olarak sayılır");
+        string grupYol = Path.Combine(gecici,"grup.e4bina");
+        BinaGeometriServisi.Kaydet(camBina.Geometri,grupYol);
+        var acilan = BinaGeometriServisi.Ac(grupYol).Katlar.Single();
+        Kontrol(acilan.OzelDogramalar.Count==3 && acilan.OzelDogramalar.SelectMany(d=>d.AciklikIdleri)
+            .All(id=>acilan.Acikliklar.Any(a=>a.Id==id)), "Kayıtta doğrama ve panel kimlikleri korunur");
     }
     finally { try { Directory.Delete(gecici, true); } catch (IOException) { } }
 }
@@ -558,6 +709,51 @@ Console.WriteLine("Metin katmanı mahal okuyucusu ve çerçeve hücreleri (Faz 7
         Notlar = [],
     };
 
+    // İç içe üç alan ve bağımsız ikinci bir boşluk. Koordinatları orijinden uzak tut.
+    var icDxf = new netDxf.DxfDocument();
+    icDxf.Entities.Add(Kutu(0, 0, 3000, 2000, "PAFTA"));
+    icDxf.Entities.Add(Kutu(300,300,2300,1500,"ODA"));
+    icDxf.Entities.Add(Kutu(500,500,1300,1300,"ODA"));
+    icDxf.Entities.Add(Kutu(700,700,900,900,"ODA"));
+    icDxf.Entities.Add(Kutu(1600,500,2100,1300,"ODA"));
+    foreach (var yazi in new[]{Yazi("KORİDOR",1200,1400,20), Yazi("DEPO",1000,1100,20),
+                 Yazi("ŞAFT",800,800,20),Yazi("TEKNİK ODA",1800,1000,20),
+                 Yazi("136,00 m2",1200,1370,15), Yazi("60,00 m2",1000,1070,15),
+                 Yazi("4,00 m2",800,770,15), Yazi("40,00 m2",1800,970,15)})
+        icDxf.Entities.Add(yazi);
+    var icGeo = CizimYorumuMotoru.Uygula(icDxf,MetinYorumu("kapali_poligon_katmani",["ODA"])).Binalar.Single().Geometri;
+    var icKat = icGeo.Katlar.Single();
+    var halka = icKat.Odalar.Single(o => o.Ad == "KORİDOR");
+    Kontrol(icKat.Odalar.Count == 4 && halka.IcSinirlar.Count == 2 && halka.AlanM2 == 136 &&
+        icKat.Odalar.Single(o => o.Ad == "DEPO").AlanM2 == 60 && icKat.Odalar.Sum(o => o.AlanM2) == 240,
+        "İç içe odalarda her boşluk yalnız doğrudan çevreleyen alandan düşer");
+    Kontrol(halka.Icerir(new(1,1)) && !halka.Icerir(new(5,5)) && !halka.Icerir(new(15,5)) &&
+        icKat.Odalar.Count(o => o.Icerir(new(5,5))) == 1, "Seçim ve normalizasyon iç halkaları korur");
+    var yuzeyler = Bina3DGorunumServisi.YuzeyleriOlustur(icGeo).Where(s => s.OwnerId == halka.Id).ToList();
+    double TabanAlani(string kategori) => yuzeyler.Where(s => s.Category == kategori).Sum(s =>
+        Kst.Acoustics.Core.Common.Geometry.PoligonYardimci.Alan(s.Vertices.Select(p =>
+            new Kst.Acoustics.Core.Common.Geometry.Point2D(p.X,p.Y)).ToList()));
+    Kontrol(Math.Abs(TabanAlani("Doseme")-136) < .001 && Math.Abs(TabanAlani("Tavan")-136) < .001 &&
+        yuzeyler.Count(s => s.Category=="Duvar")==12, "3B iç sınırlar boyunca duvar üretir, boşluklara döşeme ve tavan koymaz");
+    var icProje = new Kst.Acoustics.Core.BuildingAcoustics.Models.BinaProje();
+    icKat.Acikliklar.Add(new BinaAciklik { Bas=new(1.81,4),Bit=new(1.81,5),GenislikM=1, Kaynak="yorum:K1-yansima" });
+    icKat.Acikliklar.Add(new BinaAciklik { Bas=new(2,4),Bit=new(2,5),GenislikM=1, Kaynak="yorum:K1" });
+    Kst.Acoustics.Core.BuildingAcoustics.Geometry.BinaGeometriMekanAdapteri.Uygula(icProje,icGeo);
+    var koridor = icProje.Katlar.Single().Mekanlar.Single(m => m.Ad=="KORİDOR");
+    var icGeri = Kst.Acoustics.Core.BuildingAcoustics.Geometry.BinaGeometriM08ExportServisi.GeometriyeCevir(icProje);
+    Kontrol(koridor.IcSinirlar.Count == 2 && koridor.Alan == 136 && koridor.Bolmeler.Count == 12 &&
+        icGeri.Katlar.Single().Odalar.Single(o=>o.Ad=="KORİDOR").IcSinirlar.Count==2,
+        "M08'e gidiş ve dönüşte tek mekân, iki iç sınır ve net alan korunur");
+    Kontrol(koridor.Bolmeler.Sum(b => b.Acikliklar.Count) == 1 &&
+        icProje.Katlar.Single().Mekanlar.Single(m => m.Ad=="DEPO").Bolmeler.Sum(b=>b.Acikliklar.Count)==1,
+        "İç duvardaki kapı ve yansıması M08'de her yüzde yalnız bir kez sayılır");
+    var teknik = icKat.Odalar.Single(o => o.Ad=="TEKNİK ODA");
+    var dar = teknik.Poligon.Select(p => p with { X = p.X>15 ? p.X-1 : p.X }).ToList();
+    Kontrol(IcAlanServisi.OrtakSiniriGuncelle(icKat.Odalar,teknik,dar) && halka.AlanM2==144,
+        "İç odanın daraltılması yalnız doğrudan çevreleyen odaya alan kazandırır");
+    teknik.Poligon = dar;
+    Kontrol(IcAlanServisi.OrtakSiniriGuncelle(icKat.Odalar,teknik,null) &&
+        halka.IcSinirlar.Count == 1 && halka.AlanM2 == 176,"İç oda silindiğinde diğer boşluk korunur");
     // 1) Kapalı poligon + metin adları. Ad yazıları 20 cm; notlar 10 cm; kodlar ve alanlar 15 cm.
     var dxf = new netDxf.DxfDocument();
     dxf.Entities.Add(Kutu(0, 0, 3000, 2000, "PAFTA"));
@@ -588,6 +784,50 @@ Console.WriteLine("Metin katmanı mahal okuyucusu ve çerçeve hücreleri (Faz 7
         "Not, kod ve tablo yazıları oda adı olmaz");
     Kontrol(r1.MahalEtiketi == 3 && r1.YerlesmeyenMahalEtiketi == 0,
         $"Odaların dışındaki yazı (LOBİ) etiket sayılmaz: etiket {r1.MahalEtiketi}, düşmeyen {r1.YerlesmeyenMahalEtiketi}");
+
+    // Kesitlerin her birinde iki farklı kot sistemi aynı +0,50 değerini içeriyor.
+    MotorSonucu KesitDene(int sayi, bool celiski = false, bool eksik = false)
+    {
+        var doc = new netDxf.DxfDocument();
+        var y = MetinYorumu("kapali_poligon_katmani", ["ODA"]);
+        y.Paftalar.Clear();
+        for (int i = 0; i < 2 + sayi; i++)
+        {
+            int x = 4000 * i;
+            doc.Entities.Add(Kutu(x, 0, x + 3000, 2000, "PAFTA"));
+            if (i < 2)
+            {
+                doc.Entities.Add(Kutu(x + 100, 100, x + 600, 500, "ODA"));
+                doc.Entities.Add(Yazi("OFİS", x + 300, 250, 20));
+                doc.Entities.Add(Yazi("20.00 m²", x + 300, 220, 16));
+                y.Paftalar.Add(new($"C{i+1}", "kat_plani", i == 0 ? "Zemin Kat" : "1. Kat", i,
+                    .5 + i * 4, "A", null, "orta", ""));
+                continue;
+            }
+            y.Paftalar.Add(new($"C{i+1}", "kesit", "Kesit", 0, null, "", null, "yuksek", ""));
+            bool ters = celiski && i == 3;
+            void Yaz(string metin, int dx, int dy) => doc.Entities.Add(Yazi(metin, x + dx, dy, 20));
+            Yaz("853.50(+0.50)", 300, 300);
+            Yaz("ZEMİN KAT", 300, 400);
+            if (!eksik)
+            {
+                Yaz("862,00 (+0,50)", 1800, 300);
+                Yaz(ters ? "ZEMİN KAT" : "1. KAT", 1800, 400);
+            }
+            Yaz("866.00(+4.50)", 1800, 700);
+            Yaz(ters ? "1. KAT" : "2. KAT", 1800, 800);
+            Yaz("869.50(+8.00)", 1800, 1050);
+        }
+        return CizimYorumuMotoru.Uygula(doc, y);
+    }
+    var kesitKatlari = KesitDene(2).Binalar.Single().Geometri.Katlar;
+    Kontrol(kesitKatlari.First().Ad == "2. Kat" && kesitKatlari.Last().Ad == "1. Kat" &&
+        kesitKatlari.First().TabanKotuM == 4.5, "Ortak kotlu iki blokta kesitler kat adını ve sırasını düzeltir, kotu korur");
+    Kontrol(kesitKatlari.First().KatYuksekligiM == 3.5 && kesitKatlari.Last().KatYuksekligiM == 4,
+        "Son kat yüksekliği kesitteki üst sınırdan alınır");
+    Kontrol(KesitDene(1).Binalar.Single().Geometri.Katlar.First().Ad == "1. Kat", "Tek kesit planın kat adını değiştirmez");
+    Kontrol(KesitDene(2, celiski: true).Binalar.Single().Geometri.Katlar.First().Ad == "1. Kat", "Çelişen kesitlerden otomatik düzeltme yapılmaz");
+    Kontrol(KesitDene(2, eksik: true).Binalar.Single().Geometri.Katlar.First().Ad == "1. Kat", "Başka bir kot sisteminden eksik kat tamamlanmaz");
 
     // 2) Duvar boşluğu: pafta çerçevesi ve antet bölmeleri de duvar katmanında; yalnız binanın odaları kalmalı.
     var dxf2 = new netDxf.DxfDocument();

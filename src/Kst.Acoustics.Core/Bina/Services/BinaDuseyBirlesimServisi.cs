@@ -259,20 +259,17 @@ public static class BinaDuseyBirlesimServisi
     {
         if (kucukOda.Poligon.Count < 3) return null;
 
-        double cx = kucukOda.Poligon.Average(p => p.X) + kucukKat.OriginOffset.X;
-        double cy = kucukOda.Poligon.Average(p => p.Y) + kucukKat.OriginOffset.Y;
-        var centroidWorld = new Point2D(cx, cy);
+        var merkez = kucukOda.Merkez;
+        var yerel = new Point2D(merkez.X + kucukKat.OriginOffset.X - hedefKat.OriginOffset.X,
+            merkez.Y + kucukKat.OriginOffset.Y - hedefKat.OriginOffset.Y);
 
         BinaOda? best = null;
         double bestAlan = -1;
         foreach (var aday in hedefKat.Odalar)
         {
             if (aday.Poligon.Count < 3) continue;
-            var adayWorld = aday.Poligon
-                .Select(p => new Point2D(p.X + hedefKat.OriginOffset.X, p.Y + hedefKat.OriginOffset.Y))
-                .ToList();
-            if (!NoktaPoligonIcinde(centroidWorld, adayWorld)) continue;
-            double alan = PoligonAlan(adayWorld);
+            if (!aday.Icerir(yerel)) continue;
+            double alan = aday.NetPoligonAlani();
             if (alan > bestAlan)
             {
                 bestAlan = alan;
@@ -280,29 +277,5 @@ public static class BinaDuseyBirlesimServisi
             }
         }
         return best;
-    }
-
-    private static bool NoktaPoligonIcinde(Point2D p, IReadOnlyList<Point2D> poly)
-    {
-        bool inside = false;
-        for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
-        {
-            var pi = poly[i]; var pj = poly[j];
-            if ((pi.Y > p.Y) != (pj.Y > p.Y) &&
-                p.X < (pj.X - pi.X) * (p.Y - pi.Y) / ((pj.Y - pi.Y) + double.Epsilon) + pi.X)
-                inside = !inside;
-        }
-        return inside;
-    }
-
-    private static double PoligonAlan(IReadOnlyList<Point2D> poly)
-    {
-        double area = 0;
-        for (int i = 0; i < poly.Count; i++)
-        {
-            int j = (i + 1) % poly.Count;
-            area += poly[i].X * poly[j].Y - poly[j].X * poly[i].Y;
-        }
-        return Math.Abs(area) / 2.0;
     }
 }

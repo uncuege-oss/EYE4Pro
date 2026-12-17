@@ -241,11 +241,10 @@ public sealed class DuseyMekanBirlesimServisi
         foreach (var aday in hedefKat.Mekanlar)
         {
             if (aday.Poligon == null || aday.Poligon.Count < 3) continue;
-            var adayWorld = aday.Poligon
-                .Select(p => new Point2D(p.X + hedefKat.OriginOffset.X, p.Y + hedefKat.OriginOffset.Y))
-                .ToList();
-            if (!PointInPolygon(centroidWorld, adayWorld)) continue;
-            double alan = PolygonArea(adayWorld);
+            var sinirlar = aday.DunyaSinirlari(hedefKat.OriginOffset);
+            if (!PointInPolygon(centroidWorld, sinirlar[0]) ||
+                sinirlar.Skip(1).Any(h => PointInPolygon(centroidWorld, h))) continue;
+            double alan = PolygonArea(sinirlar[0]) - sinirlar.Skip(1).Sum(h => PolygonArea(h));
             if (alan > bestAlan)
             {
                 bestAlan = alan;

@@ -8,6 +8,17 @@ using Kst.Acoustics.Core.Common.Geometry;
 
 namespace Kst.Acoustics.Core.Bina.Models;
 
+public enum DogramaTuru { Menfez, SabitCam, CamKapiGrubu }
+
+/// Bir ölçü etiketi birden fazla açıklığı kapsayabilir. Menfezler için
+/// kapı veya pencere oluşturulmaz. Ölçüler ve konum katın yerel metre birimindedir.
+public sealed record BinaDograma(string Kod, DogramaTuru Tur, Point2D Bas, Point2D Bit,
+    double GenislikM, double YukseklikM, List<string> AciklikIdleri)
+{
+    public BinaDograma Tasi(Func<Point2D, Point2D> donusum) =>
+        this with { Bas = donusum(Bas), Bit = donusum(Bit) };
+}
+
 public class BinaKat : IBinaKat, INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -81,6 +92,25 @@ public class BinaKat : IBinaKat, INotifyPropertyChanged
 
     public ObservableCollection<BinaOda> Odalar { get; set; } = new();
     public List<BinaAciklik> Acikliklar { get; set; } = new();
+
+    // İç bölme kapıları akustik oda sınırında değildir. Su yüzeyleri de ayrı hava hacmi oluşturmaz.
+    public List<BinaAciklik> IcBolmeKapilari { get; set; } = new();
+    public List<BinaOda> SuYuzeyleri { get; set; } = new();
+    public List<BinaDograma> OzelDogramalar { get; set; } = new();
+
+    /// Ortak hacmi değiştirmeden, bu odanın kendi su yüzeylerini dolaşım alanından düşer.
+    /// Geometri düzenlenirse yalnız hâlâ odanın içinde kalan birleşik yüzey kullanılır.
+    public double NetZeminAlaniM2(BinaOda oda) => NetZeminAlaniM2(oda, SuYuzeyleri);
+
+    internal static double NetZeminAlaniM2(BinaOda oda, List<BinaOda> yuzeyler)
+    {
+        if (yuzeyler.Count == 0 || oda.KaynakMahalAdlari.Count < 2) return oda.AlanM2;
+        var su = yuzeyler.Where(s => oda.KaynakMahalAdlari.Contains(s.Ad) && s.Poligon.Count >= 3)
+            .Select(s => s.Poligon).ToList();
+        if (su.Count == 0) return oda.AlanM2;
+        var ortak = ClipperAdaptor.Kesisim(oda.Sinirlar(), ClipperAdaptor.Birlestir(su));
+        return Math.Max(0, Math.Round(oda.AlanM2 - ClipperAdaptor.NetAlan(ortak), 2));
+    }
 
     public int OdaSayisi => Odalar.Count;
     public int AciklikSayisi => Acikliklar.Count;

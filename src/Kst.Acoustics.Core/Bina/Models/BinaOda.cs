@@ -49,6 +49,24 @@ public class BinaOda : IBinaOda, INotifyPropertyChanged
 
     public List<Point2D> Poligon { get; set; } = new();
 
+    /// Dış sınırın içinde kalan, odaya ait olmayan kapalı bölgeler.
+    /// Dış halka ile ters yönde tutulur. İçerideki odanın kendi sınırı duvarın öteki yüzü olabilir.
+    public List<List<Point2D>> IcSinirlar { get; set; } = [];
+
+    public IEnumerable<List<Point2D>> Sinirlar() => IcSinirlar.Prepend(Poligon);
+
+    public bool Icerir(Point2D nokta) => PoligonYardimci.IsPointInside(nokta, Poligon) &&
+        !IcSinirlar.Any(h => PoligonYardimci.IsPointInside(nokta, h));
+
+    public double NetPoligonAlani() => Math.Abs(ClipperAdaptor.IsaretliAlan(Poligon)) -
+        IcSinirlar.Sum(h => Math.Abs(ClipperAdaptor.IsaretliAlan(h)));
+
+    public void SinirlariTasi(Func<Point2D,Point2D> tasi)
+    {
+        Poligon = Poligon.Select(tasi).ToList();
+        IcSinirlar = IcSinirlar.Select(h => h.Select(tasi).ToList()).ToList();
+    }
+
     /// Seçilen tutamacı ve aynı konumdaki ardışık CAD noktalarını çıkarır.
     /// Düzenleme uygulanana kadar özgün mahal sınırı korunur.
     public List<Point2D>? NoktaSilinmisSinir(int index)
@@ -73,7 +91,12 @@ public class BinaOda : IBinaOda, INotifyPropertyChanged
         get
         {
             if (Poligon.Count == 0) return new Point2D();
-            return new Point2D(Poligon.Average(p => p.X), Poligon.Average(p => p.Y));
+            var orta = new Point2D(Poligon.Average(p => p.X), Poligon.Average(p => p.Y));
+            if (IcSinirlar.Count == 0 || Icerir(orta)) return orta;
+            // Halka biçimli bir odanın ağırlık merkezi boşlukta kalabilir.
+            var parca = ClipperAdaptor.YatayParcalar(Poligon, IcSinirlar)
+                .MaxBy(p => Math.Abs(ClipperAdaptor.IsaretliAlan(p)));
+            return parca == null ? orta : PoligonYardimci.Centroid(parca);
         }
     }
 

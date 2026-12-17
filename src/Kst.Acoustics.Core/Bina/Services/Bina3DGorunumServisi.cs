@@ -41,26 +41,30 @@ public static class Bina3DGorunumServisi
                 bool dosemeAcik = BinaDuseyBirlesimServisi.DosemeAcikMi(geo, oda.Id);
                 bool tavanAcik  = BinaDuseyBirlesimServisi.TavanAcikMi(geo, oda.Id);
 
+                var parcalar = ClipperAdaptor.YatayParcalar(oda.Poligon,oda.IcSinirlar);
                 if (!dosemeAcik)
+                foreach (var parca in parcalar)
                 {
-                    var doseme = oda.Poligon
+                    var doseme = parca
                         .Select(p => new Point3D(p.X + ox, p.Y + oy, odaTabanZ))
                         .ToList();
                     surfaces.Add(new ProjectSurface(id++, $"{oda.Ad} Döşeme", "Doseme", doseme, oda.Id));
                 }
 
                 if (!tavanAcik)
+                foreach (var parca in parcalar)
                 {
-                    var tavan = oda.Poligon
+                    var tavan = parca
                         .Select(p => new Point3D(p.X + ox, p.Y + oy, odaTabanZ + h))
                         .ToList();
                     surfaces.Add(new ProjectSurface(id++, $"{oda.Ad} Tavan", "Tavan", tavan, oda.Id));
                 }
 
-                for (int i = 0; i < oda.Poligon.Count; i++)
+                foreach (var halka in oda.Sinirlar())
+                for (int i = 0; i < halka.Count; i++)
                 {
-                    var a = oda.Poligon[i];
-                    var b = oda.Poligon[(i + 1) % oda.Poligon.Count];
+                    var a = halka[i];
+                    var b = halka[(i + 1) % halka.Count];
                     DuvarYuzeyleriniEkle(surfaces, ref id, kat, oda, a, b, ox, oy, odaTabanZ, h);
                 }
             }
@@ -193,10 +197,10 @@ public static class Bina3DGorunumServisi
             {
                 if (!AciklikBoyutlari(a, out double esik, out _)) continue;
                 if (!kat.BloklariGoster) continue;
-                var kotlar = kat.Odalar.Where(oda => oda.Poligon.Count >= 3 &&
-                    Enumerable.Range(0, oda.Poligon.Count).Any(i => DuvaraYansit(a,
-                        oda.Poligon[i], oda.Poligon[(i + 1) % oda.Poligon.Count],
-                        oda.YukseklikOverrideM ?? kat.KatYuksekligiM) is not null))
+                var kotlar = kat.Odalar.Where(oda => oda.Sinirlar().Any(h => h.Count >= 3 &&
+                    Enumerable.Range(0, h.Count).Any(i => DuvaraYansit(a,
+                        h[i], h[(i + 1) % h.Count],
+                        oda.YukseklikOverrideM ?? kat.KatYuksekligiM) is not null)))
                     .Select(oda => EtkinOdaTabanKotu(oda, tabanZ)).Distinct();
                 foreach (var z in kotlar)
                     sonuc.Add((

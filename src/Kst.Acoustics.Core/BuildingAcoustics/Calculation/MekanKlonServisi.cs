@@ -56,6 +56,7 @@ public static class MekanKlonServisi
             Yukseklik         = m.Yukseklik,
             TabanKotuOverrideM = m.TabanKotuOverrideM,
             Poligon           = m.Poligon.Select(p => new Point2D(p.X, p.Y)).ToList(),
+            IcSinirlar        = m.IcSinirlar.Select(h => h.ToList()).ToList(),
             RT60              = m.RT60,
             KaynakDerecesi    = m.KaynakDerecesi,
             AliciSinifi       = m.AliciSinifi,

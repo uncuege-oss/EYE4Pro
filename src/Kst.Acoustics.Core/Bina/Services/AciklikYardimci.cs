@@ -18,10 +18,10 @@ public static class AciklikYardimci
             (aciklik.Bas.Y + aciklik.Bit.Y) * 0.5);
 
         foreach (var oda in kat.Odalar)
+        foreach (var poly in oda.Sinirlar())
         {
-            var poly = oda.Poligon;
             if (poly.Count < 3) continue;
-            if (PoligonYardimci.IsPointInside(orta, poly)) return true;
+            if (oda.Icerir(orta)) return true;
             for (int i = 0; i < poly.Count; i++)
             {
                 if (PoligonYardimci.SegmentMesafesi(orta, poly[i], poly[(i + 1) % poly.Count]) < tolM)
@@ -64,11 +64,9 @@ public static class AciklikYardimci
         double bestDist = double.MaxValue;
         bool bulundu = false;
 
-        foreach (var oda in kat.Odalar)
+        foreach (var oda in kat.Odalar.Where(o => !kaynakOdaIds.Contains(o.Id)))
+        foreach (var poly in oda.Sinirlar())
         {
-            if (kaynakOdaIds.Contains(oda.Id)) continue;
-
-            var poly = oda.Poligon;
             if (poly.Count < 2) continue;
             for (int i = 0; i < poly.Count; i++)
             {
@@ -163,8 +161,8 @@ public static class AciklikYardimci
         var orta = new Point2D((kaynak.Bas.X + kaynak.Bit.X) * 0.5, (kaynak.Bas.Y + kaynak.Bit.Y) * 0.5);
 
         foreach (var oda in kat.Odalar)
+        foreach (var poly in oda.Sinirlar())
         {
-            var poly = oda.Poligon;
             if (poly.Count < 2) continue;
             for (int i = 0; i < poly.Count; i++)
             {

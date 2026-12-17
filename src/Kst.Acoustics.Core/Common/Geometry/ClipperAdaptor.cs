@@ -15,6 +15,17 @@ public static class ClipperAdaptor
     /// metre → integer çarpanı. 1000 = mm hassasiyeti.
     private const double Olcek = 1000.0;
 
+    // Tek dış sınır ve ayrık delikler. Yönler CAD'deki çizim sırasına bağlı değildir.
+    public static List<List<Point2D>> YatayParcalar(List<Point2D> dis, List<List<Point2D>> ic)
+    {
+        if (ic.Count == 0) return [dis];
+        var yollar = new Paths64 { ToPath(YoneAyarli(dis)) };
+        foreach (var h in ic) yollar.Add(ToPath(YoneAyarli(h).Reverse().ToList()));
+        // Üçgen kenarları yalnız döşeme ve tavan içindir. Duvarlar özgün halkalardan gelir.
+        return Clipper.Triangulate(yollar, out var ucgenler, false) == TriangulateResult.success
+            ? FromPaths(ucgenler) : [];
+    }
+
     /// Poligonu `mesafeM` kadar dışa şişirir (yapı yaklaşma / setback offset).
     /// Köşeler dik tutulur (Miter). Negatif mesafe içe büzer. Sonuç birden çok
     /// halka olabilir; CCW dış yönelimi garanti edilir (offset doğru yönde olur).

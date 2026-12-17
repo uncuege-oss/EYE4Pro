@@ -64,9 +64,12 @@ public static class CizimKontrolGorseli
         {
             if (oda.Poligon.Count < 3) continue;
             using var yol = new SKPath();
-            yol.MoveTo(P(oda.Poligon[0]));
-            foreach (var p in oda.Poligon.Skip(1)) yol.LineTo(P(p));
-            yol.Close();
+            foreach (var sinir in oda.Sinirlar().Where(h => h.Count >= 3))
+            {
+                yol.MoveTo(P(sinir[0]));
+                foreach (var p in sinir.Skip(1)) yol.LineTo(P(p));
+                yol.Close();
+            }
             using var dolgu = new SKPaint { Color = Dolgular[renk++ % Dolgular.Length].WithAlpha(150), Style = SKPaintStyle.Fill, IsAntialias = true };
             using var cerceve = new SKPaint { Color = new SKColor(60, 60, 60), StrokeWidth = 1.5f, Style = SKPaintStyle.Stroke, IsAntialias = true };
             c.DrawPath(yol, dolgu);
@@ -105,7 +108,7 @@ public static class CizimKontrolGorseli
             c.DrawText(metin, q.X, q.Y, SKTextAlign.Center, font, boya);
         }
         foreach (var (kod, oda) in odaKodlari)
-            if (oda.Poligon.Count >= 3) Kod(kod, P(Ic(oda.Poligon)), SKColors.Black, orta);
+            if (oda.Poligon.Count >= 3) Kod(kod, P(oda.IcSinirlar.Count == 0 ? Ic(oda.Poligon) : oda.Merkez), SKColors.Black, orta);
         foreach (var (kod, a) in k.Acikliklar.Where(x => !x.Value.IptalEdildi))
             Kod(kod, P(new Point2D((a.Bas.X + a.Bit.X) / 2, (a.Bas.Y + a.Bit.Y) / 2)),
                 a.Tip == BinaAciklikTipi.Kapi ? new SKColor(170, 80, 0) : new SKColor(0, 80, 170), kucuk);

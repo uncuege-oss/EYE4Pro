@@ -48,22 +48,25 @@ public class BinaGeometriServisi
                         if (heat != null) { dosemeKat = heat; tavanKat = heat; }
                     }
 
+                    var parcalar = ClipperAdaptor.YatayParcalar(mekan.Poligon,mekan.IcSinirlar);
                     if (!DosemeAcikMi(proje, kat, mekan, asagiBak: true))
+                    foreach (var parca in parcalar)
                     {
                         surfaces.Add(new ProjectSurface(
                             currentId++,
                             $"{mekan.Ad} Döşeme",
                             dosemeKat,
-                            mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, mekanTabani)).ToList()));
+                            parca.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, mekanTabani)).ToList()));
                     }
 
                     if (!DosemeAcikMi(proje, kat, mekan, asagiBak: false))
+                    foreach (var parca in parcalar)
                     {
                         surfaces.Add(new ProjectSurface(
                             currentId++,
                             $"{mekan.Ad} Tavan",
                             tavanKat,
-                            mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, mekanTabani + mekan.Yukseklik)).ToList()));
+                            parca.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, mekanTabani + mekan.Yukseklik)).ToList()));
                     }
                 }
 

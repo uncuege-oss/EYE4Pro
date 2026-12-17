@@ -29,14 +29,14 @@ public static class MimariGeometriKaliteServisi
                 notlar.Add($"'{oda.Ad}': geçerli kapalı oda sınırı yok; geometri kontrol edilmeli.");
                 continue;
             }
-            double alan = PoligonYardimci.Alan(oda.Poligon);
+            double alan = oda.NetPoligonAlani();
             if (!double.IsFinite(alan) || alan < 0.5 || alan > 5000 || !double.IsFinite(oda.AlanM2) ||
                 Math.Abs(alan - oda.AlanM2) > Math.Max(0.5, alan * 0.05))
             {
                 gecersiz++;
                 notlar.Add($"'{oda.Ad}': alan/sınır tutarlılığı kontrol edilmeli (sınır alanı {alan:0.##} m², kayıt {oda.AlanM2:0.##} m²).");
             }
-            var icEtiketler = etiketler.Where(t => PoligonYardimci.IsPointInside(t.Pos, oda.Poligon)).ToList();
+            var icEtiketler = etiketler.Where(t => oda.Icerir(t.Pos)).ToList();
             if (icEtiketler.Any(t => KapaliMahalAdiMi(t.Ad))) kapaliMahal++;
             if (icEtiketler.Count == 0 && zenginEtiketli) adsiz++;
             if (MimariOdaEtiketServisi.Degerlendir(oda.Ad) is null && !Regex.IsMatch(oda.Ad, @"^Oda\s*\d*$", RegexOptions.IgnoreCase))

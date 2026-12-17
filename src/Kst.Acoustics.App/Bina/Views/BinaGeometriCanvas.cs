@@ -318,7 +318,14 @@ public sealed partial class BinaGeometriCanvas : Control
         if (kat.BloklariGoster)
         {
             DrawOdalar(ctx, kat, W2S);
+            foreach (var su in kat.SuYuzeyleri)
+                for (int i = 0; i < su.Poligon.Count; i++)
+                    ctx.DrawLine(SuSiniriPen, W2S(su.Poligon[i]), W2S(su.Poligon[(i + 1) % su.Poligon.Count]));
+            foreach (var kapi in kat.IcBolmeKapilari)
+                ctx.DrawLine(IcKapiPen, W2S(kapi.Bas), W2S(kapi.Bit));
             DrawAcikliklar(ctx, kat, W2S);
+            foreach (var d in kat.OzelDogramalar.Where(d => d.Tur == DogramaTuru.Menfez))
+                ctx.DrawLine(MenfezPen, W2S(d.Bas), W2S(d.Bit));
             if (CetvelGoster && !OdaBolmeModu)
                 DrawSelectedRoomDimensions(ctx, W2S);
             DrawVertexHandles(ctx, kat, W2S);
@@ -702,15 +709,16 @@ public sealed partial class BinaGeometriCanvas : Control
         }
 
         foreach (var oda in refKat.Odalar)
+        foreach (var sinir in oda.Sinirlar())
         {
-            if (oda.Poligon.Count < 3) continue;
+            if (sinir.Count < 3) continue;
             var geom = new StreamGeometry();
             using (var gc = geom.Open())
             {
-                gc.BeginFigure(W2Screen(oda.Poligon[0].X + dx, oda.Poligon[0].Y + dy,
+                gc.BeginFigure(W2Screen(sinir[0].X + dx, sinir[0].Y + dy,
                     sc, ox, oy, minX, maxY, bounds), false);
-                for (int i = 1; i < oda.Poligon.Count; i++)
-                    gc.LineTo(W2Screen(oda.Poligon[i].X + dx, oda.Poligon[i].Y + dy,
+                for (int i = 1; i < sinir.Count; i++)
+                    gc.LineTo(W2Screen(sinir[i].X + dx, sinir[i].Y + dy,
                         sc, ox, oy, minX, maxY, bounds));
                 gc.EndFigure(true);
             }
@@ -741,18 +749,19 @@ public sealed partial class BinaGeometriCanvas : Control
 
     // Köşe koordinatları yerinde düzenlenebildiği için yalnız liste referansı
     // veya köşe sayısı, kesişim önbelleğini doğrulamak için yeterli değildir.
-    private Point2D[][] _odaSinirlari = [];
+    private Point2D[][][] _odaSinirlari = [];
     private List<List<Point2D>> _cakisanAlanlar = [];
 
     private void CakismalariGuncelle(BinaKat kat)
     {
         if (_odaSinirlari.Length == kat.Odalar.Count &&
-            !_odaSinirlari.Where((p, i) => !kat.Odalar[i].Poligon.SequenceEqual(p)).Any()) return;
+            !_odaSinirlari.Where((h, i) => h.Length != kat.Odalar[i].IcSinirlar.Count + 1 ||
+                kat.Odalar[i].Sinirlar().Where((p,j) => !p.SequenceEqual(h[j])).Any()).Any()) return;
 
-        _odaSinirlari = kat.Odalar.Select(o => o.Poligon.ToArray()).ToArray();
-        var kutular = _odaSinirlari.Where(p => p.Length >= 3)
-            .Select(p => (Poligon: p, Sol: p.Min(v => v.X), Sag: p.Max(v => v.X),
-                Alt: p.Min(v => v.Y), Ust: p.Max(v => v.Y))).OrderBy(k => k.Sol).ToArray();
+        _odaSinirlari = kat.Odalar.Select(o => o.Sinirlar().Select(h => h.ToArray()).ToArray()).ToArray();
+        var kutular = _odaSinirlari.Where(h => h[0].Length >= 3)
+            .Select(h => (Sinirlar: h, Sol: h[0].Min(v => v.X), Sag: h[0].Max(v => v.X),
+                Alt: h[0].Min(v => v.Y), Ust: h[0].Max(v => v.Y))).OrderBy(k => k.Sol).ToArray();
         var kesisimler = new List<List<Point2D>>();
         for (int i = 0; i < kutular.Length; i++)
         {
@@ -761,7 +770,7 @@ public sealed partial class BinaGeometriCanvas : Control
             {
                 var b = kutular[j];
                 if (a.Ust <= b.Alt || b.Ust <= a.Alt) continue;
-                kesisimler.AddRange(ClipperAdaptor.Kesisim([a.Poligon], [b.Poligon]));
+                kesisimler.AddRange(ClipperAdaptor.Kesisim(a.Sinirlar, b.Sinirlar));
             }
         }
         _cakisanAlanlar = ClipperAdaptor.Birlestir(kesisimler);
@@ -779,10 +788,12 @@ public sealed partial class BinaGeometriCanvas : Control
             var geom = new StreamGeometry();
             using (var gc = geom.Open())
             {
-                gc.BeginFigure(w2s(oda.Poligon[0]), true);
-                for (int i = 1; i < oda.Poligon.Count; i++)
-                    gc.LineTo(w2s(oda.Poligon[i]));
-                gc.EndFigure(true);
+                foreach (var sinir in oda.Sinirlar().Where(h => h.Count >= 3))
+                {
+                    gc.BeginFigure(w2s(sinir[0]), true);
+                    for (int i = 1; i < sinir.Count; i++) gc.LineTo(w2s(sinir[i]));
+                    gc.EndFigure(true);
+                }
             }
             ctx.DrawGeometry(secili ? OdaSeçFill : OdaFill, null, geom);
             sekiller.Add((oda, geom));
@@ -809,11 +820,7 @@ public sealed partial class BinaGeometriCanvas : Control
 
             // Oda ismi etiketi
             if (string.IsNullOrWhiteSpace(oda.Ad) || (_bolmeOnizleme is not null && ReferenceEquals(oda, _bolunenOda))) continue;
-            var merkez = w2s(oda.Merkez.X > 0 || oda.Merkez.Y > 0
-                ? oda.Merkez
-                : new Point2D(
-                    oda.Poligon.Average(p => p.X),
-                    oda.Poligon.Average(p => p.Y)));
+            var merkez = w2s(oda.Merkez);
 
             var tf = new FormattedText(oda.Ad,
                 System.Globalization.CultureInfo.CurrentCulture,
@@ -891,6 +898,10 @@ public sealed partial class BinaGeometriCanvas : Control
                 ctx.DrawEllipse(null, new Pen(CizimBrush, 1.2), p, 8, 8);
         }
     }
+
+    private static readonly Pen SuSiniriPen = new(Brushes.DeepSkyBlue, 2);
+    private static readonly Pen IcKapiPen = new(Brushes.DarkOrange, 3);
+    private static readonly Pen MenfezPen = new(Brushes.MediumPurple, 4);
 
     private void DrawAcikliklar(DrawingContext ctx, BinaKat kat, Func<Point2D, Point> w2s)
     {
@@ -1269,9 +1280,7 @@ public sealed partial class BinaGeometriCanvas : Control
                         SetCurrentValue(SeciliAciklikIdProperty, null);
                         OnAciklikSecildi?.Invoke(null);
                     }
-                    var hit = kat.Odalar.FirstOrDefault(o =>
-                        o.Poligon.Count >= 3 &&
-                        PoligonYardimci.IsPointInside(new Point2D(wx, wy), o.Poligon));
+                    var hit = kat.Odalar.FirstOrDefault(o => o.Icerir(new Point2D(wx, wy)));
                     SetCurrentValue(SeciliOdaIdProperty, hit?.Id);
                     OnOdaSecildi?.Invoke(hit);
                 }
@@ -1299,22 +1308,5 @@ public sealed partial class BinaGeometriCanvas : Control
         _zoom = newZoom;
         InvalidateVisual();
         e.Handled = true;
-    }
-}
-
-/// Basit nokta-içinde-poligon testi (2D, BinaOda poligonları için).
-file static class PoligonYardimci
-{
-    public static bool IsPointInside(Point2D p, IList<Point2D> poly)
-    {
-        bool inside = false;
-        for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
-        {
-            var pi = poly[i]; var pj = poly[j];
-            if ((pi.Y > p.Y) != (pj.Y > p.Y) &&
-                p.X < (pj.X - pi.X) * (p.Y - pi.Y) / ((pj.Y - pi.Y) + double.Epsilon) + pi.X)
-                inside = !inside;
-        }
-        return inside;
     }
 }

@@ -69,8 +69,8 @@ public sealed class CizimKontrolPaketi
         double ux = bit.X - bas.X, uy = bit.Y - bas.Y, u = Math.Sqrt(ux * ux + uy * uy);
         if (u < 1e-9) yield break;
         foreach (var (kod, oda) in k.Odalar)
+        foreach (var p in oda.Sinirlar())
         {
-            var p = oda.Poligon;
             for (int i = 0; i < p.Count; i++)
             {
                 var a = p[i]; var b = p[(i + 1) % p.Count];
@@ -97,6 +97,11 @@ public sealed class CizimKontrolPaketi
                 var ana = etiketler.FirstOrDefault(e => e.Etiket == o.Ad);
                 string yazili = ana?.YaziliAlanM2 is { } y ? y.ToString("0.##", c) : "-";
                 s.AppendLine($"{kod} | {o.Ad} | {o.AlanM2.ToString("0.##", c)} | {yazili} | {(etiketler.Count == 0 ? "-" : string.Join("; ", etiketler.Select(e => e.Etiket)))}");
+                double net = k.Kat.NetZeminAlaniM2(o);
+                if (o.IcSinirlar.Count > 0)
+                    s.AppendLine($"{kod} için {o.IcSinirlar.Count} iç sınır net alandan düşüldü. Bu boşluklar odanın parçası değildir.");
+                if (net < o.AlanM2)
+                    s.AppendLine($"{kod} ortak hacimde su yüzeyi {(o.AlanM2-net).ToString("0.##", c)} m². Yazılı alanı su hariç {net.ToString("0.##", c)} m² ile karşılaştır.");
             }
             var dusmeyen = r.MahalEtiketleri.Where(e => e.OdaId is null).ToList();
             if (dusmeyen.Count > 0)
@@ -104,7 +109,7 @@ public sealed class CizimKontrolPaketi
                 s.AppendLine("ODAYA DÜŞMEYEN ETİKETLER: etiket | yazılı alan | konum x,y | en yakın oda");
                 foreach (var e in dusmeyen)
                 {
-                    var yakin = k.Odalar.Select(x => (x.Key, D: KenarUzakligi(e.Konum, x.Value.Poligon))).OrderBy(x => x.D).FirstOrDefault();
+                    var yakin = k.Odalar.Select(x => (x.Key, D: KenarUzakligi(e.Konum, x.Value))).OrderBy(x => x.D).FirstOrDefault();
                     s.AppendLine($"{e.Etiket} | {e.YaziliAlanM2?.ToString("0.##", c) ?? "-"} | {e.Konum.X.ToString("0.0", c)},{e.Konum.Y.ToString("0.0", c)} | " +
                                  (yakin.Key is null ? "-" : $"{yakin.Key} {yakin.D.ToString("0.0", c)} m"));
                 }
@@ -112,6 +117,11 @@ public sealed class CizimKontrolPaketi
             s.AppendLine("AÇIKLIKLAR: kod | tip | genişlik m | doğrama kodu | komşu odalar");
             foreach (var (kod, a) in k.Acikliklar)
                 s.AppendLine($"{kod} | {(a.Tip == BinaAciklikTipi.Kapi ? "kapi" : "pencere")} | {a.GenislikM.ToString("0.00", c)} | {DogramaKodu(a) ?? "-"} | {string.Join("/", KomsuOdalar(k, a.Bas, a.Bit))}");
+            foreach (var d in k.Kat.OzelDogramalar)
+            {
+                var parcalar = k.Acikliklar.Where(x => d.AciklikIdleri.Contains(x.Value.Id)).Select(x => x.Key);
+                s.AppendLine($"Doğrama {d.Kod} ({d.Tur}) toplam {d.GenislikM.ToString("0.##",c)} × {d.YukseklikM.ToString("0.##",c)} m. {string.Join(", ",parcalar)}");
+            }
             if (k.Adaylar.Count > 0)
             {
                 s.AppendLine("ADAYLAR: kod | tip | genişlik m | blok | duvara uzaklık m | yakın odalar");
@@ -127,8 +137,8 @@ public sealed class CizimKontrolPaketi
     }
 
     /// Noktanın poligona uzaklığı; içindeyse 0.
-    internal static double KenarUzakligi(Point2D q, IReadOnlyList<Point2D> p) =>
-        p.Count >= 3 && PoligonYardimci.IsPointInside(q, p) ? 0 : KenarUzakligiSinir(q, p);
+    internal static double KenarUzakligi(Point2D q, BinaOda oda) =>
+        oda.Icerir(q) ? 0 : oda.Sinirlar().Min(h => KenarUzakligiSinir(q, h));
 
     /// Noktanın poligon sınırına uzaklığı (içte de olsa).
     internal static double KenarUzakligiSinir(Point2D q, IReadOnlyList<Point2D> p)

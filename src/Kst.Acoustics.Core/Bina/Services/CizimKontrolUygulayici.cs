@@ -86,9 +86,9 @@ public static class CizimKontrolUygulayici
         if (yeni.Length == 0) return "yeni ad boş";
         var adaylar = k.Rapor.MahalEtiketleri.Where(e => Ayni(Sade(e.Etiket), yeni)).ToList();
         if (adaylar.Count == 0) return $"'{o.YeniDeger}' bu katın mahal etiketlerinde yok (uydurma ad kabul edilmez)";
-        var etiket = adaylar.FirstOrDefault(e => CizimKontrolPaketi.KenarUzakligi(e.Konum, oda.Poligon) <= EtiketYakinligiM);
+        var etiket = adaylar.FirstOrDefault(e => CizimKontrolPaketi.KenarUzakligi(e.Konum, oda) <= EtiketYakinligiM);
         if (etiket is null)
-            return $"'{adaylar[0].Etiket}' etiketi bu odadan uzak ({CizimKontrolPaketi.KenarUzakligi(adaylar[0].Konum, oda.Poligon):0.0} m)";
+            return $"'{adaylar[0].Etiket}' etiketi bu odadan uzak ({CizimKontrolPaketi.KenarUzakligi(adaylar[0].Konum, oda):0.0} m)";
         if (Ayni(Sade(oda.Ad), Sade(etiket.Etiket))) return "oda zaten bu adı taşıyor";
         var diger = k.Odalar.FirstOrDefault(x => !ReferenceEquals(x.Value, oda) && k.Kat.Odalar.Contains(x.Value) && Ayni(Sade(x.Value.Ad), Sade(etiket.Etiket)));
         if (diger.Value is not null) return $"{diger.Key} bu adı zaten taşıyor";
@@ -106,6 +106,8 @@ public static class CizimKontrolUygulayici
         if (etiketli.Count > 0)
             return $"odada mahal etiketi var ({string.Join("; ", etiketli.Select(e => e.Etiket).Distinct().Take(3))}); " +
                    "yanlış sınır silinerek değil yeniden çizilerek düzeltilir";
+        if (oda.IcSinirlar.Count > 0)
+            return "İç sınırlarla doğrulanan çevre mahalli, etiketi olmadığı için otomatik silinemez.";
         k.Kat.Odalar.Remove(oda);
         // Kaldırılan odanın kenarında olup kalan hiçbir odanın kenarında olmayan açıklıklar (o odanın yüzündeki
         // kapılar ve komşu odadan yansıyan eşleri) iptal edilir; yoksa M08'de duvarsız kalırlar.
@@ -114,7 +116,7 @@ public static class CizimKontrolUygulayici
         {
             var orta = Orta(a.Bas, a.Bit);
             if (CizimKontrolPaketi.KenarUzakligiSinir(orta, oda.Poligon) > 0.05) continue;
-            if (k.Kat.Odalar.Any(o => CizimKontrolPaketi.KenarUzakligiSinir(orta, o.Poligon) <= 0.05)) continue;
+            if (k.Kat.Odalar.Any(o => o.Sinirlar().Any(h => CizimKontrolPaketi.KenarUzakligiSinir(orta,h) <= 0.05))) continue;
             a.IptalEdildi = true;
             iptal++;
         }

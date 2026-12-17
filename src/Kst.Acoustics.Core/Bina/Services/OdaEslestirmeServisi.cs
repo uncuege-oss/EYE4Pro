@@ -22,12 +22,12 @@ public static class OdaEslestirmeServisi
 
             var eslesen = eskiOdalar.FirstOrDefault(eski =>
                 !eslesenEskiIdler.Contains(eski.Id) &&
-                PoligonYardimci.IsPointInside(yeni.Merkez, eski.Poligon));
+                eski.Icerir(yeni.Merkez));
 
             eslesen ??= eskiOdalar.FirstOrDefault(eski =>
                 !eslesenEskiIdler.Contains(eski.Id) &&
                 eski.Poligon.Count >= 3 &&
-                PoligonYardimci.IsPointInside(eski.Merkez, yeni.Poligon));
+                yeni.Icerir(eski.Merkez));
 
             if (eslesen is null) continue;
 

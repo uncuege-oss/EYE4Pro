@@ -35,7 +35,7 @@ public sealed class KatlarArasiDarbeYoluServisi
         if (aliciKat == null)
             return Array.Empty<KatlarArasiDarbeYolu>();
 
-        var kaynakPoly = OffsetPoligon(kaynakMekan.Poligon, kaynakKat.OriginOffset);
+        var kaynakPoly = kaynakMekan.DunyaSinirlari(kaynakKat.OriginOffset);
 
         var sonuclar = new List<KatlarArasiDarbeYolu>();
         foreach (var aday in aliciKat.Mekanlar)
@@ -45,8 +45,8 @@ public sealed class KatlarArasiDarbeYoluServisi
             if (aday.Sinif == MekanSinifi.HesapDisi || aday.Poligon.Count < 3)
                 continue;
 
-            var adayPoly = OffsetPoligon(aday.Poligon, aliciKat.OriginOffset);
-            var alan = OrtusenAlan(kaynakPoly, adayPoly);
+            var adayPoly = aday.DunyaSinirlari(aliciKat.OriginOffset);
+            var alan = ClipperAdaptor.NetAlan(ClipperAdaptor.Kesisim(kaynakPoly, adayPoly));
             if (alan >= minimumOrtakAlanM2)
             {
                 sonuclar.Add(new KatlarArasiDarbeYolu(
@@ -155,15 +155,4 @@ public sealed class KatlarArasiDarbeYoluServisi
 
     private static readonly Guid YatayHavaKimlikAlani = new("b312479f-73f5-4aad-88ef-846bb778c172");
 
-    private static List<Point2D> OffsetPoligon(List<Point2D> poligon, Point2D offset) =>
-        poligon.Select(p => new Point2D(p.X + offset.X, p.Y + offset.Y)).ToList();
-
-    /// P1 düzeltmesi (Faz 3) — eskiden dikdörtgen bounding-box kesişimi kullanılıyordu; L, U,
-    /// eğik veya konkav odalarda gerçekte çakışmayan mekanlar arasında yanlışlıkla darbe yolu
-    /// üretilebiliyordu. Artık gerçek poligon kesişimi (Clipper2) kullanılıyor.
-    private static double OrtusenAlan(IReadOnlyList<Point2D> a, IReadOnlyList<Point2D> b)
-    {
-        var kesisim = ClipperAdaptor.Kesisim(new[] { a }, new[] { b });
-        return ClipperAdaptor.NetAlan(kesisim);
-    }
 }

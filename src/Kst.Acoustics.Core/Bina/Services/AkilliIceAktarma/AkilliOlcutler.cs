@@ -19,7 +19,7 @@ public sealed record AkilliBinaOlcutu
     public int MahalEtiketi { get; init; }
     /// Hiçbir odaya düşmeyen mahal etiketi (eksik oda belirtisi).
     public int DusmeyenEtiket { get; init; }
-    /// Yazılı alanı olan ve adı o etikette olan oda sayısı ve poligon alanının yazılı alandan bağıl sapmasının medyanı (%).
+    /// Yazılı alanı olan ve adı o etikette olan oda sayısı ve net zemin alanının yazılı alandan bağıl sapmasının medyanı (%).
     public int AlanOlculenOda { get; init; }
     public double AlanHatasiMedyanYuzde { get; init; }
     /// Yazılı alandan %15'ten fazla sapan oda.
@@ -78,7 +78,7 @@ public static class AkilliOlcum
                                                          string.Equals(e.Etiket.Trim(), oda.Ad.Trim(), StringComparison.OrdinalIgnoreCase))?.YaziliAlanM2;
                 if (yazili is { } y)
                 {
-                    double h = Math.Abs(oda.AlanM2 - y) / y;
+                    double h = Math.Abs(kat.NetZeminAlaniM2(oda) - y) / y;
                     hatalar.Add(h);
                     if (h > 0.15) sapan++;
                     string anahtar = $"{kat.Ad}|{oda.Ad.Trim()}";

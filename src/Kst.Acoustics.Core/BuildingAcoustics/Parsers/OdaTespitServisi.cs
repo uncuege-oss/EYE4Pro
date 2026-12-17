@@ -97,14 +97,15 @@ public class OdaTespitServisi
     {
         var liste = new List<PoligonKenari>();
         if (m.Poligon == null || m.Poligon.Count < 2) return liste;
-        for (int i = 0; i < m.Poligon.Count; i++)
+        foreach (var h in m.IcSinirlar.Prepend(m.Poligon))
+        for (int i = 0; i < h.Count; i++)
         {
-            var a = m.Poligon[i];
-            var b = m.Poligon[(i + 1) % m.Poligon.Count];
+            var a = h[i];
+            var b = h[(i + 1) % h.Count];
             var dx = b.X - a.X;
             var dy = b.Y - a.Y;
             if (dx * dx + dy * dy < 1e-12) continue; // sıfır uzunluklu kenarları atla
-            liste.Add(new PoligonKenari(m, i, a, b));
+            liste.Add(new PoligonKenari(m, liste.Count, a, b));
         }
         return liste;
     }

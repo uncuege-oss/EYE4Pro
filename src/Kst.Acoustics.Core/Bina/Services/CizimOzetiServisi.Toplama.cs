@@ -50,6 +50,9 @@ public static partial class CizimOzetiServisi
     {
         public readonly Dictionary<string, KatmanSayaci> Katmanlar = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<HamPoligon> Poligonlar = new();
+        // Açık duvar çizgisinin iki ucu kapı kasasında bitebilir. Özetin aday
+        // listesine kapalı poligon olarak ekleme, yalnız yerel geometriye aktar.
+        public readonly List<(string Katman, List<P> Noktalar)> AcikDuvarAdaylari = new();
         public readonly List<HamMetin> Metinler = new();
         public readonly List<HamInsert> Insertler = new();
         public readonly List<HamYay> Yaylar = new();
@@ -158,6 +161,8 @@ public static partial class CizimOzetiServisi
                         int bas = Segmentler.Count;
                         Cizgi(k, noktalar, p.IsClosed);
                         if (kapali) Poligon(k, katman, "polyline", noktalar, disBlok, bas, Segmentler.Count);
+                        else if (disBlok == null && noktalar.Count >= 2)
+                            AcikDuvarAdaylari.Add((katman, noktalar));
                         break;
                     }
                     case Polyline3D p:

@@ -356,6 +356,13 @@ public sealed class AkilliIceAktarmaWindow : Window
             int kapi = b.Geometri.Katlar.Sum(k => k.Acikliklar.Count(a => !a.IptalEdildi && a.Tip == Core.Bina.Models.BinaAciklikTipi.Kapi && !CizimKontrolPaketi.Yansima(a)));
             int pencere = b.Geometri.Katlar.Sum(k => k.Acikliklar.Count(a => !a.IptalEdildi && a.Tip == Core.Bina.Models.BinaAciklikTipi.Pencere && !CizimKontrolPaketi.Yansima(a)));
             string metin = $"{(b.Ad is "" ? Path.GetFileNameWithoutExtension(_yol) : b.Ad)}: {b.Geometri.Katlar.Count} kat, {oda} oda ({adli} adlı), {kapi} kapı, {pencere} pencere";
+            var ozel = b.Geometri.Katlar.SelectMany(k => k.OzelDogramalar).ToList();
+            if (ozel.Count > 0)
+            {
+                int menfez = ozel.Count(d => d.Tur == Core.Bina.Models.DogramaTuru.Menfez);
+                if (menfez > 0) metin += $", {menfez} menfez";
+                if (ozel.Count > menfez) metin += $" ({ozel.Count-menfez} cam grubunun panelleri pencere sayısına dahil)";
+            }
             if (s.Binalar.Count > 1)
             {
                 var r = new RadioButton { GroupName = "yapi", Content = metin, IsChecked = i == 0, Foreground = Brush.Parse("#E4F0F8") };

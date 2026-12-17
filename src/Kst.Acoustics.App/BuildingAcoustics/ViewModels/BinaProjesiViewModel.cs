@@ -1660,7 +1660,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         if (malzeme.Tip == YapiElemaniTipi.Doseme || malzeme.Tip == YapiElemaniTipi.Tavan)
         {
             // Drop noktasındaki mekana zemin/tavan ata
-            var mekan = SeciliKat.Mekanlar.FirstOrDefault(m => PointInPolygon(localX, localY, m.Poligon));
+            var mekan = SeciliKat.Mekanlar.FirstOrDefault(m => MekanIcerir(m, localX, localY));
             if (mekan == null) { DxfUyariMesaji = "Mekan içine bırakın."; return; }
             PushUndoSnapshot();
             if (malzeme.Tip == YapiElemaniTipi.Doseme) mekan.ZeminYapiElemani = malzeme;
@@ -3210,7 +3210,7 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         foreach (var kat in Proje.Katlar)
         {
             foreach (var m in kat.Mekanlar)
-                m.Alan = AreaOf(m.Poligon);
+                m.Alan = AreaOf(m.Poligon) - m.IcSinirlar.Sum(AreaOf);
 
             odaServisi.KomsuluklariTespitEt(kat.Mekanlar);
             toplamBolme += kat.Mekanlar.Sum(m => m.Bolmeler.Count);
@@ -3243,13 +3243,16 @@ public partial class BinaProjesiViewModel : ObservableObject, IDisposable
         var localY = worldY - kat.OriginOffset.Y;
         foreach (var m in kat.Mekanlar)
         {
-            if (PointInPolygon(localX, localY, m.Poligon))
+            if (MekanIcerir(m,localX,localY))
             {
                 SeciliMekan = m;
                 return;
             }
         }
     }
+
+    private static bool MekanIcerir(Mekan m, double x, double y) =>
+        PointInPolygon(x,y,m.Poligon) && !m.IcSinirlar.Any(h => PointInPolygon(x,y,h));
 
     private static bool PointInPolygon(double x, double y, List<Point2D> poly)
     {

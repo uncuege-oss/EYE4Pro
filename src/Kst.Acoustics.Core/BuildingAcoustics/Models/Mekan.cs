@@ -216,6 +216,11 @@ public class Mekan : INotifyPropertyChanged
         : $"{Alan:F0} m² · {Hacim:F0} m³";
 
     public List<Point2D> Poligon { get; set; } = new();
+    public List<List<Point2D>> IcSinirlar { get; set; } = [];
+
+    public List<List<Point2D>> DunyaSinirlari(Point2D ofset) =>
+        IcSinirlar.Prepend(Poligon).Select(h => h.Select(p =>
+            new Point2D(p.X + ofset.X, p.Y + ofset.Y)).ToList()).ToList();
 
     // Mekanı çevreleyen bölmeler
     private ObservableCollection<Bolme> _bolmeler = new();

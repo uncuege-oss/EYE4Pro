@@ -106,8 +106,15 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
 
     public bool OdaSecili => SeciliOda is not null;
 
-    public string SeciliOdaBilgi =>
-        SeciliOda is { } o ? OdaBilgiMetni(o) : "";
+    public string SeciliOdaBilgi
+    {
+        get
+        {
+            if (SeciliOda is not { } o || SeciliKat == null) return "";
+            double net = SeciliKat.NetZeminAlaniM2(o);
+            return net < o.AlanM2 ? $"Zemin {net:N2} m² · Su {o.AlanM2-net:N2} m² · Toplam {o.AlanM2:N2} m²" : OdaBilgiMetni(o);
+        }
+    }
 
     private static string OdaBilgiMetni(BinaOda oda)
     {
@@ -279,6 +286,7 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
             Poligon = poligon
         };
         kat.Odalar.Add(oda);
+        IcAlanServisi.Uygula(kat.Odalar);
         kat.SayilariYenile();
         SeciliOdaId = oda.Id;
         DurumMesaji = $"'{oda.Ad}' çizildi ({oda.AlanM2:N1} m²).";
@@ -290,7 +298,9 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
         var oda = SeciliOda;
         if (kat is null || oda is null) return;
         UndoSnapshotAl();
+        IcAlanServisi.OrtakSiniriGuncelle(kat.Odalar,oda,null);
         kat.Odalar.Remove(oda);
+        if (oda.IcSinirlar.Count > 0) IcAlanServisi.Uygula(kat.Odalar);
         kat.SayilariYenile();
         // Askıda birleşim bırakma (Id kararlılığı — silinen odanın birleşimleri düşer)
         int kaldirilanBirlesim = BinaDuseyBirlesimServisi.OdaSilindi(Geo, oda.Id);
@@ -300,13 +310,27 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
             : $"'{oda.Ad}' silindi.";
     }
 
+    private bool SinirDegistir(BinaOda oda, System.Collections.Generic.List<Point2D> yeni)
+    {
+        if (_seciliKat != null && !IcAlanServisi.OrtakSiniriGuncelle(_seciliKat.Odalar,oda,yeni))
+        {
+            DurumMesaji = "Yeni sınır iç bölgeyle kesişiyor.";
+            return false;
+        }
+        oda.Poligon.Clear();
+        oda.Poligon.AddRange(yeni);
+        oda.AlanM2 = oda.NetPoligonAlani();
+        OnPropertyChanged(nameof(SeciliOdaBilgi));
+        return true;
+    }
+
     public void VertexGuncelle(int index, double x, double y)
     {
         var oda = SeciliOda;
         if (oda is null || index < 0 || index >= oda.Poligon.Count) return;
-        oda.Poligon[index] = new Point2D(x, y);
-        oda.AlanM2 = AlanHesapla(oda.Poligon);
-        OnPropertyChanged(nameof(SeciliOdaBilgi));
+        var yeni = oda.Poligon.ToList();
+        yeni[index] = new Point2D(x, y);
+        SinirDegistir(oda,yeni);
     }
 
     public void VertexSil(int index)
@@ -314,10 +338,7 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
         var oda = SeciliOda;
         if (oda?.NoktaSilinmisSinir(index) is not { } kalan) return;
         UndoSnapshotAl();
-        oda.Poligon.Clear();
-        oda.Poligon.AddRange(kalan);
-        oda.AlanM2 = AlanHesapla(oda.Poligon);
-        OnPropertyChanged(nameof(SeciliOdaBilgi));
+        if (!SinirDegistir(oda,kalan)) return;
         DurumMesaji = $"'{oda.Ad}' sınırından nokta silindi ({oda.Poligon.Count} nokta kaldı).";
     }
 
@@ -336,11 +357,21 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
         while (kat.Odalar.Any(o => string.Equals(o.Ad, yeni.Ad, StringComparison.OrdinalIgnoreCase)));
         yeni.Poligon = ek.ToList();
         yeni.AlanM2 = ekAlan;
+        var anaSinir = ana.ToList();
+        var anaIc = oda.IcSinirlar.Where(h => IcAlanServisi.TamIcinde(anaSinir,h)).ToList();
+        yeni.IcSinirlar.RemoveAll(h => !IcAlanServisi.TamIcinde(yeni.Poligon,h));
+        if (anaIc.Count + yeni.IcSinirlar.Count != oda.IcSinirlar.Count)
+        {
+            DurumMesaji = "Bölme çizgisi bir iç sınırı kesiyor. Geçişi boşluğun dışından çizin.";
+            return false;
+        }
+        if (yeni.IcSinirlar.Count > 0) yeni.AlanM2 = yeni.NetPoligonAlani();
 
         UndoSnapshotAl();
         oda.Poligon.Clear();
         oda.Poligon.AddRange(ana);
-        oda.AlanM2 = anaAlan;
+        oda.IcSinirlar = anaIc;
+        oda.AlanM2 = anaIc.Count > 0 ? oda.NetPoligonAlani() : anaAlan;
         kat.Odalar.Insert(kat.Odalar.IndexOf(oda) + 1, yeni);
         // Açıklıklar kat koordinatlarında saklanır. Açık tavan/döşeme ise oda kimliğine bağlıdır.
         foreach (var birlesim in Geo.DuseyBirlesimleri)
@@ -369,10 +400,10 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
 
         UndoSnapshotAl();
         int bitis = (kenar + 1) % oda.Poligon.Count;
-        oda.Poligon[kenar] = kose;
-        oda.Poligon.RemoveAt(bitis);
-        oda.AlanM2 = AlanHesapla(oda.Poligon);
-        OnPropertyChanged(nameof(SeciliOdaBilgi));
+        var yeni = oda.Poligon.ToList();
+        yeni[kenar] = kose;
+        yeni.RemoveAt(bitis);
+        if (!SinirDegistir(oda,yeni)) return;
         DurumMesaji = $"'{oda.Ad}' duvarları 90° köşede birleşti ({oda.AlanM2:N2} m²).";
     }
 
@@ -381,9 +412,9 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
         var oda = SeciliOda;
         if (oda is null || index < 0 || index >= oda.Poligon.Count) return;
         UndoSnapshotAl();
-        oda.Poligon.Insert(index + 1, new Point2D(x, y));
-        oda.AlanM2 = AlanHesapla(oda.Poligon);
-        OnPropertyChanged(nameof(SeciliOdaBilgi));
+        var yeni = oda.Poligon.ToList();
+        yeni.Insert(index + 1, new Point2D(x, y));
+        if (!SinirDegistir(oda,yeni)) return;
         DurumMesaji = $"'{oda.Ad}' kenarına köşe eklendi ({oda.Poligon.Count} köşe).";
     }
 
@@ -510,6 +541,7 @@ public class BinaGeometriViewModel : INotifyPropertyChanged
         YukseklikOverrideM = o.YukseklikOverrideM,
         TabanKotuOverrideM = o.TabanKotuOverrideM,
         KaynakMahalAdlari = o.KaynakMahalAdlari.ToList(),
+        IcSinirlar = o.IcSinirlar.Select(h => h.ToList()).ToList(),
         Poligon = o.Poligon.Select(p => new Point2D(p.X, p.Y)).ToList()
     };
 

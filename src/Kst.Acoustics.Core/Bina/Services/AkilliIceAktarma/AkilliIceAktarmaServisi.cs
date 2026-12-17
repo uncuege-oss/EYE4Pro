@@ -280,6 +280,19 @@ public static class AkilliIceAktarmaServisi
         foreach (var k in paket.Katlar)
         {
             var r = k.Rapor;
+            foreach (var su in k.Kat.SuYuzeyleri)
+                liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,
+                    $"{su.Ad} ({su.AlanM2:0.##} m²) mavi sınırla gösterildi. Ortak salonun içindeki su yüzeyini doğrulayın.",
+                    Konum: PoligonYardimci.Centroid(su.Poligon)));
+            foreach (var oda in k.Kat.Odalar.Where(o => o.Ad.EndsWith("(havuz gövdesi)", StringComparison.Ordinal)))
+                liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,
+                    $"{oda.Ad} üst kat ve yerel sınırdan üretildi. Gövde kotunu ve yüksekliğini kontrol edin.", oda));
+            if (k.Kat.IcBolmeKapilari.Count > 0)
+                liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,
+                    $"{k.Kat.IcBolmeKapilari.Count} turuncu iç bölme kapısı bulundu. Bu kapılar akustik oda duvarına bağlı değildir.",
+                    Konum: k.Kat.IcBolmeKapilari[0].Bas));
+            foreach (var not in r.Notlar.Where(n => n.Contains("doğrama etiketi bir açıklıkla eşleşmedi") || n.Contains("Düşey sınır adayı")))
+                liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari, not));
             foreach (var e in r.MahalEtiketleri.Where(e => e.OdaId is null))
                 liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,
                     $"'{e.Etiket}' mahal etiketi hiçbir odaya düşmedi" + (e.YaziliAlanM2 is { } a ? $" (yazılı {a.ToString("0.##", c)} m²)" : "") + "; oda eksik olabilir.",
@@ -287,15 +300,20 @@ public static class AkilliIceAktarmaServisi
             foreach (var (_, oda) in k.Odalar)
             {
                 var etiketler = r.MahalEtiketleri.Where(e => e.OdaId == oda.Id).ToList();
-                if (etiketler.Count == 0)
+                double net = k.Kat.NetZeminAlaniM2(oda);
+                if (etiketler.Count == 0 && oda.IcSinirlar.Count > 0)
+                    liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,
+                        $"{oda.Ad} için ayrı mahal etiketi yok. İç sınırlar çıkarıldıktan sonra ölçülen alan {net:0.##} m². Kullanımı doğrulayın.", oda));
+                else if (etiketler.Count == 0)
                     liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari, $"{oda.Ad} ({oda.AlanM2.ToString("0.#", c)} m²): içinde mahal etiketi yok; adı verilemedi.", oda));
-                else if (etiketler.Select(e => e.Etiket).Distinct().Count() > 1)
+                else if (etiketler.Where(e => net == oda.AlanM2 || !k.Kat.SuYuzeyleri.Any(s => s.Ad == e.Etiket))
+                         .Select(e => e.Etiket).Distinct().Count() > 1)
                     liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,
                         $"{oda.Ad}: içine birden çok mahal etiketi düşüyor ({string.Join("; ", etiketler.Select(e => e.Etiket).Distinct().Take(4))}); sınır birden çok hacmi kapsıyor olabilir.", oda));
                 var ana = etiketler.FirstOrDefault(e => e.Etiket == oda.Ad);
-                if (ana?.YaziliAlanM2 is { } y && Math.Abs(y - oda.AlanM2) > Math.Max(1.0, y * 0.15))
+                if (ana?.YaziliAlanM2 is { } y && Math.Abs(y - net) > Math.Max(1.0, y * 0.15))
                     liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,
-                        $"{oda.Ad}: poligon alanı {oda.AlanM2.ToString("0.#", c)} m², çizimde yazılı {y.ToString("0.#", c)} m².", oda));
+                        $"{oda.Ad}: net zemin alanı {net.ToString("0.##", c)} m², çizimde yazılı {y.ToString("0.##", c)} m².", oda));
             }
             foreach (var (_, d) in k.Adaylar)
                 liste.Add(new(k.BinaAdi, k.Kat, KontrolOgesiTuru.Uyari,

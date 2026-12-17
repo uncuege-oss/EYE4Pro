@@ -214,12 +214,15 @@ public partial class DxfKatPlaniParser
 
         foreach (var oda in kat.Odalar)
         {
-            oda.Poligon = oda.Poligon
-                .Select(p => new Point2D(p.X - minX, p.Y - minY))
-                .ToList();
+            oda.SinirlariTasi(p => new Point2D(p.X - minX, p.Y - minY));
         }
 
-        foreach (var a in kat.Acikliklar)
+        foreach (var su in kat.SuYuzeyleri)
+            su.Poligon = su.Poligon.Select(p => new Point2D(p.X - minX, p.Y - minY)).ToList();
+        kat.OzelDogramalar = kat.OzelDogramalar.Select(d =>
+            d.Tasi(p => new Point2D(p.X - minX, p.Y - minY))).ToList();
+
+        foreach (var a in kat.Acikliklar.Concat(kat.IcBolmeKapilari))
         {
             a.Bas = new Point2D(a.Bas.X - minX, a.Bas.Y - minY);
             a.Bit = new Point2D(a.Bit.X - minX, a.Bit.Y - minY);
@@ -498,6 +501,10 @@ public partial class DxfKatPlaniParser
             };
             odalar.Add(oda);
         }
+        IcAlanServisi.Uygula(odalar);
+        foreach (var oda in odalar.Where(o => o.IcSinirlar.Count > 0))
+            oda.Ad = OdaAdiSec(oda.Poligon, rawTexts.Where(t => oda.Icerir(t.Pos)).ToList())
+                ?? $"Oda {odalar.IndexOf(oda) + 1}";
         return odalar;
     }
 
@@ -507,7 +514,8 @@ public partial class DxfKatPlaniParser
     {
         foreach (var oda in odalar)
         {
-            var ad = OdaAdiSec(oda.Poligon, rawTexts);
+            var ad = OdaAdiSec(oda.Poligon, oda.IcSinirlar.Count == 0 ? rawTexts :
+                rawTexts.Where(t => oda.Icerir(t.Pos)).ToList());
             if (!string.IsNullOrWhiteSpace(ad))
                 oda.Ad = ad.Trim();
         }

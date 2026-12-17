@@ -124,7 +124,7 @@ public sealed class BinaFarki
         if (d.Poligon.Count < 3) return null;
         var md = Merkez(d);
         double ad = Alan(d);
-        var karsilikli = adaylar.Where(u => u.Poligon.Count >= 3 && PoligonYardimci.IsPointInside(md, u.Poligon) && PoligonYardimci.IsPointInside(Merkez(u), d.Poligon))
+        var karsilikli = adaylar.Where(u => u.Poligon.Count >= 3 && u.Icerir(md) && d.Icerir(Merkez(u)))
             .OrderBy(u => Math.Abs(Math.Log(Math.Max(Alan(u), 1e-6) / Math.Max(ad, 1e-6)))).FirstOrDefault();
         if (karsilikli is not null) return karsilikli;
         return adaylar.Where(u => u.Poligon.Count >= 3 && Uzaklik(Merkez(u), md) <= OdaEslesmeM)
@@ -142,8 +142,9 @@ public sealed class BinaFarki
 
     private static bool Ayni(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
     private static string TipAdi(BinaAciklikTipi t) => t == BinaAciklikTipi.Kapi ? "kapı" : "pencere";
-    private static double Alan(BinaOda o) => o.Poligon.Count >= 3 ? Math.Abs(PoligonYardimci.Alan(o.Poligon)) : o.AlanM2;
-    private static Point2D Merkez(BinaOda o) => o.Poligon.Count >= 3 ? PoligonYardimci.Centroid(o.Poligon) : new Point2D(0, 0);
+    private static double Alan(BinaOda o) => o.Poligon.Count >= 3 ? o.NetPoligonAlani() : o.AlanM2;
+    private static Point2D Merkez(BinaOda o) => o.IcSinirlar.Count > 0 ? o.Merkez :
+        o.Poligon.Count >= 3 ? PoligonYardimci.Centroid(o.Poligon) : new Point2D(0, 0);
     private static Point2D Orta(BinaAciklik a) => new((a.Bas.X + a.Bit.X) / 2, (a.Bas.Y + a.Bit.Y) / 2);
     private static double Uzaklik(Point2D a, Point2D b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
     private static (double X, double Y) Yon(BinaAciklik a)

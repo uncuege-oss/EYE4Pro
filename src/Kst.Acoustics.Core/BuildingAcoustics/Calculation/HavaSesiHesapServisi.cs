@@ -117,8 +117,7 @@ public class HavaSesiHesapServisi
         static Point2D Kaydir(Point2D p, Point2D ofset) => new(p.X + ofset.X, p.Y + ofset.Y);
         var kaynak = b.KaynakMekan!;
         var alici = b.AliciMekan!;
-        var ortak = ClipperAdaptor.Kesisim([kaynak.Poligon.Select(p => Kaydir(p, b.KaynakKatOfset)).ToList()],
-            [alici.Poligon.Select(p => Kaydir(p, b.AliciKatOfset)).ToList()]);
+        var ortak = ClipperAdaptor.Kesisim(kaynak.DunyaSinirlari(b.KaynakKatOfset), alici.DunyaSinirlari(b.AliciKatOfset));
         foreach (var poligon in ortak)
         for (int i = 0; i < poligon.Count; i++)
         {

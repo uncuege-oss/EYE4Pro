@@ -39,16 +39,17 @@ public class EkstruzyonServisi
         }
 
         if (mekan.Poligon.Count >= 3)
+        foreach (var parca in ClipperAdaptor.YatayParcalar(mekan.Poligon,mekan.IcSinirlar))
         {
             yuzeyler.Add(new BinaYuzeyi
             {
                 Tip = "Doseme",
-                Koseler = mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, tabanZ)).ToList()
+                Koseler = parca.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, tabanZ)).ToList()
             });
             yuzeyler.Add(new BinaYuzeyi
             {
                 Tip = "Tavan",
-                Koseler = mekan.Poligon.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, tavanZ)).ToList()
+                Koseler = parca.Select(p => new Point3D(p.X + off.X, p.Y + off.Y, tavanZ)).ToList()
             });
         }
 
